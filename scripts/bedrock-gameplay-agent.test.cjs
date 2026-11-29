@@ -7,7 +7,7 @@ const {BedrockGameplayBridge}=require('./bedrock-gameplay-bridge.cjs');
 const {EventEmitter}=require('node:events');
 
 function fixture() {
-  let now=1000,enabled=true,active=false,unconfirmed=false,muted=false,routeMetadata={};
+  let now=1000,enabled=true,active=false,unconfirmed=false,muted=false,manualOverrideActive=false,routeMetadata={};
   let ticks=0,stopCount=0,foodPlans=0;
   let callback;
   const sent=[];
@@ -21,7 +21,7 @@ function fixture() {
   const intelligence=new MinePilotIntelligence({clock});
   const movement={
     capability(){return enabled?'ready':'unavailable';},
-    snapshot(){return {active,unconfirmedMovement:unconfirmed};},
+    snapshot(){return {active,unconfirmedMovement:unconfirmed,manualOverrideActive};},
     runVerifiedStep(world,point,ticks,options){
       assert.ok(Math.hypot(point.x-world.position.x,point.z-world.position.z)<=2.1);
       sent.push({point:{...point},ticks,options:{...options}});active=true;unconfirmed=true;
@@ -93,7 +93,7 @@ function fixture() {
     tick(){agent.pulse();ticks++;},
     changeLife(next){life={...life,...next};},
     setTerrainUnknown(value){muted=value;},
-    setMovementEnabled(value){enabled=value;},\n    setRouteMetadata(value){routeMetadata={...value};},
+    setMovementEnabled(value){enabled=value;},\n    setManualOverride(value){manualOverrideActive=value;active=value;},\n    setRouteMetadata(value){routeMetadata={...value};},
     movementEnds(){active=false;},
     advance(ms){now+=ms;},
     updatePosition(point){
@@ -193,6 +193,24 @@ test('gameplay movement publishes shared skill evidence and holds one lease unti
     'the exclusive action lease is released only after fresh server position confirms progress');
   assert.equal(coordinator.snapshot().outcomes.pathfinding.verified,1);
   assert.ok(coordinator.events.some(event=>event.type==='movement.verified'));
+  f.agent.stop();
+});
+
+test('manual control preempts an autonomous skill lease without accepting manual progress as a waypoint ack',()=>{
+  const f=fixture();
+  f.agent.start(f.world,{confirmed:true,goal:'explore'});
+  f.tick();
+  const coordinator=f.world.skillCoordinator;
+  const manual=coordinator.acquireActionLease('manual_control',{priority:'manual',actionId:'joystick'});
+  assert.equal(manual.status,'acquired');
+  f.setManualOverride(true);
+  f.tick();
+  assert.equal(f.agent.awaiting,null);
+  assert.equal(f.agent.snapshot().reason,'manual_override_preempted');
+  assert.equal(f.agent.snapshot().serverVerifiedSteps,0);
+  assert.equal(coordinator.snapshot().lease.owner,'manual_control');
+  assert.equal(coordinator.snapshot().outcomes.pathfinding.interrupted,1);
+  coordinator.releaseActionLease('manual_control',manual.lease.token);
   f.agent.stop();
 });
 
