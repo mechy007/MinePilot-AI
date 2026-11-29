@@ -14,7 +14,8 @@ const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
 const { BedrockRecipeCatalog, sumItem } = require('./bedrock-recipe-catalog.cjs');
 const { buildFirstPersonScene } = require('./bedrock-first-person-scene.cjs');
 const { BedrockTerrainCheck } = require('./bedrock-terrain-check.cjs');
-const { gameplaySkillManifest, tickLearningEngine, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, startBedrockNativeSkill } = require('./bedrock-skill-manifest.cjs');
+const { gameplaySkillManifest, tickLearningEngine, tickBedrockSkillEcosystem, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, startBedrockNativeSkill, executeBedrockNativeObservation } = require('./bedrock-skill-manifest.cjs');
+const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skill-system.cjs');
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
 
 const MAX_COMMAND_BYTES = 2048;
@@ -64,6 +65,8 @@ class BedrockGameplayBridge {
     this.lastManualInputRequestId = null;
     this.manualInputState = { active: false, status: 'idle', reason: 'no_manual_input', expiresAt: null };
     this.movement = options.movement ?? null;
+    this.movementPresence = { state: 'idle', reason: 'not_started', attempts: 0, lastAttemptAt: null };
+    this.lastMovementStartAttemptAt = -Infinity;
     this.layerOne = options.layerOne ?? null;
     this.layerTwo = options.layerTwo ?? null;
     this.layerThree = options.layerThree ?? null;
@@ -135,6 +138,8 @@ class BedrockGameplayBridge {
     this.runtimeExtensions = options.runtimeExtensions ?? createRuntimeExtensions({ clock: this.clock });
     this.pendingCraft = null;
     this.lastCraft = null;
+    this.pendingResourceGather = null;
+    this.lastResourceGather = null;
     this.selectedHotbarSlot = null;
     this.pendingHotbarSelection = null;
     this.lastHotbarSelection = null;
@@ -154,15 +159,87 @@ class BedrockGameplayBridge {
     this.controlTickStatus = { state: 'not_started', reason: 'control_tick_not_started' };
     this.lastIntelligenceDecision = null;
     this.lastAddonNavigationSnapshot = null;
+    this.commandTelemetry = { received: 0, byAction: {}, last: null, events: [] };
+    this.packetTelemetry = { received: 0, errors: 0, byType: {}, lastType: null,
+      lastAt: null, lastSummary: null, lastError: null, events: [], sent: 0,
+      sentByType: {}, lastSentType: null, lastSentSummary: null, sentErrors: 0 };
+    this.originalQueue = null;
+    this.queueTelemetryWrapper = null;
     this.listeners = [];
   }
   bind(event, callback) {
-    // Existing handler remains authoritative; extensions only see safe projections.
+    // Keep bounded packet telemetry for post-session diagnosis. Never retain raw
+    // packet bodies, authentication material, account identifiers or player names.
     const wrapped = payload => {
-      try { callback(payload); }
-      finally {
+      const telemetry = this.packetTelemetry;
+      telemetry.received++;
+      telemetry.byType[event] = Math.min(1000000000, (telemetry.byType[event] ?? 0) + 1);
+      telemetry.lastType = event;
+      telemetry.lastAt = this.clock();
+      const summary = {};
+      if (payload && typeof payload === 'object') {
+        for (const key of ['state', 'mode', 'dimension', 'x', 'y', 'z', 'time',
+          'current_tick', 'tick', 'sub_chunk_count', 'highest_subchunk_count', 'sub_chunk_limit',
+          'runtime_entity_id', 'entity_runtime_id', 'runtime_id', 'player_unique_id',
+          'player_position', 'position', 'rotation', 'velocity', 'delta', 'yaw', 'pitch',
+          'movement_authority', 'on_ground', 'teleport', 'window_id', 'container_id',
+          'slot', 'selected_slot', 'select_slot', 'count', 'network_id', 'block_id',
+          'block_position', 'action_type', 'movement_type', 'flags', 'health', 'food',
+          'saturation', 'difficulty', 'enable_commands', 'permission_level', 'reason']) {
+          const value = payload[key];
+          if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) ||
+              (typeof value === 'string' && value.length <= 96) ||
+              (value && typeof value === 'object' && !Array.isArray(value) &&
+                ['x','y','z'].every(axis => Number.isFinite(value[axis])))) {
+            summary[key] = value && typeof value === 'object'
+              ? { x: value.x, y: value.y, z: value.z } : value;
+          }
+        }
+        if (payload.item && typeof payload.item === 'object') {
+          const item = {};
+          for (const key of ['network_id', 'id', 'count', 'aux', 'metadata']) {
+            const value = payload.item[key];
+            if (typeof value === 'number' && Number.isFinite(value)) item[key] = value;
+          }
+          if (Object.keys(item).length) summary.item = item;
+        }
+        if (Array.isArray(payload.entries)) summary.entryCount = payload.entries.length;
+        if (Array.isArray(payload.records)) summary.recordCount = payload.records.length;
+        if (Array.isArray(payload.attributes)) {
+          summary.attributeCount = payload.attributes.length;
+          summary.attributes = payload.attributes.slice(0, 32).flatMap(attribute => {
+            if (!attribute || typeof attribute !== 'object') return [];
+            const item = {};
+            if (typeof attribute.name === 'string' && /^[a-zA-Z0-9_.:-]{1,80}$/.test(attribute.name))
+              item.attribute = attribute.name;
+            for (const key of ['current', 'min', 'max', 'value']) {
+              if (typeof attribute[key] === 'number' && Number.isFinite(attribute[key]))
+                item[key] = attribute[key];
+            }
+            return Object.keys(item).length ? [item] : [];
+          });
+        }
+      }
+      telemetry.lastSummary = summary;
+      telemetry.events.push({ at: telemetry.lastAt, direction: 'in', type: event, summary });
+      if (telemetry.events.length > 64) telemetry.events.shift();
+      try {
+        callback(payload);
+      } catch (error) {
+        telemetry.errors++;
+        telemetry.lastError = {
+          event,
+          name: ['TypeError','RangeError','SyntaxError','AbortError'].includes(error?.name)
+            ? error.name : 'Error',
+          at: this.clock()
+        };
+        throw error;
+      } finally {
         try { this.runtimeExtensions?.observePacket?.(event, payload, this); }
-        catch {
+        catch (error) {
+          telemetry.errors++;
+          telemetry.lastError = { event, name: ['TypeError','RangeError','SyntaxError'].includes(error?.name)
+            ? error.name : 'Error', at: this.clock(), source: 'runtime_extension' };
           // Auxiliary integrations must never interrupt the authenticated session.
           this.runtimeExtensions?.recordSystem?.('packet_projection_error', { event });
         }
@@ -173,6 +250,43 @@ class BedrockGameplayBridge {
   }
   start() {
     if (this.closed || this.watch || this.listeners.length) throw new Error('Bridge already used');
+    if (typeof this.client.queue === 'function') {
+      const original = this.client.queue;
+      const telemetry = this.packetTelemetry;
+      this.originalQueue = original;
+      this.queueTelemetryWrapper = function (...args) {
+        const type = typeof args[0] === 'string' ? args[0] : 'unknown';
+        telemetry.sent++;
+        telemetry.sentByType[type] = Math.min(1000000000, (telemetry.sentByType[type] ?? 0) + 1);
+        telemetry.lastSentType = type;
+        const packet = args[1];
+        const summary = {};
+        if (packet && typeof packet === 'object') {
+          for (const key of ['position', 'delta', 'move_vector', 'raw_move_vector',
+            'analogue_move_vector', 'input_data', 'input_mode', 'play_mode',
+            'interaction_model', 'yaw', 'pitch', 'head_yaw', 'tick', 'runtime_entity_id']) {
+            const value = packet[key];
+            if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) ||
+                (typeof value === 'string' && value.length <= 64) ||
+                (Array.isArray(value) && value.length <= 64) ||
+                (value && typeof value === 'object' && !Array.isArray(value) &&
+                  ['x','y','z'].every(axis => Number.isFinite(value[axis])))) {
+              summary[key] = value;
+            }
+          }
+        }
+        telemetry.lastSentSummary = summary;
+        telemetry.events.push({ at: this.clock ? this.clock() : Date.now(),
+          direction: 'out', type, summary });
+        if (telemetry.events.length > 64) telemetry.events.shift();
+        try { return original.apply(this, args); }
+        catch (error) {
+          telemetry.sentErrors++;
+          throw error;
+        }
+      };
+      this.client.queue = this.queueTelemetryWrapper;
+    }
     this.bind('start_game', p => this.startGame(p));
     this.bind('spawn', () => this.onSpawn());
     this.bind('respawn', p => this.onRespawn(p));
@@ -197,17 +311,21 @@ class BedrockGameplayBridge {
     this.bind('correct_player_move_prediction', p => this.correction(p));
     this.bind('set_entity_motion', p => this.motion(p));
     this.bind('inventory_slot', p => {
-      this.inventoryLedger?.observeSlot(p);
+      this.inventoryLedger?.observeSlot?.(p);
       this.layerThree?.observeInventorySlot(p);
+      // A slot delta may complete a pending gather only when the full-snapshot
+      // freshness gate still passes inside checkPendingResourceGather().
+      this.checkPendingResourceGather();
     });
     this.bind('inventory_content', p => {
-      this.inventoryLedger?.observeContent(p);
+      this.inventoryLedger?.observeContent?.(p);
       this.layerOne?.onInventory(p);
       this.layerThree?.observeInventory(p);
       this.layerFour?.observeInventory(this.layerThree?.inventoryItems() ?? { known: false, observedAt: null, counts: {} });
       this.layerFive?.observeInventory(this.layerThree?.inventoryItems() ?? { known: false, observedAt: null, counts: {} });
       this.layerSix?.observeContainer(p);
       this.checkPendingCraft();
+      this.checkPendingResourceGather();
     });
     this.bind('item_registry', p => {
       this.inventoryLedger?.observeItemRegistry(p);
@@ -221,6 +339,7 @@ class BedrockGameplayBridge {
     this.bind('command_output', p => this.onCommandOutput(p));
     this.bind('update_block', p => {
       this.blockBreaker?.observedBlock(p, this.dimension);
+      this.observePendingResourceBlock(p);
       this.terrain?.updateBlock(p, this.dimension);
       this.observeBlockPlacement(p);
       this.layerThree?.observeBlock(p, this.dimension);
@@ -265,6 +384,7 @@ class BedrockGameplayBridge {
     this.gameplayAgent?.stop('new_world_session');
     this.cancelPendingBlockPlacement('new_world_session');
     this.cancelPendingCraft('new_world_session');
+    this.cancelResourceGather('new_world_session');
     this.recipeCatalog?.reset();
     this.commandsEnabled = packet.enable_commands === true;
     this.permissionLevel = typeof packet.permission_level === 'string' ? packet.permission_level : 'visitor';
@@ -336,6 +456,8 @@ class BedrockGameplayBridge {
     this.subchunkLastResponse = null;
     this.lastWorldAt = this.clock();
     this.spawned = false;
+    this.movementPresence = { state: 'idle', reason: 'world_reset', attempts: 0, lastAttemptAt: null };
+    this.lastMovementStartAttemptAt = -Infinity;
     if (typeof this.movement?.resetSession === 'function') this.movement.resetSession();
     else this.movement?.stop();
     this.layerOne?.reset();
@@ -526,7 +648,7 @@ class BedrockGameplayBridge {
     recovery.resumeTask = null;
     recovery.error = null;
     this.spawned = true;
-    this.movement?.startPresence?.(this);
+    this.ensureMovementPresence(true);
     this.restoreRespawnTask(resumeTask);
     return true;
   }
@@ -558,8 +680,10 @@ class BedrockGameplayBridge {
       this.lastRespawnState = null;
       this.gameplayAgent?.stop('player_died');
       this.spawned = false;
+      this.movementPresence = { ...this.movementPresence, state: 'waiting', reason: 'player_died' };
       this.autonomy?.stop('player_died');
       this.blockBreaker?.abort('player_died');
+      this.cancelResourceGather('player_died');
       this.movement?.stopPresence?.('player_died');
       this.movement?.stop?.('player_died', { silent: true });
       this.layerTwo?.cancel?.();
@@ -633,7 +757,7 @@ class BedrockGameplayBridge {
       // movement stream before the SDK emits its companion spawn event.
       if (this.spawnTrace.loadingCompleted &&
           this.movement?.snapshot?.()?.presenceActive !== true)
-        this.movement?.startPresence?.(this);
+        this.ensureMovementPresence(true);
       return;
     }
     try {
@@ -642,7 +766,7 @@ class BedrockGameplayBridge {
       this.client.queue('serverbound_loading_screen', { type: 2 });
       this.spawnTrace.loadingPacketsSent++;
       this.spawnTrace.loadingCompleted = true;
-      this.movement?.startPresence?.(this);
+      this.ensureMovementPresence(true);
     } catch { this.spawnTrace.handshakeErrors++; }
   }
   authorityChange(packet) {
@@ -656,8 +780,12 @@ class BedrockGameplayBridge {
       this.movement?.stop?.('movement_authority_changed', { silent: true });
       this.movementAuthority = next;
       this.movementAuthoritySource = 'explicit_authority_update';
-      if (this.spawned && [1,2].includes(next)) this.movement?.startPresence?.(this);
-      else this.movement?.stopPresence?.('authority_changed');
+      if (this.spawned && [1,2].includes(next)) this.ensureMovementPresence(true);
+      else {
+        this.movement?.stopPresence?.('authority_changed');
+        this.movementPresence = { ...this.movementPresence, state: 'waiting',
+          reason: next === 0 ? 'client_authoritative_movement_not_supported' : 'authority_changed' };
+      }
     }
   }
   attributes(packet) {
@@ -1110,6 +1238,7 @@ class BedrockGameplayBridge {
     if (this.closed) return;
     this.cancelPendingBlockPlacement('dimension_changed');
     this.cancelPendingCraft('dimension_changed');
+    this.cancelResourceGather('dimension_changed');
     this.gameplayAgent?.stop('dimension_changed');
     this.dimension = validDimension(packet?.dimension);
     this.terrain?.reset(this.dimension);
@@ -1121,6 +1250,8 @@ class BedrockGameplayBridge {
     this.movementAuthority = null;
     this.movementAuthoritySource = 'unknown';
     this.spawned = false;
+    this.movementPresence = { state: 'idle', reason: 'dimension_changed', attempts: 0, lastAttemptAt: null };
+    this.lastMovementStartAttemptAt = -Infinity;
     this.respawnRecovery.state = 'alive';
     this.respawnRecovery.attempts = 0;
     this.respawnRecovery.lastActionAt = 0;
@@ -1219,12 +1350,47 @@ class BedrockGameplayBridge {
     this.lastIntelligenceDecision = result;
     return result;
   }
+  ensureMovementPresence(force = false) {
+    if (this.closed || !this.spawned || !this.movement ||
+        typeof this.movement.startPresence !== 'function') return false;
+    const before = this.movement.snapshot?.() ?? {};
+    if (before.presenceActive === true) {
+      this.movementPresence = { ...this.movementPresence, state: 'active',
+        reason: 'movement_queue_running' };
+      return true;
+    }
+    if (![1, 2].includes(this.movementAuthority)) {
+      this.movementPresence = { ...this.movementPresence, state: 'waiting',
+        reason: 'movement_authority_unavailable' };
+      return false;
+    }
+    const now = this.clock();
+    if (!force && now - this.lastMovementStartAttemptAt < 500) return false;
+    this.lastMovementStartAttemptAt = now;
+    const attempts = this.movementPresence.attempts + 1;
+    let started = false;
+    try { started = this.movement.startPresence(this) === true; } catch {}
+    const after = this.movement.snapshot?.() ?? {};
+    this.movementPresence = {
+      state: started || after.presenceActive === true ? 'active' : 'waiting',
+      reason: started || after.presenceActive === true ? 'movement_queue_running' :
+        (typeof after.lastError === 'string' ? after.lastError : 'terrain_or_physics_not_ready'),
+      attempts, lastAttemptAt: now
+    };
+    return this.movementPresence.state === 'active';
+  }
+
   tickControlPlane() {
     if (this.closed) return;
     try {
       // The gameplay agent owns its own cadence while active; otherwise keep
       // safety observations fresh from the bridge's 100 ms control loop.
       this.checkTerrainReadiness();
+      this.ensureMovementPresence(false);
+      // Feed the same authenticated session into recovery and stuck detection.
+      // Extension failures are isolated and must never interrupt Bedrock control.
+      try { this.runtimeExtensions?.observeBridge?.(this); }
+      catch { this.runtimeExtensions?.recordSystem?.('bridge_observation_error', { source: 'control_plane' }); }
       if (!this.gameplayAgent?.snapshot?.()?.active) this.intelligenceTick();
       if (this.addonNavigation) this.updateAddonNavigation();
       this.controlTickStatus = { state: 'healthy', reason: 'control_tick_ok' };
@@ -1257,6 +1423,16 @@ class BedrockGameplayBridge {
     const movementSystem = this.movement?.snapshot?.() ?? null;
     const terrainCheck = this.checkTerrainReadiness();
     return {
+      commandTelemetry: { ...this.commandTelemetry, byAction: { ...this.commandTelemetry.byAction },
+        events: this.commandTelemetry.events.map(event => ({ ...event })),
+        last: this.commandTelemetry.last ? { ...this.commandTelemetry.last } : null },
+      packetTelemetry: { ...this.packetTelemetry, byType: { ...this.packetTelemetry.byType },
+        sentByType: { ...this.packetTelemetry.sentByType },
+        events: this.packetTelemetry.events.map(event => ({ ...event,
+          summary: event.summary ? { ...event.summary } : undefined })),
+        lastSummary: this.packetTelemetry.lastSummary ? { ...this.packetTelemetry.lastSummary } : null,
+        lastSentSummary: this.packetTelemetry.lastSentSummary ? { ...this.packetTelemetry.lastSentSummary } : null,
+        lastError: this.packetTelemetry.lastError ? { ...this.packetTelemetry.lastError } : null },
       state: this.closed ? 'closed' : this.spawned && this.self && this.position && this.receivedChunks.size
         ? 'observing' : 'awaiting_world',
       position: this.position ? { ...this.position } : null,
@@ -1291,6 +1467,12 @@ class BedrockGameplayBridge {
       craftingRecipes: this.recipeCatalog?.snapshot?.(64) ?? null,
       crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe.id,
         resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
+      resourceGathering: this.pendingResourceGather ? {
+        state: 'awaiting_server_confirmation', status: 'awaiting_server_confirmation',
+        resource: this.pendingResourceGather.resource,
+        blockName: this.pendingResourceGather.blockName, position: { ...this.pendingResourceGather.position },
+        blockChanged: this.pendingResourceGather.blockChanged
+      } : this.lastResourceGather ? { ...this.lastResourceGather } : { state: 'idle' },
       ...(this.navigationRoute ? { navigationRoute: this.navigationRoute } : {}),
       ...(this.autonomy ? { autonomy: this.autonomy.snapshot() } : {}),
       ...(this.gameplayAgent ? { gameplayAgent: this.gameplayAgent.snapshot() } : {}),
@@ -1324,6 +1506,7 @@ class BedrockGameplayBridge {
       spawnHandshake: { ...this.spawnTrace, lastRespawnState: this.lastRespawnState },
       respawnRecovery: { ...this.respawnRecovery,
         resumeTask: this.respawnRecovery.resumeTask ? { ...this.respawnRecovery.resumeTask } : null },
+      movementPresence: { ...this.movementPresence },
       movement: movementCapability,
       ...(movementSystem ? { movementSystem } : {}),
       ...(this.layerOne ? { layerOne: this.layerOne.snapshot() } : {}),
@@ -1341,6 +1524,38 @@ class BedrockGameplayBridge {
     };
   }
   execute(raw) {
+    const startedAt = this.clock();
+    const requestedAction = typeof raw?.action === 'string' ? raw.action : '';
+    const action = COMMAND_ACTIONS.has(requestedAction) ? requestedAction : 'invalid';
+    const telemetry = this.commandTelemetry;
+    telemetry.received++;
+    telemetry.byAction[action] = Math.min(1000000000, (telemetry.byAction[action] ?? 0) + 1);
+    let result;
+    try {
+      result = this.executeCommand(raw);
+    } catch (error) {
+      telemetry.last = {
+        action, status: 'failed', reason: 'command_exception',
+        errorName: ['TypeError','RangeError','SyntaxError','AbortError'].includes(error?.name)
+          ? error.name : 'Error',
+        durationMs: Math.max(0, this.clock() - startedAt), at: this.clock()
+      };
+      telemetry.events.push({ ...telemetry.last });
+      if (telemetry.events.length > 64) telemetry.events.shift();
+      throw error;
+    }
+    telemetry.last = {
+      action,
+      status: typeof result?.status === 'string' ? result.status : 'unknown',
+      reason: typeof result?.reason === 'string' ? result.reason.slice(0, 96) : null,
+      durationMs: Math.max(0, this.clock() - startedAt),
+      at: this.clock()
+    };
+    telemetry.events.push({ ...telemetry.last });
+    if (telemetry.events.length > 64) telemetry.events.shift();
+    return result;
+  }
+  executeCommand(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
       raw.version !== 'minepilot.gameplay.v1' ||
       typeof raw.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(raw.requestId) ||
@@ -1431,6 +1646,11 @@ class BedrockGameplayBridge {
       return startLearningTask(this, raw.taskId, { confirmed: raw.confirmed });
     }
     if (raw.action === 'native_skill_start') {
+      const definition = NATIVE_SKILL_DEFINITIONS.find(item => item.id === raw.skillId);
+      if (definition?.observationPrimitive)
+        return executeBedrockNativeObservation(this, raw.skillId, raw.args ?? {});
+      if (raw.skillId === 'wood_gathering' || raw.skillId === 'stone_gathering')
+        return this.startResourceGather(raw.skillId, raw.args?.position, raw.confirmed === true);
       return startBedrockNativeSkill(this, evaluateCapabilities(this), learningEngineFor(this),
         raw.skillId, { confirmed: raw.confirmed });
     }
@@ -1619,6 +1839,7 @@ class BedrockGameplayBridge {
       this.addonNavigation?.emergencyStop();
       this.autonomy?.stop('user_stop');
       this.blockBreaker?.abort('user_stop');
+      this.cancelResourceGather('user_stop');
       if (typeof this.movement?.releaseManual === 'function') this.movement.releaseManual();
       else this.movement?.stop?.();
       return { status: 'ok', reason: 'movement_cancelled' };
@@ -1643,8 +1864,12 @@ class BedrockGameplayBridge {
         return { status: 'rejected', reason: 'critical_health' };
       if (this.layerFour?.critical)
         return { status: 'rejected', reason: 'survival_hold' };
-      if (this.gameplayAgent?.snapshot?.()?.active || this.autonomy?.snapshot?.()?.active)
-        return { status: 'rejected', reason: 'autonomous_controller_busy' };
+      if (this.gameplayAgent?.snapshot?.()?.active)
+        return { status: 'rejected', reason: 'gameplay_agent_busy' };
+      // Explicit manual input outranks autonomous Follow. Cancel its loop and
+      // release any active pulse before the manual controller takes ownership.
+      if (this.autonomy?.snapshot?.()?.active)
+        this.autonomy.stop('manual_control_preempted');
       if (!this.movement || typeof this.movement.runManualHold !== 'function')
         return { status: 'rejected', reason: 'movement_unavailable' };
       const envelope = this.runtimeExtensions?.envelope?.evaluate?.('manual_move', {
@@ -1785,6 +2010,147 @@ class BedrockGameplayBridge {
     return false;
   }
 
+  resourceDropCandidates(resource, blockName) {
+    if (resource === 'wood') {
+      const woodBlock = /^minecraft:(?:stripped_)?(?:oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|crimson|warped)_(?:log|wood|stem|hyphae)$/;
+      return woodBlock.test(blockName) ? [blockName] : null;
+    }
+    const stoneBlocks = new Set([
+      'minecraft:stone', 'minecraft:deepslate', 'minecraft:cobblestone',
+      'minecraft:cobbled_deepslate', 'minecraft:granite', 'minecraft:diorite',
+      'minecraft:andesite', 'minecraft:tuff'
+    ]);
+    if (!stoneBlocks.has(blockName)) return null;
+    if (blockName === 'minecraft:stone') return ['minecraft:cobblestone', 'minecraft:stone'];
+    if (blockName === 'minecraft:deepslate') return ['minecraft:cobbled_deepslate', 'minecraft:deepslate'];
+    return [blockName];
+  }
+
+  startResourceGather(skillId, position, confirmed) {
+    const resource = skillId === 'wood_gathering' ? 'wood' :
+      skillId === 'stone_gathering' ? 'stone' : null;
+    if (!resource) return { status: 'rejected', reason: 'unknown_resource_gathering_skill' };
+    if (confirmed !== true) return { status: 'rejected', reason: 'confirmation_required' };
+    if (this.closed || !this.spawned || !this.position || this.dimension == null ||
+        !this.positionUsable())
+      return { status: 'rejected', reason: 'fresh_authenticated_bedrock_position_required' };
+    if (this.pendingResourceGather || this.blockBreaker?.snapshot?.()?.active)
+      return { status: 'rejected', reason: 'resource_gathering_busy' };
+    if (this.autonomy?.snapshot?.()?.active || this.gameplayAgent?.snapshot?.()?.active)
+      return { status: 'rejected', reason: 'autonomous_movement_busy' };
+    if (!position || !['x','y','z'].every(key => Number.isInteger(position[key])))
+      return { status: 'rejected', reason: 'integer_block_position_required' };
+    const blockName = this.terrain?.blockName?.(this.dimension, position.x, position.y, position.z);
+    const candidates = this.resourceDropCandidates(resource, blockName);
+    if (!candidates) return { status: 'rejected', reason: 'selected_block_is_not_a_supported_resource_target',
+      observedBlock: blockName ?? null };
+    const inventory = this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
+    if (!inventory || inventory.known !== true || inventory.fresh !== true ||
+        inventory.fullSnapshotFresh !== true || inventory.registryKnown !== true ||
+        inventory.unresolvedItemCount !== 0 || !Number.isInteger(inventory.revision))
+      return { status: 'rejected', reason: 'fresh_resolved_inventory_baseline_required' };
+    const hotbar = this.layerThree?.hotbarItems?.();
+    const hotbarObservedAt = hotbar?.observedAt;
+    const hotbarAge = this.clock() - hotbarObservedAt;
+    const selectedHotbarItem = hotbar?.known === true &&
+      Number.isFinite(hotbarObservedAt) && hotbarAge >= 0 && hotbarAge <= 10000 &&
+      Array.isArray(hotbar.slots)
+      ? hotbar.slots.find(item => item?.slot === this.selectedHotbarSlot) : null;
+    const heldPickaxeVerified = selectedHotbarItem?.count > 0 &&
+      selectedHotbarItem.itemName?.endsWith('_pickaxe') &&
+      this.lastHotbarSelection?.status === 'verified' &&
+      this.lastHotbarSelection.itemName === selectedHotbarItem.itemName &&
+      Number(this.lastHotbarSelection.networkId) === Number(selectedHotbarItem.networkId) &&
+      this.selectedHotbarSlot === this.lastHotbarSelection.slot;
+    if (resource === 'stone' && !heldPickaxeVerified) {
+      const selection = this.selectHotbarTool('equipPickaxe');
+      return { status: 'blocked',
+        reason: selection.status === 'accepted'
+          ? 'pickaxe_selection_sent_wait_for_server_confirmation_then_retry'
+          : selection.reason ?? 'server_confirmed_pickaxe_selection_required',
+        toolSelection: selection };
+    }
+    const started = this.blockBreaker?.start(this, position, true);
+    if (started?.status !== 'accepted') return started ?? { status: 'rejected', reason: 'block_break_unavailable' };
+    const pending = {
+      resource, blockName, position: { ...position }, candidates,
+      baseline: Object.fromEntries(candidates.map(name => [name, sumItem(inventory, name)])),
+      inventoryRevision: inventory.revision, inventoryGeneration: inventory.generation,
+      startedAt: this.clock(), blockChanged: false, timer: null
+    };
+    pending.timer = setTimeout(() => {
+      if (this.pendingResourceGather !== pending) return;
+      this.finishResourceGather('incomplete', pending.blockChanged
+        ? 'block_changed_but_resource_inventory_increase_not_observed'
+        : 'server_block_change_not_observed');
+    }, 10000);
+    pending.timer.unref?.();
+    this.pendingResourceGather = pending;
+    this.lastResourceGather = {
+      status: 'awaiting_server_confirmation', resource, blockName,
+      position: { ...position }, blockChanged: false, inventoryVerified: false
+    };
+    return { status: 'accepted', reason: 'single_block_resource_gather_started_waiting_for_server_evidence',
+      resource, blockName, position: { ...position }, awaitingServerConfirmation: true };
+  }
+
+  observePendingResourceBlock(packet) {
+    const pending = this.pendingResourceGather;
+    if (!pending || !packet?.position ||
+        packet.position.x !== pending.position.x ||
+        packet.position.y !== pending.position.y ||
+        packet.position.z !== pending.position.z) return false;
+    const state = this.blockBreaker?.snapshot?.();
+    if (state?.status !== 'observed' || state?.serverChanged !== true) return false;
+    pending.blockChanged = true;
+    if (this.lastResourceGather) this.lastResourceGather = { ...this.lastResourceGather, blockChanged: true };
+    return this.checkPendingResourceGather();
+  }
+
+  checkPendingResourceGather() {
+    const pending = this.pendingResourceGather;
+    if (!pending || !pending.blockChanged) return false;
+    const inventory = this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
+    if (!inventory || inventory.known !== true || inventory.fresh !== true ||
+        inventory.fullSnapshotFresh !== true || inventory.registryKnown !== true ||
+        inventory.unresolvedItemCount !== 0 || inventory.generation !== pending.inventoryGeneration ||
+        !Number.isInteger(inventory.revision) || inventory.revision <= pending.inventoryRevision) return false;
+    // A fresh full snapshot taken after the break is sufficient. Otherwise,
+    // an authoritative incremental slot update may prove the post-start delta,
+    // but only while the full baseline snapshot remains fresh.
+    const fullSnapshotAfterStart = Number.isFinite(inventory.observedAt) &&
+      inventory.observedAt > pending.startedAt;
+    const incrementalItemAfterStart = Array.isArray(inventory.items) && inventory.items.some(item =>
+      pending.candidates.includes(item?.itemName) && item.source === 'incremental' &&
+      Number.isFinite(item.observedAt) && item.observedAt > pending.startedAt);
+    if (!fullSnapshotAfterStart && !incrementalItemAfterStart) return false;
+    const increases = pending.candidates.map(name => ({
+      itemName: name, before: pending.baseline[name] ?? 0, after: sumItem(inventory, name)
+    })).filter(item => item.after > item.before);
+    if (!increases.length) return false;
+    this.finishResourceGather('collected', 'server_block_change_and_inventory_increase_observed', increases);
+    return true;
+  }
+
+  finishResourceGather(status, reason, inventoryDelta = []) {
+    const pending = this.pendingResourceGather;
+    if (!pending) return false;
+    this.pendingResourceGather = null;
+    if (pending.timer) clearTimeout(pending.timer);
+    this.lastResourceGather = {
+      status, reason, resource: pending.resource, blockName: pending.blockName,
+      position: { ...pending.position }, blockChanged: pending.blockChanged,
+      inventoryVerified: status === 'collected', inventoryDelta: inventoryDelta.map(item => ({ ...item })),
+      completedAt: this.clock()
+    };
+    return true;
+  }
+
+  cancelResourceGather(reason = 'cancelled') {
+    if (!this.pendingResourceGather) return false;
+    return this.finishResourceGather('stopped', reason);
+  }
+
   startCraftRecipe(raw, args) {
     if (this.closed || !this.spawned) return { status: 'rejected', reason: 'bedrock_world_not_ready' };
     if (this.itemStackNetManager !== true)
@@ -1894,7 +2260,7 @@ class BedrockGameplayBridge {
     // One explicit owner advances the curriculum. Reads of snapshots/manifests
     // never mutate task state. Keep failures visible without crashing the SDK loop.
     try {
-      tickLearningEngine(this);
+      tickBedrockSkillEcosystem(this);
       this.learningTickStatus = { state: 'healthy', reason: 'runtime_tick_ok' };
     } catch {
       this.learningTickStatus = { state: 'error', reason: 'learning_tick_failed' };
@@ -2021,12 +2387,17 @@ class BedrockGameplayBridge {
   }
   stop() {
     if (this.closed) return;
+    if (this.queueTelemetryWrapper && this.client.queue === this.queueTelemetryWrapper &&
+        typeof this.originalQueue === 'function') this.client.queue = this.originalQueue;
+    this.queueTelemetryWrapper = null;
+    this.originalQueue = null;
     if (this.manualInputPath) {
       try { unlinkSync(this.manualInputPath); } catch {}
     }
     this.movement?.releaseManual?.();
     this.cancelPendingBlockPlacement('session_closed');
     this.cancelPendingCraft('session_closed');
+    this.cancelResourceGather('session_closed');
     this.closed = true;
     stopLocalAutopilot(this, 'session_closed');
     if (this.watch) this.clearInterval(this.watch);

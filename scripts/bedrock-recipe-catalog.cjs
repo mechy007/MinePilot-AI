@@ -9,6 +9,18 @@ const MAX_RECIPES = 20000;
 const MAX_RECIPE_ID = 128;
 const ITEM_NAME = /^minecraft:[a-z0-9_./-]{1,80}$/;
 const RECIPE_ID = /^[a-zA-Z0-9_.:/-]{1,128}$/;
+const BEDROCK_RECIPE_GUIDE = Object.freeze([
+  { id: 'planks_from_log', result: 'matching wood planks', output: 4, ingredients: [{ item: 'any matching log, stem or hyphae', count: 1 }], station: '2x2 player crafting grid', layout: ['L'], notes: 'Each log becomes four planks of the same wood family.' },
+  { id: 'sticks', result: 'sticks', output: 4, ingredients: [{ item: 'matching planks', count: 2 }], station: '2x2 player crafting grid', layout: ['P', 'P'], notes: 'Place the two planks vertically.' },
+  { id: 'crafting_table', result: 'crafting table', output: 1, ingredients: [{ item: 'any planks', count: 4 }], station: '2x2 player crafting grid', layout: ['PP', 'PP'], notes: 'Any plank types can be mixed.' },
+  { id: 'wooden_pickaxe', result: 'wooden pickaxe', output: 1, ingredients: [{ item: 'planks', count: 3 }, { item: 'sticks', count: 2 }], station: '3x3 crafting table', layout: ['PPP', '.S.', '.S.'], notes: 'Starter pickaxe; use it to mine stone for cobblestone.' },
+  { id: 'stone_pickaxe', result: 'stone pickaxe', output: 1, ingredients: [{ item: 'cobblestone', count: 3 }, { item: 'sticks', count: 2 }], station: '3x3 crafting table', layout: ['CCC', '.S.', '.S.'], notes: 'Use a pickaxe to collect cobblestone from stone.' },
+  { id: 'furnace', result: 'furnace', output: 1, ingredients: [{ item: 'cobblestone', count: 8 }], station: '3x3 crafting table', layout: ['CCC', 'C.C', 'CCC'], notes: 'Furnace/container automation is not enabled.' },
+  { id: 'chest', result: 'chest', output: 1, ingredients: [{ item: 'planks', count: 8 }], station: '3x3 crafting table', layout: ['PPP', 'P.P', 'PPP'], notes: 'Any plank types can be mixed.' },
+  { id: 'torch', result: 'torches', output: 4, ingredients: [{ item: 'coal or charcoal', count: 1 }, { item: 'stick', count: 1 }], station: '2x2 player crafting grid', layout: ['C', 'S'], notes: 'Place coal or charcoal above a stick.' },
+  { id: 'stone_from_cobblestone', result: 'stone', output: 1, ingredients: [{ item: 'cobblestone', count: 1 }, { item: 'fuel', count: 1 }], station: 'furnace smelting', layout: ['smelt cobblestone'], notes: 'Informational only; automated furnace transactions are not implemented.' }
+]);
+
 
 function validRecipeId(value) {
   return typeof value === 'string' && value.length <= MAX_RECIPE_ID && RECIPE_ID.test(value);
@@ -218,7 +230,8 @@ class BedrockRecipeCatalog {
       total: this.recipes.length,
       supported,
       unsupported: this.recipes.length - supported,
-      recipes
+      recipes,
+      guide: BEDROCK_RECIPE_GUIDE.map(recipe => ({ ...recipe, ingredients: recipe.ingredients.map(item => ({ ...item })), layout: [...recipe.layout] }))
     };
   }
 }
@@ -228,5 +241,6 @@ module.exports = {
   normalizeRecipe,
   normalizeIngredient,
   validateInventory,
-  sumItem
+  sumItem,
+  BEDROCK_RECIPE_GUIDE
 };

@@ -131,7 +131,9 @@ class BedrockMovementController {
     this.history = [];
     this.controls = { x: 0, z: 0, jump: false, sprint: false, sneak: false };
     this.manualHoldDeadline = 0;
+    this.jumpPulseDeadline = null;
     this.manualHoldActive = false;
+    this.manualOverrideActive = false;
     this.lastServerPosition = null;
     this.lastServerPositionAt = null;
     this.lastServerTick = null;
@@ -327,6 +329,7 @@ class BedrockMovementController {
     const vector = options.vector && Number.isFinite(options.vector.x) && Number.isFinite(options.vector.y)
       ? { x: options.vector.x, z: options.vector.y } : modes[options.mode];
     if (!vector) return { status: 'rejected', reason: 'unsupported_manual_input' };
+    this.jumpPulseDeadline = null;
     this.setControls(vector, options);
     if (options.mode === 'turn_left' || options.mode === 'turn_right') {
       const direction = options.mode === 'turn_left' ? -1 : 1;
@@ -338,29 +341,60 @@ class BedrockMovementController {
     }
     this.manualHoldActive = Math.hypot(vector.x, vector.z) > 0 || options.jump === true ||
       options.sprint === true || options.sneak === true;
+    this.manualOverrideActive = this.manualHoldActive;
     this.manualHoldDeadline = this.clock() + 1100;
     this.lastMovementResult = { status: 'accepted', reason: 'movement_controls_applied' };
     return this.lastMovementResult;
   }
 
-  runVerifiedStep(world, target, ticks = 8) {
+  runVerifiedStep(world, target, ticks = 8, options = {}) {
     if (this.capability(world) !== 'ready')
       return { status: 'rejected', reason: 'movement_unavailable' };
     if (!this.preflightTerrain(world) || !finite3(target) ||
         !Number.isInteger(ticks) || ticks < 1 || ticks > 20)
       return { status: 'rejected', reason: 'movement_unavailable' };
     const dx = target.x - world.position.x;
+    const dy = target.y - world.position.y;
     const dz = target.z - world.position.z;
-    if (Math.hypot(dx, dz) < 0.15) {
-      this.releaseManual();
-      return { status: 'ok', reason: 'target_reached' };
+    const horizontalDistance = Math.hypot(dx, dz);
+    if (horizontalDistance > 2.1 || Math.abs(dy) > 1.1) return { status:'rejected',reason:'waypoint_outside_single_step_bounds' };
+    const climb = options?.climb === true, swim = options?.swim === true;
+    if (options?.jump === true && dy < 0.5 && !swim && !climb) return {status:'rejected',reason:'jump_requires_verified_step_up'};
+    if (options?.sprint === true && options?.jump === true && options?.sprintJump !== true)
+      return {status:'rejected',reason:'sprint_jump_requires_verified_landing'};
+    if (options?.sprint === true && (options?.routeVerified !== true || horizontalDistance > 1.5 || (Math.abs(dy) > 0.15 && !options?.jump)))
+      return {status:'rejected',reason:'sprint_requires_verified_flat_route_segment'};
+    const sourceCell={x:Math.floor(world.position.x),y:Math.floor(world.position.y-EYE_HEIGHT+0.01),z:Math.floor(world.position.z)};
+    const targetCell={x:Math.floor(target.x),y:Math.floor(target.y-EYE_HEIGHT+0.01),z:Math.floor(target.z)};
+    const movementCell=(x,y,z)=>typeof world.terrain?.movementCell==='function'?world.terrain.movementCell(world.dimension,x,y,z):null;
+    const bodyKinds=cell=>[movementCell(cell.x,cell.y,cell.z),movementCell(cell.x,cell.y+1,cell.z)];
+    if(climb||swim){
+      if(options?.routeVerified!==true||typeof world.terrain?.movementCell!=='function')return {status:'rejected',reason:'verified_special_terrain_route_required'};
+      const sourceKinds=bodyKinds(sourceCell),targetKinds=bodyKinds(targetCell),all=[...sourceKinds,...targetKinds];
+      if(!all.every(kind=>typeof kind==='string')||all.includes('hazard'))return {status:'rejected',reason:'special_terrain_body_not_fully_observed'};
+      const sourceClimb=sourceKinds.includes('climbable'),targetClimb=targetKinds.includes('climbable');
+      const sourceWater=sourceKinds.includes('water'),targetWater=targetKinds.includes('water');
+      if(climb&&(!sourceClimb&&!targetClimb||!all.every(kind=>['air','climbable'].includes(kind))))return {status:'rejected',reason:'climbable_route_not_verified'};
+      if(swim&&(!sourceWater&&!targetWater||!all.every(kind=>['air','water'].includes(kind))))return {status:'rejected',reason:'water_route_not_verified'};
+      for(const [ox,oz] of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]])
+       if(movementCell(targetCell.x+ox,targetCell.y,targetCell.z+oz)==='hazard')return {status:'rejected',reason:'special_route_adjacent_to_hazard'};
+    }else if(typeof world.terrain?.tile==='function'){
+      if(world.terrain.tile(world.dimension,targetCell.x,targetCell.y,targetCell.z)!=='walkable')return {status:'rejected',reason:'waypoint_not_verified_walkable'};
+      for(const [ox,oz] of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]])
+       if(world.terrain.tile(world.dimension,targetCell.x+ox,targetCell.y,targetCell.z+oz)==='hazard')return {status:'rejected',reason:'waypoint_adjacent_to_hazard'};
     }
-    const yawDegrees = Math.atan2(-dx, dz) * 180 / Math.PI;
-    if (this.state) this.state.yaw = fromWireYaw(yawDegrees);
-    this.setControls({ x: 0, z: 1 });
-    this.manualHoldActive = true;
-    this.manualHoldDeadline = this.clock() + ticks * TICK_MS;
-    this.lastMovementResult = { status: 'accepted', reason: 'verified_navigation_step' };
+    const verticalOnly=(climb||swim)&&horizontalDistance<0.15;
+    if(horizontalDistance<0.15&&Math.abs(dy)<0.15){this.releaseManual();return {status:'ok',reason:'target_reached'};}
+    if(!verticalOnly&&horizontalDistance<0.15){this.releaseManual();return {status:'rejected',reason:'vertical_movement_mode_required'};}
+    if(!verticalOnly){const yawDegrees=Math.atan2(-dx,dz)*180/Math.PI;if(this.state)this.state.yaw=fromWireYaw(yawDegrees);}
+    const jump=options?.jump===true||(verticalOnly&&dy>0.15&&(swim||climb)),sprint=options?.sprint===true;
+    const durationTicks=climb||swim?Math.min(ticks,8):sprint?Math.min(ticks,3):ticks;
+    const vector=verticalOnly?{x:0,z:0}:{x:0,z:1},sneak=swim&&dy< -0.15;
+    this.manualOverrideActive=false;this.setControls(vector,{jump,sprint,sneak});
+    this.jumpPulseDeadline=(climb||swim)?null:jump?this.clock()+Math.max(50,Math.min(250,Number.isFinite(options.jumpPulseMs)?options.jumpPulseMs:150)):null;
+    this.manualHoldActive=true;this.manualHoldDeadline=this.clock()+durationTicks*TICK_MS;
+    this.lastMovementResult={status:'accepted',reason:climb?'verified_climb_step':swim?'verified_swim_step':
+      jump&&sprint?'verified_sprint_jump_pulse':jump?'verified_navigation_jump_pulse':sprint?'verified_navigation_sprint_pulse':'verified_navigation_step'};
     return this.lastMovementResult;
   }
 
@@ -372,7 +406,9 @@ class BedrockMovementController {
 
   releaseManual() {
     this.setControls();
+    this.jumpPulseDeadline = null;
     this.manualHoldActive = false;
+    this.manualOverrideActive = false;
     this.manualHoldDeadline = 0;
     this.lastMovementResult = { status: 'idle', reason: 'manual_control_released' };
   }
@@ -395,6 +431,11 @@ class BedrockMovementController {
     // A missing correction is not a timeout: Bedrock normally sends
     // CorrectPlayerMovePrediction only when it disagrees with our prediction.
     // Keep manual input active and continue collision-checked simulation.
+    // A verified step-up uses a short jump pulse; forward motion continues afterward.
+    if (this.jumpPulseDeadline !== null && now >= this.jumpPulseDeadline) {
+      this.controls = { ...this.controls, jump: false };
+      this.jumpPulseDeadline = null;
+    }
     if (this.manualHoldActive && now > this.manualHoldDeadline) this.releaseManual();
     const control = {
       forward: this.controls.z > 0.08,
@@ -695,11 +736,14 @@ class BedrockMovementController {
       lastServerAckAt: this.lastServerAckAt,
       state: this.started ? 'running' : 'stopped',
       active: this.manualHoldActive,
+      manualOverrideActive: this.manualOverrideActive,
+      jumpPulseActive: this.jumpPulseDeadline !== null,
       framesSent: this.framesSent,
       corrections: this.corrections,
       lastCorrection: this.lastCorrection,
       lastInput: this.lastInput,
       lastMovementResult: this.lastMovementResult,
+      lastError: this.lastError,
       physics: this.collisionData ? { blocks: this.collisionData.blockCount, states: this.collisionData.stateCount } : null,
       terrain: this.physicsWorld ? {
         unknown: this.physicsWorld.unknown,

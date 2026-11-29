@@ -22,6 +22,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
@@ -669,7 +670,7 @@ public final class DashboardActivity extends Activity {
         stopMovement = actionButton("Stop movement", false, () -> requestGameplay("stop_movement", false));
         stopMovement.setVisibility(View.GONE);
         body.addView(stopMovement, panelLayout(8));
-        autoFollow = actionButton("Start bounded autonomous Follow/Return", false,
+        autoFollow = actionButton("Start autonomous Follow/Return", false,
                 this::showAutonomyConfirmation);
         autoFollow.setVisibility(View.GONE);
         body.addView(autoFollow, panelLayout(8));
@@ -727,7 +728,112 @@ public final class DashboardActivity extends Activity {
     }
 
     private void showSkills() {
-        SkillsScreen.render(this, body);
+        SkillsScreen.render(this, body, new SkillsScreen.WorkflowActions() {
+            @Override public void onStartRequested(String skillId) {
+                showSkillWorkflowConfirmation(skillId);
+            }
+            @Override public void onStopRequested() {
+                requestGameplay("learning_stop", true, null, null, 0);
+            }
+            @Override public void onResourceGatherRequested(String skillId) {
+                showResourceGatherDialog(skillId);
+            }
+        });
+    }
+
+    private boolean restoreActiveWorldSession() {
+        if (!worldRuntimeAvailable) {
+            worldSessionId = "";
+            return false;
+        }
+        // The Skills tab can be reopened after the in-memory ID was cleared.
+        // Re-read the provider's current authenticated session before dispatch.
+        Bundle current = worldRequest("status", null);
+        String session = current == null ? "" : current.getString("session_id", "");
+        boolean active = current != null && "spawned".equals(current.getString("phase", ""))
+                && !session.isEmpty();
+        worldSessionId = active ? session : "";
+        return active;
+    }
+
+    private void showResourceGatherDialog(String skillId) {
+        if (!"wood_gathering".equals(skillId) && !"stone_gathering".equals(skillId)) return;
+        if (!restoreActiveWorldSession()) {
+            Toast.makeText(this, "Join your Bedrock world before gathering resources.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.widget.EditText coordinates = new android.widget.EditText(this);
+        coordinates.setSingleLine(true);
+        coordinates.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        coordinates.setHint("Block coordinates: x,y,z");
+        String resource = "wood_gathering".equals(skillId) ? "wood" : "stone / cobblestone";
+        String instructions = "Aim at a nearby block and enter its integer world coordinates (x,y,z). "
+                + "MinePilot only breaks one verified block within reach. It requires a fresh inventory baseline "
+                + "and reports collection only after a matching inventory increase. "
+                + ("stone_gathering".equals(skillId)
+                    ? "A pickaxe must already be selected and confirmed by the Bedrock server."
+                    : "An axe is recommended; hand-mining is allowed.");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Gather " + resource)
+                .setMessage(instructions)
+                .setView(coordinates)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Confirm and mine one block", (dialog, which) -> {
+                    String[] parts = coordinates.getText().toString().trim().split(",", -1);
+                    if (parts.length != 3) {
+                        Toast.makeText(this, "Enter coordinates as x,y,z.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    try {
+                        int x = Integer.parseInt(parts[0].trim());
+                        int y = Integer.parseInt(parts[1].trim());
+                        int z = Integer.parseInt(parts[2].trim());
+                        if (Math.abs((long) x) > 30000000 || Math.abs((long) z) > 30000000 ||
+                                y < -256 || y > 512) throw new NumberFormatException();
+                        requestGameplay("native_skill_start", true, x + "," + y + "," + z,
+                                null, 0, skillId);
+                    } catch (NumberFormatException invalid) {
+                        Toast.makeText(this, "Invalid block coordinates. Use integer x,y,z.", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .show();
+    }
+
+    private void showSkillWorkflowConfirmation(String skillId) {
+        if (worldSessionId.isEmpty()) {
+            Toast.makeText(this, "Join your Bedrock world before starting a mission.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String title;
+        String details;
+        switch (skillId) {
+            case "guardian_companion":
+                title = "Guardian companion mission";
+                details = "Runs the existing safety patrol, then escorts your already-selected player and returns to your marked home. Select the player and mark a home in this same dimension first. The mission stops if any stage is not server-verified.";
+                break;
+            case "scout_and_return":
+                title = "Safe scout and return";
+                details = "Explores only verified safe terrain within the existing movement budget, then returns to your marked home in the same dimension. Mark a home first. Unknown terrain remains blocked.";
+                break;
+            case "collect_and_return":
+                title = "Retrieve resource and return";
+                details = "Approaches only a previously selected, server-observed item drop. It must verify the inventory increase before starting the marked-home return. Select the drop and mark a home first.";
+                break;
+            case "escort_and_return":
+                title = "Player escort and return";
+                details = "Follows your already-selected visible player using bounded navigation, then returns to your marked home. Select the player and mark a home in this dimension first.";
+                break;
+            default:
+                Toast.makeText(this, "Unknown Bedrock mission.", Toast.LENGTH_SHORT).show();
+                return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(details + "\n\nOnly one gameplay task controls movement at a time. Manual movement keeps priority. A failed, interrupted or newly blocked stage stops the mission.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Start mission", (dialog, which) ->
+                        requestGameplay("native_skill_start", true, null, null, 0, skillId))
+                .show();
     }
 
 
@@ -826,6 +932,63 @@ public final class DashboardActivity extends Activity {
             if (current.getBoolean("movement_input_active", false) && !manualMovementReady) {
                 message += "\nLocal input: " + (inputState.isEmpty() ? "waiting" : inputState.replace('_', ' '));
                 if (!inputReason.isEmpty()) message += " · " + inputReason.replace('_', ' ');
+            }
+            String movementPresence = current.getString("movement_presence_state", "");
+            if (!movementPresence.isEmpty()) {
+                message += "\nMovement input queue: " + movementPresence.replace('_', ' ');
+                if ("waiting".equals(movementPresence)) {
+                    String presenceReason = current.getString("movement_presence_reason", "");
+                    if (!presenceReason.isEmpty())
+                        message += " · " + presenceReason.replace('_', ' ');
+                    message += " (retrying)";
+                }
+            }
+            String runtimeCapability = current.getString("runtime_capability_state", "");
+            if (!runtimeCapability.isEmpty())
+                message += "\nSystem capability assessment: " + runtimeCapability.replace('_', ' ');
+            String[] missingCapabilities = current.getStringArray("runtime_capability_missing");
+            if (missingCapabilities != null && missingCapabilities.length > 0)
+                message += "\nNot ready for task execution: " + String.join(", ", missingCapabilities).replace('_', ' ');
+            int queuedFrames = current.getInt("movement_frames", 0);
+            if (queuedFrames > 0) {
+                String inputFlags = current.getString("movement_last_input_flags", "");
+                message += "\nInput frames queued: " + queuedFrames;
+                if (!inputFlags.isEmpty()) message += " · last flags: " + inputFlags.replace('_', ' ');
+            }
+            if (current.getBoolean("movement_stuck_suspected", false)) {
+                String stuckReason = current.getString("movement_stuck_reason", "movement_input_without_server_progress");
+                message += "\nPossible stuck state: " + stuckReason.replace('_', ' ') +
+                        " · stop/reorient/repath suggested; no automatic movement issued.";
+            }
+            String awarenessState = current.getString("world_awareness_state", "");
+            if (!awarenessState.isEmpty()) {
+                message += "\nWorld awareness: " + awarenessState.replace('_', ' ') +
+                        (current.getBoolean("world_awareness_fresh", false) ? " · fresh" : " · stale");
+                long observationAgeMs = current.getLong("world_awareness_age_ms", -1);
+                if (observationAgeMs >= 0)
+                    message += " (" + (observationAgeMs / 1000) + "s ago)";
+                message += "\nNearby: " + current.getInt("world_nearby_players", 0) + " players · " +
+                        current.getInt("world_nearby_hostiles", 0) + " hostile · " +
+                        current.getInt("world_nearby_passive", 0) + " passive · " +
+                        current.getInt("world_nearby_drops", 0) + " drops";
+                message += "\nLocal terrain: " + current.getInt("world_terrain_walkable", 0) +
+                        " walkable · " + current.getInt("world_terrain_hazard", 0) + " hazards · " +
+                        current.getInt("world_terrain_unknown", 0) + " unknown cells";
+                message += "\nThree-layer surroundings analysis (one shared snapshot):";
+                for (String layerId : new String[]{"primary", "secondary", "tertiary"}) {
+                    String prefix = "world_layer_" + layerId + "_";
+                    String label = "primary".equals(layerId) ? "Primary · immediate safety" :
+                            ("secondary".equals(layerId) ? "Secondary · tactical area" : "Tertiary · strategic area");
+                    String layerState = current.getString(prefix + "state", "unavailable");
+                    message += "\n" + label + " [" + layerState.replace('_', ' ') + "] · radius " +
+                            current.getInt(prefix + "radius", 0) + " · coverage " +
+                            Math.round(current.getFloat(prefix + "coverage", 0f) * 100f) + "%";
+                    message += " · hazards " + current.getInt(prefix + "hazard", 0) +
+                            " · blocked " + current.getInt(prefix + "blocked", 0) +
+                            " · unknown " + current.getInt(prefix + "unknown", 0);
+                    message += " · hostiles " + current.getInt(prefix + "hostiles", 0) +
+                            " · players " + current.getInt(prefix + "players", 0);
+                }
             }
             String lastStatus = current.getString("last_command_status", "");
             String lastReason = current.getString("last_command_reason", "");
@@ -950,8 +1113,30 @@ public final class DashboardActivity extends Activity {
         extras.putBoolean("sprint", manualSprint);
         extras.putBoolean("sneak", manualSneak);
         extras.putInt("motion_ticks", 8);
+        // Capture immutable request values before enqueueing; the UI may change before execution.
+        final float sentMotionX = manualJoystickX;
+        final float sentMotionY = manualJoystickY;
+        final boolean sentJump = manualJump;
+        final boolean sentSprint = manualSprint;
+        final boolean sentSneak = manualSneak;
         worldReader.execute(() -> {
+            org.json.JSONObject sent = new org.json.JSONObject();
+            try {
+                sent.put("mode", effectiveMode).put("motionX", sentMotionX)
+                        .put("motionY", sentMotionY).put("jump", sentJump)
+                        .put("sprint", sentSprint).put("sneak", sentSneak).put("ticks", 8);
+            } catch (org.json.JSONException ignored) {}
+            RuntimeLog.record(this, "manual_input_sent", sent);
             Bundle receipt = worldRequest("gameplay", session, extras);
+            org.json.JSONObject outcome = new org.json.JSONObject();
+            try {
+                outcome.put("mode", effectiveMode)
+                        .put("status", receipt != null && receipt.getBoolean("accepted") ? "accepted" : "rejected")
+                        .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
+                                : receipt.getString("reason", "unspecified"));
+            } catch (org.json.JSONException ignored) {}
+            RuntimeLog.record(this, receipt != null && receipt.getBoolean("accepted")
+                    ? "manual_input_accepted" : "manual_input_rejected", outcome);
             if (receipt == null || !receipt.getBoolean("accepted")) {
                 runOnUiThread(() -> {
                     if (generation == manualControlGeneration && !activeManualMode.isEmpty() &&
@@ -973,7 +1158,16 @@ public final class DashboardActivity extends Activity {
         if (session.isEmpty()) return;
         Bundle extras = new Bundle();
         extras.putString("action", "manual_stop");
-        worldReader.execute(() -> worldRequest("gameplay", session, extras));
+        worldReader.execute(() -> {
+            Bundle receipt = worldRequest("gameplay", session, extras);
+            org.json.JSONObject details = new org.json.JSONObject();
+            try {
+                details.put("status", receipt != null && receipt.getBoolean("accepted") ? "accepted" : "rejected")
+                        .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
+                                : receipt.getString("reason", "manual_control_released"));
+            } catch (org.json.JSONException ignored) {}
+            RuntimeLog.record(this, "manual_input_released", details);
+        });
     }
 
     private void stopManualControl() {
@@ -1241,7 +1435,16 @@ public final class DashboardActivity extends Activity {
                         + " · Server block changed: " + current.getBoolean("block_break_changed", false)
                         + (current.getString("block_break_reason", "").isEmpty() ? ""
                             : "\nBlock action note: " + current.getString("block_break_reason"))
-                        + "\nNavigation owner: " + addonNavOwner + " · " + addonNavState
+                        + "\nResource gathering: " + current.getString("resource_gather_status", "idle")
+                         + " · " + current.getString("resource_gather_type", "")
+                         + " · " + current.getString("resource_gather_block", "")
+                         + " · Block changed: " + current.getBoolean("resource_gather_block_changed", false)
+                         + " · Inventory verified: " + current.getBoolean("resource_gather_inventory_verified", false)
+                         + (current.getString("resource_gather_reason", "").isEmpty() ? ""
+                             : "\nGather note: " + current.getString("resource_gather_reason"))
+                         + "\nCrafting guide: " + current.getInt("crafting_guide_count")
+                         + " recipes · Live server recipes: " + current.getInt("crafting_server_recipe_count")
+                         + "\nNavigation owner: " + addonNavOwner + " · " + addonNavState
                         + (addonNavReason.isEmpty() ? "" : "\nNavigation note: " + addonNavReason)
                         + "\nCompanion advisor: " + advisorModeText
                         + ("off".equals(advisorModeText) ? "" :
@@ -1426,10 +1629,10 @@ public final class DashboardActivity extends Activity {
 
     private void showAutonomyConfirmation() {
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Experimental autonomous Follow/Return")
-                .setMessage("Only use in a safe private world. The bot attempts up to 20 short walking segments over 30 seconds, on verified terrain only, and stops if server movement is not confirmed. Start by selecting a Follow or Return goal. Unknown terrain, health danger and missing authority block movement.")
+                .setTitle("Autonomous Follow/Return")
+                .setMessage("Use only in a safe private world. Follow mode continuously tracks the selected player, keeps about 3 blocks of distance, waits safely if the player is temporarily not visible, and resumes when fresh position data returns. Return-home remains a bounded task. Both use verified terrain and stop on safety, session or dimension failures. Manual movement cancels Follow and takes control.")
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Start bounded Follow", (dialog, which) ->
+                .setPositiveButton("Start autonomous goal", (dialog, which) ->
                         requestGameplay("autonomy_follow", true))
                 .show();
     }
@@ -1577,7 +1780,7 @@ public final class DashboardActivity extends Activity {
         extras.putString("action", action);
         extras.putBoolean("confirmed", confirmed);
         if (playerName != null) {
-            if ("experimental_break".equals(action))
+            if ("experimental_break".equals(action) || "native_skill_start".equals(action))
                 extras.putString("block_position", playerName);
             else extras.putString("player_name", playerName);
         }
@@ -1585,13 +1788,33 @@ public final class DashboardActivity extends Activity {
             extras.putString("item_name", itemName);
             extras.putInt("item_count", itemCount);
         }
-        if (taskId != null) extras.putString("task_id", taskId);
+        if (taskId != null) {
+            if ("native_skill_start".equals(action)) extras.putString("skill_id", taskId);
+            else extras.putString("task_id", taskId);
+        }
         int generation = worldViewGeneration;
         worldReader.execute(() -> {
+            org.json.JSONObject sent = new org.json.JSONObject();
+            try {
+                sent.put("action", action).put("confirmed", confirmed)
+                        .put("hasPlayerTarget", playerName != null)
+                        .put("item", itemName == null ? "" : itemName)
+                        .put("itemCount", itemCount).put("hasTaskId", taskId != null);
+            } catch (org.json.JSONException ignored) {}
+            RuntimeLog.record(this, "app_command_sent", sent);
             Bundle receipt = worldRequest("gameplay", session, extras);
+            org.json.JSONObject outcome = new org.json.JSONObject();
+            boolean accepted = receipt != null && receipt.getBoolean("accepted");
+            try {
+                outcome.put("action", action)
+                        .put("status", accepted ? "accepted" : "rejected")
+                        .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
+                                : receipt.getString("reason", "unspecified"));
+            } catch (org.json.JSONException ignored) {}
+            RuntimeLog.record(this, accepted ? "app_command_accepted" : "app_command_rejected", outcome);
             runOnUiThread(() -> {
                 if (generation != worldViewGeneration || !dashboardVisible) return;
-                showStatus(receipt != null && receipt.getBoolean("accepted")
+                showStatus(accepted
                         ? "Gameplay command queued. Check the server response below."
                         : "Gameplay request could not be queued for this session.");
             });
@@ -1649,10 +1872,7 @@ public final class DashboardActivity extends Activity {
         var events = RuntimeLog.recent(this);
         String latest = events.isEmpty() ? "Ready" : RuntimeLog.describe(events.getLast());
         latestRuntimeStatus.setText("Latest status · " + latest);
-        if (failuresOnly) events.removeIf(event -> switch (event.optString("phase")) {
-            case "failed", "runtime_failed", "account_failed", "disconnected", "runtime_interrupted" -> false;
-            default -> true;
-        });
+        if (failuresOnly) events.removeIf(event -> !RuntimeLog.hasFailure(event));
         String history = events.isEmpty() && failuresOnly ? "No failures in recent events." : formatRuntimeEvents(events);
         if (!android.text.TextUtils.equals(runtimeEvents.getText(), history)) runtimeEvents.setText(history);
     }

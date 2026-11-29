@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.UUID;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -405,6 +406,105 @@ public final class WorldSessionProvider extends ContentProvider {
                     if (inputStatus.matches("[a-z_]{1,32}")) result.putString("movement_input_state", inputStatus);
                     if (inputReason.matches("[a-z_]{1,64}")) result.putString("movement_input_reason", inputReason);
                 }
+                JSONObject movementPresence = gameplay.optJSONObject("movementPresence");
+                if (movementPresence != null) {
+                    String presenceState = movementPresence.optString("state", "");
+                    String presenceReason = movementPresence.optString("reason", "");
+                    if (presenceState.matches("[a-z_]{1,24}"))
+                        result.putString("movement_presence_state", presenceState);
+                    if (presenceReason.matches("[a-z_]{1,64}"))
+                        result.putString("movement_presence_reason", presenceReason);
+                    int attempts = movementPresence.optInt("attempts", 0);
+                    if (attempts >= 0 && attempts <= 100000)
+                        result.putInt("movement_presence_attempts", attempts);
+                }
+                JSONObject runtimeExtensions = gameplay.optJSONObject("runtimeExtensions");
+                if (runtimeExtensions != null) {
+                    JSONObject capabilityAssessment = runtimeExtensions.optJSONObject("capabilityAssessment");
+                    if (capabilityAssessment != null) {
+                        String state = capabilityAssessment.optString("status", "");
+                        if (state.matches("[a-z_]{1,24}"))
+                            result.putString("runtime_capability_state", state);
+                        org.json.JSONArray missing = capabilityAssessment.optJSONArray("missing");
+                        if (missing != null) {
+                            java.util.ArrayList<String> values = new java.util.ArrayList<>();
+                            for (int i = 0; i < Math.min(6, missing.length()); i++) {
+                                String value = missing.optString(i, "");
+                                if (value.matches("[a-zA-Z][a-zA-Z0-9_]{0,31}")) values.add(value);
+                            }
+                            result.putStringArray("runtime_capability_missing", values.toArray(new String[0]));
+                        }
+                    }
+                    JSONObject worldAwareness = runtimeExtensions.optJSONObject("worldAwareness");
+                    if (worldAwareness != null) {
+                        String awarenessState = worldAwareness.optString("status", "");
+                        if (awarenessState.matches("[a-z_]{1,24}"))
+                            result.putString("world_awareness_state", awarenessState);
+                        JSONObject freshness = worldAwareness.optJSONObject("freshness");
+                        if (freshness != null) {
+                            result.putBoolean("world_awareness_fresh", freshness.optBoolean("fresh", false));
+                            long ageMs = freshness.optLong("ageMs", -1);
+                            if (ageMs >= 0 && ageMs <= 600000)
+                                result.putLong("world_awareness_age_ms", ageMs);
+                        }
+                        JSONObject counts = worldAwareness.optJSONObject("counts");
+                        if (counts != null) {
+                            for (String key : new String[]{"players", "hostiles", "passive", "neutral", "drops", "unknown"}) {
+                                result.putInt("world_nearby_" + key,
+                                        Math.max(0, Math.min(32, counts.optInt(key, 0))));
+                            }
+                        }
+                        JSONObject terrain = worldAwareness.optJSONObject("terrain");
+                        if (terrain != null) {
+                            for (String key : new String[]{"walkable", "blocked", "hazard", "unknown"}) {
+                                result.putInt("world_terrain_" + key,
+                                        Math.max(0, Math.min(289, terrain.optInt(key, 0))));
+                            }
+                            String terrainState = terrain.optString("status", "");
+                            if (terrainState.matches("[a-z_]{1,24}"))
+                                result.putString("world_terrain_state", terrainState);
+                        }
+                        JSONObject layers = worldAwareness.optJSONObject("layers");
+                        if (layers != null) {
+                            for (String layerId : new String[]{"primary", "secondary", "tertiary"}) {
+                                JSONObject layer = layers.optJSONObject(layerId);
+                                if (layer == null) continue;
+                                String prefix = "world_layer_" + layerId + "_";
+                                String layerState = layer.optString("status", "");
+                                if (layerState.matches("[a-z_]{1,24}"))
+                                    result.putString(prefix + "state", layerState);
+                                result.putInt(prefix + "radius", Math.max(0, Math.min(64, layer.optInt("radius", 0))));
+                                result.putInt(prefix + "sampled", Math.max(0, Math.min(4096, layer.optInt("sampledCells", 0))));
+                                result.putInt(prefix + "walkable", Math.max(0, Math.min(4096, layer.optInt("walkable", 0))));
+                                result.putInt(prefix + "blocked", Math.max(0, Math.min(4096, layer.optInt("blocked", 0))));
+                                result.putInt(prefix + "hazard", Math.max(0, Math.min(4096, layer.optInt("hazard", 0))));
+                                result.putInt(prefix + "unknown", Math.max(0, Math.min(4096, layer.optInt("unknown", 0))));
+                                double coverage = layer.optDouble("coverage", -1);
+                                if (Double.isFinite(coverage) && coverage >= 0 && coverage <= 1)
+                                    result.putFloat(prefix + "coverage", (float) coverage);
+                                JSONObject entityCounts = layer.optJSONObject("entities");
+                                if (entityCounts != null) {
+                                    result.putInt(prefix + "hostiles", Math.max(0, Math.min(32, entityCounts.optInt("hostiles", 0))));
+                                    result.putInt(prefix + "players", Math.max(0, Math.min(32, entityCounts.optInt("players", 0))));
+                                    result.putInt(prefix + "passive", Math.max(0, Math.min(32, entityCounts.optInt("passive", 0))));
+                                }
+                            }
+                        }
+                    }
+                    JSONObject stuckRecovery = runtimeExtensions.optJSONObject("stuckRecovery");
+                    JSONObject stuckAssessment = stuckRecovery == null ? null :
+                            stuckRecovery.optJSONObject("lastAssessment");
+                    if (stuckAssessment != null) {
+                        result.putBoolean("movement_stuck_suspected",
+                                stuckAssessment.optBoolean("stuck", false));
+                        String stuckReason = stuckAssessment.optString("reason", "");
+                        if (stuckReason.matches("[a-z_]{1,64}"))
+                            result.putString("movement_stuck_reason", stuckReason);
+                        double progress = stuckAssessment.optDouble("progress", Double.NaN);
+                        if (Double.isFinite(progress) && progress >= 0 && progress <= 1000)
+                            result.putFloat("movement_stuck_progress", (float) progress);
+                    }
+                }
                 JSONObject position = gameplay.optJSONObject("position");
                 if (position != null) {
                     result.putString("position", position.optString("x") + ", "
@@ -419,6 +519,21 @@ public final class WorldSessionProvider extends ContentProvider {
                     result.putInt("movement_frames", Math.max(0, movementSystem.optInt("framesSent", 0)));
                     result.putInt("movement_corrections", Math.max(0, movementSystem.optInt("corrections", 0)));
                     result.putBoolean("movement_unconfirmed", movementSystem.optBoolean("unconfirmedMovement", false));
+                    JSONObject lastInput = movementSystem.optJSONObject("lastInput");
+                    if (lastInput != null) {
+                        String tick = lastInput.optString("tick", "");
+                        if (tick.matches("[0-9]{1,24}"))
+                            result.putString("movement_last_input_tick", tick);
+                        org.json.JSONArray inputFlags = lastInput.optJSONArray("input");
+                        if (inputFlags != null) {
+                            java.util.ArrayList<String> flags = new java.util.ArrayList<>();
+                            for (int i = 0; i < Math.min(10, inputFlags.length()); i++) {
+                                String flag = inputFlags.optString(i, "");
+                                if (flag.matches("[a-z_]{1,64}")) flags.add(flag);
+                            }
+                            result.putString("movement_last_input_flags", String.join(", ", flags));
+                        }
+                    }
                     JSONObject terrain = movementSystem.optJSONObject("terrain");
                     result.putBoolean("movement_terrain_ready", terrain != null && !terrain.optBoolean("unknown", true));
                     if (terrain != null) {
@@ -602,6 +717,22 @@ public final class WorldSessionProvider extends ContentProvider {
                     result.putString("block_break_reason", breaker.optString("reason", ""));
                     result.putInt("block_break_frames", breaker.optInt("frames", 0));
                     result.putBoolean("block_break_changed", breaker.optBoolean("serverChanged", false));
+                }
+                JSONObject resourceGathering = gameplay.optJSONObject("resourceGathering");
+                if (resourceGathering != null) {
+                    result.putString("resource_gather_status", resourceGathering.optString("status",
+                            resourceGathering.optString("state", "idle")));
+                    result.putString("resource_gather_type", resourceGathering.optString("resource", ""));
+                    result.putString("resource_gather_block", resourceGathering.optString("blockName", ""));
+                    result.putString("resource_gather_reason", resourceGathering.optString("reason", ""));
+                    result.putBoolean("resource_gather_block_changed", resourceGathering.optBoolean("blockChanged", false));
+                    result.putBoolean("resource_gather_inventory_verified", resourceGathering.optBoolean("inventoryVerified", false));
+                }
+                JSONObject recipes = gameplay.optJSONObject("craftingRecipes");
+                if (recipes != null) {
+                    JSONArray guide = recipes.optJSONArray("guide");
+                    result.putInt("crafting_guide_count", guide == null ? 0 : guide.length());
+                    result.putInt("crafting_server_recipe_count", Math.max(0, recipes.optInt("supported", 0)));
                 }
                 JSONObject autonomy = gameplay.optJSONObject("autonomy");
                 if (autonomy != null) {
@@ -804,6 +935,21 @@ public final class WorldSessionProvider extends ContentProvider {
                 String skillId = extras.getString("skill_id", "");
                 if (!skillId.matches("[a-z][a-z0-9_]{2,47}")) return;
                 command.put("skillId", skillId).put("confirmed", true);
+                if ("wood_gathering".equals(skillId) || "stone_gathering".equals(skillId)) {
+                    String source = extras.getString("block_position", "").trim();
+                    String[] coordinates = source.split(",", -1);
+                    if (coordinates.length != 3) return;
+                    int x, y, z;
+                    try {
+                        x = Integer.parseInt(coordinates[0].trim());
+                        y = Integer.parseInt(coordinates[1].trim());
+                        z = Integer.parseInt(coordinates[2].trim());
+                    } catch (NumberFormatException invalid) { return; }
+                    if (Math.abs((long) x) > 30000000 || Math.abs((long) z) > 30000000 ||
+                            y < -256 || y > 512) return;
+                    command.put("args", new JSONObject().put("position",
+                            new JSONObject().put("x", x).put("y", y).put("z", z)));
+                }
             }
             if ("odyssey_observe".equals(action)) {
                 String primitive = extras.getString("primitive", "");
