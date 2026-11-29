@@ -3,13 +3,25 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  bedrockNativeSkillCatalog, evaluateBedrockSkill, startBedrockNativeSkill
+  bedrockNativeSkillCatalog, evaluateBedrockSkill, executeBedrockNativeObservation, startBedrockNativeSkill
 } = require('./bedrock-native-skill-system.cjs');
 
 function fixture() {
   const world = {
     closed: false, spawned: true, position: { x: 8.5, y: 64, z: 10.5 },
     positionUsable: () => true, commandsEnabled: true, permissionLevel: 'operator',
+    lastServerPositionAt: 1000, receivedChunks: new Map([['0:0:0', 1000]]),
+    terrain: {
+      snapshot: () => ({ decodedSections: 1, registryEntries: 3 }),
+      blockId: (_d, x, y, z) => x === 8 && y === 64 && z === 10 ? 7 : null,
+      blockName: (_d, x, y, z) => x === 8 && y === 64 && z === 10 ? 'minecraft:stone' : null,
+      kind: (_d, x, y, z) => x === 8 && y === 64 && z === 10 ? 'solid' : null,
+      tile: (_d, x, y, z) => x === 9 && y === 62 && z === 10 ? 'walkable' : 'unknown'
+    },
+    layerThree: { inventoryItems: () => ({ known: true, observedAt: 1000, counts: {
+      'minecraft:oak_log': 4, 'minecraft:stripped_oak_log': 2,
+      'minecraft:oak_planks': 12, 'minecraft:birch_planks': 3
+    } }) },
     lifeSenses: {}, intelligence: {}, clock: () => 1000,
     inventoryLedger: { playerInventory: () => ({
       known: true, fresh: true, registryKnown: true, unresolvedItemCount: 0
@@ -126,4 +138,52 @@ test('recipe crafting is experimental only when the live Bedrock craft capabilit
   const engine = { start: () => { throw new Error('crafting must use the dedicated Bedrock transaction executor'); } };
   assert.equal(startBedrockNativeSkill(world, manifest, engine, 'craft_recipe', { confirmed: true }).reason,
     'manual_experimental_executor_requires_dedicated_action_path');
+});
+
+
+test('five Level 1 read-only observations are advertised only with their live Bedrock prerequisites', () => {
+  const { world, manifest } = fixture();
+  const expected = [
+    ['inspect_block_above', 'checkBlockAbove'],
+    ['inspect_blocks_around', 'checkBlocksAround'],
+    ['find_safe_position', 'findSuitablePosition'],
+    ['count_logs', 'getLogsCount'],
+    ['count_planks', 'getPlanksCount']
+  ];
+  for (const [id, primitive] of expected) {
+    const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS.find(item => item.id === id);
+    assert.equal(definition.observationPrimitive, primitive);
+    assert.equal(evaluateBedrockSkill(definition, world, manifest).status, 'ready', id);
+    assert.equal(definition.mode, 'read_only');
+  }
+  world.positionUsable = () => false;
+  assert.equal(evaluateBedrockSkill(
+    require('./bedrock-native-skill-system.cjs').DEFINITIONS.find(item => item.id === 'inspect_blocks_around'),
+    world, manifest).reason, 'fresh_position_and_chunk_observation_required');
+});
+
+test('Level 1 observation skills execute only their existing read-only Bedrock primitives', () => {
+  const { world } = fixture();
+  const above = executeBedrockNativeObservation(world, 'inspect_block_above', {
+    position: { x: 8, y: 63, z: 10 }
+  });
+  assert.equal(above.status, 'ok');
+  assert.equal(above.result.name, 'minecraft:stone');
+  assert.equal(above.readOnly, true);
+  assert.equal(above.executed, false);
+
+  const nearby = executeBedrockNativeObservation(world, 'inspect_blocks_around');
+  assert.equal(nearby.status, 'ok');
+  assert.equal(nearby.result.blocks.length, 1);
+  assert.equal(nearby.result.unknownCellsOmitted, true);
+
+  const safe = executeBedrockNativeObservation(world, 'find_safe_position');
+  assert.equal(safe.status, 'ok');
+  assert.deepEqual(safe.result.position, { x: 9.5, y: 62, z: 10.5 });
+  assert.equal(safe.result.unknownCellsTreatedAsUnsafe, true);
+
+  assert.equal(executeBedrockNativeObservation(world, 'count_logs').result, 6);
+  assert.equal(executeBedrockNativeObservation(world, 'count_planks').result, 15);
+  assert.equal(executeBedrockNativeObservation(world, 'safe_exploration').reason,
+    'skill_is_not_a_read_only_observation');
 });
