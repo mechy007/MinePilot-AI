@@ -7,7 +7,9 @@
  * sends no correction, it continues only when local physics predicts real
  * progress after a grace period. It never attacks, breaks or places blocks.
  */
+const {BedrockMovementRecovery}=require('./bedrock-movement-recovery.cjs');
 const TICK_MS=250;
+const MAX_RECOVERY_ATTEMPTS=3;
 const MAX_STEPS=20;
 const MAX_RUN_MS=30000;
 const CORRECTION_GRACE_MS=1200;
@@ -35,6 +37,8 @@ class VerifiedAutonomyRunner {
     this.verifiedSteps=0;
     this.predictionSteps=0;
     this.followMode=false;
+    this.movementRecovery=new BedrockMovementRecovery({clock:this.clock});
+    this.recoveryAttempts=0;
   }
   route(world) {
     const plan=world.layerTwo?.preview(world.gameplayWorld());
@@ -50,7 +54,8 @@ class VerifiedAutonomyRunner {
       return {status:'rejected',reason:plan.reason??'route_not_ready'};
     if(!world.terrain || !world.routePlanner || !world.position)
       return {status:'rejected',reason:'terrain_decoder_unavailable'};
-    const nav=world.routePlanner(world.terrain,world.dimension,world.position,plan.nextPoint);
+    const nav=world.routePlanner(world.terrain,world.dimension,world.position,plan.nextPoint,
+      {blockedCells:this.movementRecovery.blockedCells()});
     if(nav?.status!=='route_found' || !finite3(nav.waypoint))
       return {status:'rejected',reason:nav?.reason??'unverified_terrain'};
     // Sprint only across at least three consecutive, verified, cardinal,
@@ -101,6 +106,7 @@ class VerifiedAutonomyRunner {
     this.startedAt=this.clock();
     this.initialDimension=world.dimension;
     this.awaiting=null;
+    this.recoveryAttempts=0;
     this.lastReason='autonomy_started_not_verified';
     this.interval=this.setInterval(()=>this.pulse(),TICK_MS);
     return {status:'accepted',reason:this.followMode?'continuous_player_follow_started':'bounded_autonomy_started'};
@@ -127,11 +133,13 @@ class VerifiedAutonomyRunner {
         const serverProgressed=distance(w.position,this.awaiting.position)>=MIN_PROGRESS;
         if(serverProgressed){
           this.verifiedSteps++;
+          this.movementRecovery.clearWaypoint(w.dimension,this.awaiting.target);
+          this.recoveryAttempts=0;
           this.awaiting=null;
           this.phase='ready';
           return;
         }
-        this.stop('server_corrected_without_progress');
+        this.recoverFailedStep('server_corrected_without_progress');
         return;
       }
       const predicted=motion.predictedPosition;
@@ -148,7 +156,7 @@ class VerifiedAutonomyRunner {
           this.phase='prediction_uncontradicted';
           return;
         }
-        this.stop('movement_prediction_no_progress');
+        this.recoverFailedStep('movement_prediction_no_progress');
         return;
       }
       this.phase='awaiting_server_correction';
@@ -178,9 +186,19 @@ class VerifiedAutonomyRunner {
     }
     this.stepCount++;
     this.phase='moving';
-    this.awaiting={position:{...w.position},
+    this.awaiting={position:{...w.position},target:{...route.waypoint},
       predictedPosition:finite3(predictedBefore)?{...predictedBefore}:{...w.position},
       observedAt:w.lastServerPositionAt,startedAt:this.clock()};
+  }
+  recoverFailedStep(reason) {
+    const target=this.awaiting?.target;
+    const blocked=target&&this.movementRecovery.blockWaypoint(this.world?.dimension,target,reason);
+    this.awaiting=null;
+    if(!blocked){this.stop(reason);return;}
+    this.recoveryAttempts++;
+    if(this.recoveryAttempts>MAX_RECOVERY_ATTEMPTS){this.stop('movement_recovery_exhausted');return;}
+    this.phase='replanning';
+    this.lastReason=reason;
   }
   stop(reason='user_stopped') {
     if(this.interval) this.clearInterval(this.interval);
@@ -196,6 +214,8 @@ class VerifiedAutonomyRunner {
       phase:this.phase,attemptedSteps:this.stepCount,
       serverVerifiedSteps:this.verifiedSteps,predictionSteps:this.predictionSteps,
       pulsesSent:this.stepCount,
+      movementRecovery:this.movementRecovery.snapshot(),
+      recoveryAttempts:this.recoveryAttempts,
       stopReason:this.lastReason,
       maxSteps:this.followMode?null:MAX_STEPS,executed:this.stepCount>0,
       autonomousMining:false,autonomousCombat:false};
