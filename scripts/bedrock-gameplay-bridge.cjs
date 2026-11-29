@@ -14,7 +14,8 @@ const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
 const { BedrockRecipeCatalog, sumItem } = require('./bedrock-recipe-catalog.cjs');
 const { buildFirstPersonScene } = require('./bedrock-first-person-scene.cjs');
 const { BedrockTerrainCheck } = require('./bedrock-terrain-check.cjs');
-const { gameplaySkillManifest, tickLearningEngine, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, startBedrockNativeSkill } = require('./bedrock-skill-manifest.cjs');
+const { gameplaySkillManifest, tickLearningEngine, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, startBedrockNativeSkill, executeBedrockNativeObservation } = require('./bedrock-skill-manifest.cjs');
+const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skill-system.cjs');
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
 
 const MAX_COMMAND_BYTES = 2048;
@@ -1629,6 +1630,9 @@ class BedrockGameplayBridge {
       return startLearningTask(this, raw.taskId, { confirmed: raw.confirmed });
     }
     if (raw.action === 'native_skill_start') {
+      const definition = NATIVE_SKILL_DEFINITIONS.find(item => item.id === raw.skillId);
+      if (definition?.observationPrimitive)
+        return executeBedrockNativeObservation(this, raw.skillId, raw.args ?? {});
       return startBedrockNativeSkill(this, evaluateCapabilities(this), learningEngineFor(this),
         raw.skillId, { confirmed: raw.confirmed });
     }
