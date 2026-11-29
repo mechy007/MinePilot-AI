@@ -11,7 +11,18 @@ public final class SkillsScreen {
 
     public static void render(Context context, LinearLayout body) {
         hero(context, body, "BOT SKILLS", "Capabilities",
-                "Level 2 implementation profiles are in place. Live Android Bedrock verification is still required.");
+                "Foundational Level 1 observations and Level 2 capabilities. Live Android Bedrock verification is still required.");
+        section(context, body, "Level 1 foundational observations");
+        skill(context, body, "Inspect block above", "LEVEL 1 · READ-ONLY", MinePilotTheme.ACCENT,
+                "Reads the already-observed block directly above a supplied position. Unknown block states are rejected.");
+        skill(context, body, "Inspect nearby blocks", "LEVEL 1 · READ-ONLY", MinePilotTheme.ACCENT,
+                "Scans a bounded area of decoded terrain and reports known blocks only. Unobserved cells are omitted, never guessed.");
+        skill(context, body, "Find a safe standing position", "LEVEL 1 · READ-ONLY", MinePilotTheme.ACCENT,
+                "Finds the nearest known walkable candidate from decoded collision data. It does not move the bot.");
+        skill(context, body, "Count logs in inventory", "LEVEL 1 · READ-ONLY", MinePilotTheme.ACCENT,
+                "Counts server-observed logs, wood, stems and hyphae from a fresh inventory snapshot.");
+        skill(context, body, "Count planks in inventory", "LEVEL 1 · READ-ONLY", MinePilotTheme.ACCENT,
+                "Counts server-observed plank items from a fresh inventory snapshot.");
         section(context, body, "Level 2 implementation");
         skill(context, body, "Vitals and survival safety", "LEVEL 2 · TEST REQUIRED", MinePilotTheme.WARNING,
                 "Tracks survival signals and applies safety holds before autonomous movement. Automatic eating and combat remain unavailable.");
