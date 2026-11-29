@@ -305,7 +305,7 @@ class BedrockGameplayAgent {
       const route=this.planRoute(world,world.position,this.targetPosition,{radius:16});
       return route?.status==='route_found'&&finite(route.waypoint)&&
         Array.isArray(route.path)&&route.path.length>=2
-        ? {status:'ready',waypoint:route.waypoint,jump:route.jump===true,swim:route.swim===true,climb:route.climb===true,sprint:route.sprint===true,waypointMode:route.waypointMode,reason:'bounded_goto_route_verified'}
+        ? {status:'ready',waypoint:route.waypoint,jump:route.jump===true,swim:route.swim===true,climb:route.climb===true,sprint:route.sprint===true,sprintJump:route.sprintJump===true,waypointMode:route.waypointMode,reason:'bounded_goto_route_verified'}
         : {status:'paused',reason:route?.reason??'goto_route_not_verified'};
     }
     if(this.goal==='explore') {
@@ -323,7 +323,7 @@ class BedrockGameplayAgent {
         return {status:'paused',reason:plan.reason??'target_not_visible'};
       const path=this.planRoute(world,world.position,plan.nextPoint);
       return path?.status==='route_found'&&finite(path.waypoint)?
-        {status:'ready',waypoint:path.waypoint,jump:path.jump===true,swim:path.swim===true,climb:path.climb===true,sprint:path.sprint===true,waypointMode:path.waypointMode,reason:'verified_follow_or_return_route'}:
+        {status:'ready',waypoint:path.waypoint,jump:path.jump===true,swim:path.swim===true,climb:path.climb===true,sprint:path.sprint===true,sprintJump:path.sprintJump===true,waypointMode:path.waypointMode,reason:'verified_follow_or_return_route'}:
         {status:'paused',reason:path?.reason??'path_not_verified'};
     }
     if(this.goal==='gather') {
@@ -336,7 +336,7 @@ class BedrockGameplayAgent {
         return {status:'paused',reason:drop?.reason??'item_drop_unavailable'};
       const path=this.planRoute(world,world.position,drop.nextPoint);
       return path?.status==='route_found'&&finite(path.waypoint)?
-        {status:'ready',waypoint:path.waypoint,jump:path.jump===true,swim:path.swim===true,climb:path.climb===true,sprint:path.sprint===true,waypointMode:path.waypointMode,reason:'observed_drop_route_verified'}:
+        {status:'ready',waypoint:path.waypoint,jump:path.jump===true,swim:path.swim===true,climb:path.climb===true,sprint:path.sprint===true,sprintJump:path.sprintJump===true,waypointMode:path.waypointMode,reason:'observed_drop_route_verified'}:
         {status:'paused',reason:path?.reason??'drop_route_not_verified'};
     }
     return {status:'paused',reason:'unsupported_goal'};
@@ -527,7 +527,7 @@ class BedrockGameplayAgent {
     const samePlannedMode=!movementIntent.waypointMode||movementIntent.waypointMode===path.waypointMode;
     const result=movement.runVerifiedStep?.(world,path.waypoint,8,{
       jump:path.jump===true,swim:path.swim===true,climb:path.climb===true,
-      sprint:movementIntent.sprint===true&&samePlannedMode,sprintJump:movementIntent.sprintJump===true&&samePlannedMode&&path.jump===true,routeVerified:true
+      sprint:(movementIntent.sprint===true||movementIntent.sprintJump===true)&&samePlannedMode,sprintJump:movementIntent.sprintJump===true&&samePlannedMode&&path.jump===true,routeVerified:true
     });
     if(result?.status!=='accepted') {
       this.noteFailure(result?.reason??'movement_input_rejected');return;
