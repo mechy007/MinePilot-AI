@@ -1,6 +1,6 @@
 # MinePilot Bedrock skill progression — Level 2
 
-Level 2 is an implementation tier above the initial Level 1 baseline. It is not a claim of expert mastery, a measured 10x performance gain, or successful execution on every Bedrock host. All skills still require current Bedrock evidence and Android live-world validation.
+MinePilot currently tracks 19 Level 2 capability profiles and 5 additional Level 1 foundational observation skills. The five Level 1 entries are deliberately not promoted to Level 2: they are narrow, read-only Bedrock primitives that form a reusable base for later upgrades. Neither level is a claim of expert mastery, a measured 10x performance gain, or successful execution on every Bedrock host. All skills still require current Bedrock evidence and Android live-world validation.
 
 | Skill | Level 2 implementation improvement |
 |---|---|
