@@ -102,3 +102,17 @@ test('clears stale recipe entries when a new Bedrock packet requests a catalogue
   catalog.observeCraftingData({ shaped_recipes: [], shapeless_recipes: [], clear_recipes: true });
   assert.equal(catalog.snapshot().total, 0);
 });
+
+
+test('recipe guide explains wood and stone progression, grid size and furnace limitations', () => {
+  const catalog = new BedrockRecipeCatalog();
+  const guide = catalog.snapshot().guide;
+  const byId = Object.fromEntries(guide.map(recipe => [recipe.id, recipe]));
+  assert.equal(byId.planks_from_log.output, 4);
+  assert.equal(byId.sticks.output, 4);
+  assert.equal(byId.crafting_table.station, '2x2 player crafting grid');
+  assert.deepEqual(byId.wooden_pickaxe.layout, ['PPP', '.S.', '.S.']);
+  assert.deepEqual(byId.stone_pickaxe.layout, ['CCC', '.S.', '.S.']);
+  assert.equal(byId.furnace.station, '3x3 crafting table');
+  assert.match(byId.stone_from_cobblestone.notes, /not implemented/);
+});

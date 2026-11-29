@@ -5,8 +5,9 @@ const assert = require('node:assert/strict');
 const { SKILLS } = require('./bedrock-skill-progression.cjs');
 const { COMPOSITE_SKILLS, taskPreflight } = require('./bedrock-open-world-skills.cjs');
 const {
-  WORKFLOWS, buildBedrockSkillEcosystem, evaluateBedrockSkillWorkflow,
-  startBedrockSkillWorkflow, tickBedrockSkillWorkflow, skillWorkflowSnapshot
+  WORKFLOWS, CAPABILITY_SOLUTIONS, buildBedrockSkillEcosystem,
+  evaluateBedrockSkillWorkflow, startBedrockSkillWorkflow,
+  tickBedrockSkillWorkflow, skillWorkflowSnapshot
 } = require('./bedrock-skill-ecosystem.cjs');
 
 function fixture() {
@@ -67,7 +68,27 @@ test('the dependency graph connects every progression skill to the shared world 
   assert.deepEqual(graph.disconnectedSkillIds, []);
   assert.ok(graph.edgeCount >= graph.nodeCount);
   assert.ok(graph.nodes.every(node => node.connected && node.reachableFromWorldInspection));
+  assert.ok(graph.edges.some(edge => edge.from === 'recipe_knowledge' && edge.to === 'single_recipe_crafting'));
+  assert.ok(graph.edges.some(edge => edge.from === 'wood_gathering' && edge.to === 'inventory_observation'));
+  assert.ok(graph.edges.some(edge => edge.from === 'stone_gathering' && edge.to === 'inventory_observation'));
+  assert.ok(graph.crossDomainEdgeCount >= 35,
+    'the ecosystem should connect observation, movement, survival, inventory and gameplay families');
+  assert.equal(graph.capabilityGapCount, CAPABILITY_SOLUTIONS.length);
+  assert.ok(graph.capabilityGapCount >= 18);
+  assert.ok(graph.blockedCapabilityCount > 0,
+    'missing Bedrock executors must remain visible as blocked capabilities');
+  assert.ok(graph.nodes.every(node => node.crossDomainConnectionCount > 0),
+    'every registered skill should participate in at least one cross-domain dependency');
   const ids = new Set(graph.nodes.map(node => node.id));
+  const solutionIds = new Set(CAPABILITY_SOLUTIONS.map(solution => solution.id));
+  for (const solution of graph.capabilitySolutions) {
+    assert.ok(solution.title && solution.currentLimit && solution.solution);
+    assert.ok(solution.acceptanceEvidence.length >= 2);
+    assert.ok(solution.linkedSkillIds.length > 0);
+    for (const dependency of solution.dependsOn)
+      assert.ok(ids.has(dependency) || solutionIds.has(dependency),
+        `unknown capability dependency ${dependency} in ${solution.id}`);
+  }
   for (const edge of graph.edges) {
     assert.ok(ids.has(edge.from), `missing dependency source ${edge.from}`);
     assert.ok(ids.has(edge.to), `missing dependency target ${edge.to}`);

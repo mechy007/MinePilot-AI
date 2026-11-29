@@ -1582,3 +1582,121 @@ test('gameplay command exceptions are retained in diagnostic history before prop
   assert.equal(last.errorName, 'TypeError');
   bridge.stop();
 });
+
+
+test('wood gathering accepts only observed log-family blocks and verifies block plus inventory delta', () => {
+  let now = 1000;
+  const client = new Client();
+  let inventory = { known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now,
+    items: [{ itemName: 'minecraft:oak_log', count: 0, empty: false }] };
+  const blockBreaker = { start: () => ({ status: 'accepted' }),
+    snapshot: () => ({ status: 'observed', serverChanged: true }), abort() {} };
+  const terrain = { reset() {}, levelChunk() {}, snapshot: () => ({ decodedSections: 0 }), blockName: () => 'minecraft:oak_log' };
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now, terrain, blockBreaker,
+    inventoryLedger: { reset() {}, observeSlot() {}, observeContent() {}, playerInventory: () => inventory, snapshot: () => ({ player: inventory }) },
+    movement: { stop() {}, stopPresence() {}, snapshot() { return { active: false, presenceActive: true }; } }
+  }).start();
+  client.emit('start_game', start); client.emit('spawn'); client.emit('level_chunk', { x: 0, z: 0, dimension: 0 });
+  assert.equal(bridge.startResourceGather('wood_gathering', { x: 8, y: 64, z: 10 }, true).status, 'accepted');
+  assert.equal(bridge.snapshot().resourceGathering.blockChanged, false);
+  bridge.observePendingResourceBlock({ position: { x: 8, y: 64, z: 10 } });
+  assert.equal(bridge.snapshot().resourceGathering.state, 'awaiting_server_confirmation');
+  inventory = { ...inventory, fresh: false, fullSnapshotFresh: false,
+    revision: 2, observedAt: ++now,
+    items: [{ itemName: 'minecraft:oak_log', count: 1, empty: false }] };
+  client.emit('inventory_slot', { window_id: 0, slot: 0,
+    item: { network_id: 5, count: 1, metadata: 0, has_stack_id: true,
+      stack_id: 24, block_runtime_id: 0 } });
+  assert.equal(bridge.snapshot().resourceGathering.status, 'awaiting_server_confirmation',
+    'an incremental slot delta must not replace the full-snapshot freshness gate');
+  inventory = { ...inventory, fresh: true, fullSnapshotFresh: true,
+    revision: 3, observedAt: ++now };
+  client.emit('inventory_content', { window_id: 0,
+    container: { container_id: 'hotbar_and_inventory' }, input: [] });
+  assert.equal(bridge.snapshot().resourceGathering.status, 'collected');
+  assert.equal(bridge.snapshot().resourceGathering.inventoryVerified, true);
+  bridge.stop();
+});
+
+test('a fresh authoritative inventory-slot increase can confirm a gather without renewing the full snapshot', () => {
+  let now = 1000;
+  const client = new Client();
+  let inventory = { known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now,
+    items: [{ itemName: 'minecraft:oak_log', count: 0, empty: true, source: 'full', observedAt: now }] };
+  const terrain = { reset() {}, levelChunk() {}, snapshot: () => ({ decodedSections: 0 }),
+    blockName: () => 'minecraft:oak_log' };
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now, terrain,
+    blockBreaker: { start: () => ({ status: 'accepted' }),
+      snapshot: () => ({ status: 'observed', serverChanged: true }), abort() {} },
+    inventoryLedger: { reset() {}, observeSlot() {}, observeContent() {},
+      playerInventory: () => inventory, snapshot: () => ({ player: inventory }) },
+    movement: { stop() {}, stopPresence() {}, snapshot() { return { active: false, presenceActive: true }; } }
+  }).start();
+  client.emit('start_game', start); client.emit('spawn');
+  client.emit('level_chunk', { x: 0, z: 0, dimension: 0 });
+  assert.equal(bridge.startResourceGather('wood_gathering', { x: 8, y: 64, z: 10 }, true).status, 'accepted');
+  bridge.observePendingResourceBlock({ position: { x: 8, y: 64, z: 10 } });
+  now += 100;
+  inventory = { ...inventory, revision: 2,
+    items: [{ itemName: 'minecraft:oak_log', count: 1, empty: false,
+      source: 'incremental', observedAt: now }] };
+  client.emit('inventory_slot', { window_id: 0, slot: 0,
+    item: { network_id: 5, count: 1, metadata: 0, has_stack_id: true,
+      stack_id: 25, block_runtime_id: 0 } });
+  const result = bridge.snapshot().resourceGathering;
+  assert.equal(result.status, 'collected');
+  assert.equal(result.inventoryVerified, true);
+  assert.equal(result.inventoryDelta[0].after, 1);
+  assert.equal(inventory.observedAt, 1000, 'incremental slot evidence must not rewrite the full-snapshot timestamp');
+  bridge.stop();
+});
+
+test('stone gathering verifies the fresh item in the currently selected hotbar slot', () => {
+  let now = 1000;
+  const client = new Client();
+  const inventory = { known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now,
+    items: [{ itemName: 'minecraft:cobblestone', count: 0, empty: false }] };
+  const terrain = { reset() {}, levelChunk() {}, snapshot: () => ({ decodedSections: 0 }), blockName: () => 'minecraft:stone' };
+  let held = { known: true, observedAt: now, slots: [
+    { slot: 1, itemName: 'minecraft:stone', count: 1, networkId: 9 },
+    { slot: 2, itemName: 'minecraft:iron_pickaxe', count: 1, networkId: 7 }
+  ] };
+  let breakCalls = 0;
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now, terrain,
+    layerThree: { reset() {}, hotbarItems: () => held },
+    inventoryLedger: { reset() {}, playerInventory: () => inventory },
+    blockBreaker: { start: () => { breakCalls++; return { status: 'accepted' }; },
+      snapshot: () => ({}), abort() {} },
+    movement: { stop() {}, stopPresence() {}, snapshot() { return { active: false, presenceActive: true }; } }
+  }).start();
+  client.emit('start_game', start); client.emit('spawn'); client.emit('level_chunk', { x: 0, z: 0, dimension: 0 });
+
+  // A stale selection record cannot overrule the actual currently selected slot.
+  bridge.lastHotbarSelection = { status: 'verified', itemName: 'minecraft:iron_pickaxe',
+    networkId: 7, slot: 1 };
+  bridge.selectedHotbarSlot = 1;
+  const reselect = bridge.startResourceGather('stone_gathering', { x: 8, y: 64, z: 10 }, true);
+  assert.equal(reselect.status, 'blocked');
+  assert.equal(reselect.reason, 'pickaxe_selection_sent_wait_for_server_confirmation_then_retry');
+  assert.equal(breakCalls, 0);
+  assert.deepEqual(client.sent.at(-1), { packet: 'player_hotbar',
+    value: { selected_slot: 2, window_id: 0, select_slot: true } });
+
+  // Only a matching fresh hotbar observation plus the server equipment ack unlocks mining.
+  held = { known: true, observedAt: ++now, slots: [
+    { slot: 1, itemName: 'minecraft:stone', count: 1, networkId: 9 },
+    { slot: 2, itemName: 'minecraft:iron_pickaxe', count: 1, networkId: 7 }
+  ] };
+  client.emit('mob_equipment', { runtime_entity_id: 123n, selected_slot: 2, slot: 2,
+    item: { network_id: 7, count: 1 } });
+  const started = bridge.startResourceGather('stone_gathering', { x: 8, y: 64, z: 10 }, true);
+  assert.equal(started.status, 'accepted');
+  assert.equal(breakCalls, 1);
+  bridge.stop();
+});
