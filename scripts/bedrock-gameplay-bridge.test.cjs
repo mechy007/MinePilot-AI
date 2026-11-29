@@ -693,6 +693,7 @@ test('native Level 1 inventory skill routes through the read-only executor', () 
   const client = new Client();
   const layerThree = {
     reset() {},
+    snapshot: () => ({}),
     inventoryItems: () => ({ known: true, observedAt: 10000, counts: {
       'minecraft:oak_log': 4, 'minecraft:stripped_oak_log': 2,
       'minecraft:oak_planks': 12, 'minecraft:birch_planks': 3
