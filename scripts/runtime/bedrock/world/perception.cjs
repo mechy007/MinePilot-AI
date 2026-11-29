@@ -105,7 +105,7 @@ function createWorldPerception(store,options={}){
    }
    return {status:freshness.fresh?'observed':'stale',reason:freshness.fresh?'fresh_server_observations':'spatial_observation_stale',
     observedOnly:true,dimension,freshness,entityCount:entities.length,counts,entities,terrain:terrainSummary,layers,
-    analysis:{mode:'parallel_same_snapshot',layers:['primary','secondary','tertiary'],unknownTerrainPolicy:'never_assume_safe'}};
+    analysis:{mode:'same_snapshot_multi_resolution',layers:['primary','secondary','tertiary'],unknownTerrainPolicy:'never_assume_safe'}};
   }
  };
 }
