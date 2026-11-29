@@ -69,8 +69,11 @@ function planBedrockResourceProgression(bridge, goalId, options = {}) {
   const now = typeof bridge.clock === 'function' ? bridge.clock() : Date.now();
   const maxAgeMs = Number.isFinite(options.maxAgeMs) ? Math.max(1000, Math.min(30000, options.maxAgeMs)) : 10000;
   const inventory = bridge.inventoryLedger?.playerInventory?.({ maxAgeMs });
+  const inventoryAge = now - inventory?.observedAt;
   if (!inventory?.known || !inventory.fresh || !inventory.fullSnapshotFresh ||
-      !inventory.registryKnown || inventory.unresolvedItemCount !== 0)
+      !inventory.registryKnown || inventory.unresolvedItemCount !== 0 ||
+      !Array.isArray(inventory.items) || !Number.isFinite(inventoryAge) ||
+      inventoryAge < 0 || inventoryAge > maxAgeMs)
     return blocked('fresh_resolved_server_inventory_required');
   const counts = inventoryCounts(inventory);
   const steps = [];
