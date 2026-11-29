@@ -868,6 +868,21 @@ public final class DashboardActivity extends Activity {
                 message += "\nLocal terrain: " + current.getInt("world_terrain_walkable", 0) +
                         " walkable · " + current.getInt("world_terrain_hazard", 0) + " hazards · " +
                         current.getInt("world_terrain_unknown", 0) + " unknown cells";
+                message += "\nThree-layer surroundings analysis (one shared snapshot):";
+                for (String layerId : new String[]{"primary", "secondary", "tertiary"}) {
+                    String prefix = "world_layer_" + layerId + "_";
+                    String label = "primary".equals(layerId) ? "Primary · immediate safety" :
+                            ("secondary".equals(layerId) ? "Secondary · tactical area" : "Tertiary · strategic area");
+                    String layerState = current.getString(prefix + "state", "unavailable");
+                    message += "\n" + label + " [" + layerState.replace('_', ' ') + "] · radius " +
+                            current.getInt(prefix + "radius", 0) + " · coverage " +
+                            Math.round(current.getFloat(prefix + "coverage", 0f) * 100f) + "%";
+                    message += " · hazards " + current.getInt(prefix + "hazard", 0) +
+                            " · blocked " + current.getInt(prefix + "blocked", 0) +
+                            " · unknown " + current.getInt(prefix + "unknown", 0);
+                    message += " · hostiles " + current.getInt(prefix + "hostiles", 0) +
+                            " · players " + current.getInt(prefix + "players", 0);
+                }
             }
             String lastStatus = current.getString("last_command_status", "");
             String lastReason = current.getString("last_command_reason", "");
