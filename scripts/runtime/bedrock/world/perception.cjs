@@ -29,10 +29,12 @@ function analyzeLayer(config,terrain,dimension,position,entities){
   coverage:0,levels:{},entityCount:entities.length,entities:countEntities(entities)};
  if(!terrain||typeof terrain.tile!=='function'){result.reason='verified_terrain_unavailable';return result;}
  const baseY=Math.floor(position.y-1.62+0.01);
+ const coordinates=[...new Set(Array.from({length:Math.floor(config.radius/config.stride)*2+1},
+  (_,index)=>(index-Math.floor(config.radius/config.stride))*config.stride).concat([0]))];
  for(const offset of config.verticalOffsets){
   const level={offset,walkable:0,blocked:0,hazard:0,unknown:0};
-  for(let dx=-config.radius;dx<=config.radius;dx+=config.stride){
-   for(let dz=-config.radius;dz<=config.radius;dz+=config.stride){
+  for(const dx of coordinates){
+   for(const dz of coordinates){
     let tile='unknown';
     try{tile=terrain.tile(dimension,Math.floor(position.x)+dx,baseY+offset,Math.floor(position.z)+dz);}catch{}
     if(!['walkable','blocked','hazard'].includes(tile))tile='unknown';
