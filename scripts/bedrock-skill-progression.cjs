@@ -1,7 +1,7 @@
 'use strict';
 
 // Level is an implementation tier, not a claim of live-world mastery.
-const VERSION = 'minepilot.bedrock-skill-progression.v2';
+const VERSION = 'minepilot.bedrock-skill-progression.v3';
 const SKILLS = Object.freeze([
 {id:'world_inspection',family:'observation',title:'World inspection',upgrades:['Dimension and world readiness gates','Shared observation-generation provenance'],evidence:['fresh authenticated Bedrock world snapshot','decoded terrain registry']},
 {id:'inventory_observation',family:'inventory',title:'Inventory observation',upgrades:['Freshness and item-registry validation','Unresolved item identifiers cannot be treated as known inventory'],evidence:['newer full server inventory snapshot','resolved item registry']},
@@ -26,7 +26,11 @@ const SKILLS = Object.freeze([
 {id:'inspect_blocks_around',level:1,family:'observation',title:'Inspect nearby blocks',evidence:['fresh player position','bounded server-observed terrain cells']},
 {id:'find_safe_position',level:1,family:'navigation',title:'Find a safe standing position',evidence:['decoded collision registry','known walkable candidate']},
 {id:'count_logs',level:1,family:'inventory',title:'Count logs in inventory',evidence:['fresh server inventory observation','resolved inventory item names']},
-{id:'count_planks',level:1,family:'inventory',title:'Count planks in inventory',evidence:['fresh server inventory observation','resolved inventory item names']}
+{id:'count_planks',level:1,family:'inventory',title:'Count planks in inventory',evidence:['fresh server inventory observation','resolved inventory item names']},
+{id:'guardian_companion',family:'workflow',title:'Guardian companion mission',upgrades:['Chain survival patrol, selected-player escort and marked-home return','Revalidate each stage before handing off the single gameplay owner'],evidence:['fresh survival and entity observations','selected player','same-dimension marked home','server-verified stage outcomes']},
+{id:'scout_and_return',family:'workflow',title:'Safe scout and return',upgrades:['Combine bounded terrain exploration with a verified home return','Stop the mission if the return stage loses its prerequisites'],evidence:['collision-classified route','minimum server-verified exploration steps','same-dimension marked home','server-verified return']},
+{id:'collect_and_return',family:'workflow',title:'Retrieve resource and return',upgrades:['Collect only a selected server-observed drop','Require authoritative inventory delta before homeward routing'],evidence:['fresh selected drop','fresh inventory baseline','server-confirmed pickup delta','same-dimension marked home']},
+{id:'escort_and_return',family:'workflow',title:'Player escort and return',upgrades:['Follow the selected visible player using bounded navigation','Return home only after the escort stage is server-verified'],evidence:['fresh selected-player observation','verified follow outcome','same-dimension marked home','server-verified return']}
 ]);
 const INDEX=new Map(SKILLS.map(skill=>[skill.id,skill]));
 function getSkillProgression(id){const skill=INDEX.get(id);if(!skill)return null;const level=skill.level??2;return{id:skill.id,family:skill.family,title:skill.title,level,previousLevel:level-1,tier:`level_${level}`,foundation:level===1,upgrades:[...(skill.upgrades??[])],requiredEvidence:[...(skill.evidence??[])],liveValidation:'required'};}
