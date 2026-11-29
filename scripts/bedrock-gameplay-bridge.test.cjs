@@ -1620,6 +1620,41 @@ test('wood gathering accepts only observed log-family blocks and verifies block 
   bridge.stop();
 });
 
+test('a fresh authoritative inventory-slot increase can confirm a gather without renewing the full snapshot', () => {
+  let now = 1000;
+  const client = new Client();
+  let inventory = { known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now,
+    items: [{ itemName: 'minecraft:oak_log', count: 0, empty: true, source: 'full', observedAt: now }] };
+  const terrain = { reset() {}, levelChunk() {}, snapshot: () => ({ decodedSections: 0 }),
+    blockName: () => 'minecraft:oak_log' };
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now, terrain,
+    blockBreaker: { start: () => ({ status: 'accepted' }),
+      snapshot: () => ({ status: 'observed', serverChanged: true }), abort() {} },
+    inventoryLedger: { reset() {}, observeSlot() {}, observeContent() {},
+      playerInventory: () => inventory, snapshot: () => ({ player: inventory }) },
+    movement: { stop() {}, stopPresence() {}, snapshot() { return { active: false, presenceActive: true }; } }
+  }).start();
+  client.emit('start_game', start); client.emit('spawn');
+  client.emit('level_chunk', { x: 0, z: 0, dimension: 0 });
+  assert.equal(bridge.startResourceGather('wood_gathering', { x: 8, y: 64, z: 10 }, true).status, 'accepted');
+  bridge.observePendingResourceBlock({ position: { x: 8, y: 64, z: 10 } });
+  now += 100;
+  inventory = { ...inventory, revision: 2,
+    items: [{ itemName: 'minecraft:oak_log', count: 1, empty: false,
+      source: 'incremental', observedAt: now }] };
+  client.emit('inventory_slot', { window_id: 0, slot: 0,
+    item: { network_id: 5, count: 1, metadata: 0, has_stack_id: true,
+      stack_id: 25, block_runtime_id: 0 } });
+  const result = bridge.snapshot().resourceGathering;
+  assert.equal(result.status, 'collected');
+  assert.equal(result.inventoryVerified, true);
+  assert.equal(result.inventoryDelta[0].after, 1);
+  assert.equal(inventory.observedAt, 1000, 'incremental slot evidence must not rewrite the full-snapshot timestamp');
+  bridge.stop();
+});
+
 test('stone gathering verifies the fresh item in the currently selected hotbar slot', () => {
   let now = 1000;
   const client = new Client();
