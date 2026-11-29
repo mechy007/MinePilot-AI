@@ -319,7 +319,8 @@ class BedrockGameplayBridge {
       this.layerFour?.observeInventory(this.layerThree?.inventoryItems() ?? { known: false, observedAt: null, counts: {} });
       this.layerFive?.observeInventory(this.layerThree?.inventoryItems() ?? { known: false, observedAt: null, counts: {} });
       this.layerSix?.observeContainer(p);
-      this.checkPendingCraft();\n      this.checkPendingResourceGather();
+      this.checkPendingCraft();
+      this.checkPendingResourceGather();
     });
     this.bind('item_registry', p => {
       this.inventoryLedger?.observeItemRegistry(p);
@@ -674,7 +675,8 @@ class BedrockGameplayBridge {
       this.spawned = false;
       this.movementPresence = { ...this.movementPresence, state: 'waiting', reason: 'player_died' };
       this.autonomy?.stop('player_died');
-      this.blockBreaker?.abort('player_died');\n      this.cancelResourceGather('player_died');
+      this.blockBreaker?.abort('player_died');
+      this.cancelResourceGather('player_died');
       this.movement?.stopPresence?.('player_died');
       this.movement?.stop?.('player_died', { silent: true });
       this.layerTwo?.cancel?.();
@@ -1822,7 +1824,8 @@ class BedrockGameplayBridge {
       this.layerSeven?.setMode('off');
       this.addonNavigation?.emergencyStop();
       this.autonomy?.stop('user_stop');
-      this.blockBreaker?.abort('user_stop');\n      this.cancelResourceGather('user_stop');
+      this.blockBreaker?.abort('user_stop');
+      this.cancelResourceGather('user_stop');
       if (typeof this.movement?.releaseManual === 'function') this.movement.releaseManual();
       else this.movement?.stop?.();
       return { status: 'ok', reason: 'movement_cancelled' };
