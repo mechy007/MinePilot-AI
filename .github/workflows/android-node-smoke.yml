@@ -12,6 +12,8 @@ on:
       - scripts/session-diagnostics.test.cjs
       - scripts/bedrock-native-skill-system.cjs
       - scripts/bedrock-native-skill-system.test.cjs
+      - scripts/bedrock-skill-progression.cjs
+      - scripts/bedrock-skill-level-2.test.cjs
       - scripts/bedrock-block-placement.cjs
       - scripts/bedrock-block-placement.test.cjs
       - .agents/skills/minecraft-bedrock-qa/SKILL.md
