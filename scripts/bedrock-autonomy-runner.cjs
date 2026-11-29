@@ -51,9 +51,24 @@ class VerifiedAutonomyRunner {
     if(!world.terrain || !world.routePlanner || !world.position)
       return {status:'rejected',reason:'terrain_decoder_unavailable'};
     const nav=world.routePlanner(world.terrain,world.dimension,world.position,plan.nextPoint);
-    return nav?.status==='route_found' && nav.waypoint
-      ? {status:'ready',waypoint:nav.waypoint,jump:nav.jump===true,reason:nav.reason}
-      : {status:'rejected',reason:nav?.reason??'unverified_terrain'};
+    if(nav?.status!=='route_found' || !nav.waypoint)
+      return {status:'rejected',reason:nav?.reason??'unverified_terrain'};
+    // Sprint only across at least three consecutive, verified, cardinal,
+    // same-height route segments. A jump, drop, turn, short route or unknown
+    // terrain always falls back to normal walking.
+    const path=Array.isArray(nav.path)?nav.path:[];
+    const run=path.slice(0,4);
+    const flat=run.length===4 && run.every(point=>Number.isFinite(point?.y) &&
+      Math.abs(point.y-run[0].y)<0.01);
+    const segments=flat?run.slice(1).map((point,index)=>({
+      x:Math.round(point.x-run[index].x),z:Math.round(point.z-run[index].z)
+    })):[];
+    const straight=segments.length===3 && segments.every(step=>
+      Math.abs(step.x)+Math.abs(step.z)===1) &&
+      segments.every(step=>step.x===segments[0].x&&step.z===segments[0].z);
+    const sprint=nav.jump!==true && nav.waypointMode!=='fall' && flat && straight;
+    return {status:'ready',waypoint:nav.waypoint,jump:nav.jump===true,
+      sprint,reason:nav.reason};
   }
   safety(world) {
     if (!world || world.closed || !world.spawned || world.dimension==null ||
@@ -151,7 +166,9 @@ class VerifiedAutonomyRunner {
     if(route.status!=='ready'){this.stop(route.reason);return;}
     if(movement?.snapshot()?.active)return;
     const predictedBefore=movement?.snapshot?.()?.predictedPosition;
-    const result=movement?.runVerifiedStep(w,route.waypoint,8,{jump:route.jump===true});
+    const movementOptions={jump:route.jump===true};
+    if(route.sprint===true) movementOptions.sprint=true;
+    const result=movement?.runVerifiedStep(w,route.waypoint,8,movementOptions);
     if(result?.status!=='accepted'){
       this.stop(result?.reason??'movement_rejected');return;
     }

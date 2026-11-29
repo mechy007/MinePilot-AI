@@ -287,3 +287,22 @@ test('manual input is emitted by the live tick queue and release emits a neutral
   assert.equal(stopped.packet.input_data.includes('up'), false);
   controller.stop('session_closed');
 });
+
+
+test('verified automated sprint emits a short sprint input pulse then returns to neutral movement', () => {
+  const { controller, world } = movementWorld();
+  let now = 1000;
+  controller.clock = () => now;
+  assert.equal(controller.startPresence(world), true);
+  assert.equal(controller.runVerifiedStep(world,
+    { x: 4.5, y: 65.62, z: 0.5 }, 8, { sprint: true }).status, 'accepted');
+  const sprinting = controller.tick(101n);
+  assert.ok(sprinting.input_data.includes('up'));
+  assert.ok(sprinting.input_data.includes('sprinting'));
+  now += 200;
+  const released = controller.tick(102n);
+  assert.equal(released.input_data.includes('sprinting'), false);
+  assert.equal(released.input_data.includes('up'), false);
+  assert.deepEqual(released.move_vector, { x: 0, z: 0 });
+  controller.stop('session_closed');
+});

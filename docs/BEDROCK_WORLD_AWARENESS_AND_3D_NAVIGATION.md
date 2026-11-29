@@ -44,3 +44,12 @@ Every world-awareness refresh evaluates three analysis profiles from the same pl
 The power differs by precision and scope, not by permission to guess: primary is the most detailed, secondary is a wider tactical scan, and tertiary trades detail for reach. Each result reports its own sampling count, coverage, terrain counts, entity classifications and freshness. All layers preserve unknown cells; only verified terrain is classified as walkable, blocked or hazardous. A stale shared observation remains stale even if a layer's cached terrain summary exists.
 
 The Android diagnostics panel reports each layer's state, radius, coverage, hazards, blocked/unknown cells and nearby hostiles/players. The existing compact world-awareness fields remain available for compatibility.
+
+
+## Automated jump and sprint
+
+The Bedrock autonomy runner consumes only verified voxel-route metadata. A one-block verified step-up is the only automatic jump case; it sends a short jump pulse while forward movement continues. Drops and ordinary flat routes do not request jumping. Unknown terrain, missing collision data, dimension changes and survival safety holds stop the runner.
+
+Automatic sprint is deliberately narrower: the planner must provide at least three consecutive verified cardinal segments on the same height, with no turn, jump or drop. The movement controller emits a maximum three-tick sprint pulse, then returns to neutral so the next control cycle can re-check the route. Sprint is never inferred from distance alone, and the runner does not sprint through unknown terrain or bypass the existing manual-control and emergency-stop priorities.
+
+These are engine-level safeguards and regression-tested packet-input decisions. A successful CI build does not establish that the host accepted the inputs; live Android Bedrock validation remains required.

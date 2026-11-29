@@ -267,3 +267,46 @@ test('continuous Follow is not terminated by the finite-task time or step budget
   assert.equal(runner.snapshot().phase,'holding_follow_distance');
   runner.stop('test_cleanup');
 });
+
+
+test('continuous Follow enables sprint only for a long straight verified flat corridor',()=>{
+ let beat,received=null;const point={x:.5,y:65.62,z:.5};
+ const movement={capability:()=> 'ready',snapshot:()=>({active:false,predictedPosition:{...point}}),
+  runVerifiedStep(_w,_target,_ticks,options){received=options;return {status:'accepted'};},stop(){}};
+ const path=[{x:.5,y:65.62,z:.5},{x:1.5,y:65.62,z:.5},
+  {x:2.5,y:65.62,z:.5},{x:3.5,y:65.62,z:.5}];
+ const world={movement,terrain:terrain(),dimension:0,position:{...point},closed:false,spawned:true,
+  movementAuthority:1,lastServerPositionAt:1000,
+  layerTwo:{preview:()=>({goal:'follow',status:'route_unverified',nextPoint:{x:4.5,y:65.62,z:.5}})},
+  gameplayWorld:()=>({safetyHold:false}),
+  routePlanner:()=>({status:'route_found',waypoint:path[1],path,jump:false,waypointMode:'walk'})};
+ const runner=new VerifiedAutonomyRunner({clock:()=>1000,setInterval:fn=>{beat=fn;return 1;},clearInterval:()=>{}});
+ assert.equal(runner.enable(world,{confirmed:true}).status,'accepted');beat();
+ assert.deepEqual(received,{jump:false,sprint:true});
+ runner.stop('test_cleanup');
+});
+
+test('automatic sprint is disabled for turns, short paths, jumps and drops',()=>{
+ let beat,received=[];const point={x:.5,y:65.62,z:.5};
+ const movement={capability:()=> 'ready',snapshot:()=>({active:false,predictedPosition:{...point}}),
+  runVerifiedStep(_w,_target,_ticks,options){received.push(options);return {status:'accepted'};},stop(){}};
+ const flat=[{x:.5,y:65.62,z:.5},{x:1.5,y:65.62,z:.5},{x:2.5,y:65.62,z:.5},{x:3.5,y:65.62,z:.5}];
+ const cases=[
+  {path:flat.slice(0,3),jump:false,waypointMode:'walk'},
+  {path:[flat[0],flat[1],{x:1.5,y:65.62,z:1.5},{x:1.5,y:65.62,z:2.5}],jump:false,waypointMode:'walk'},
+  {path:flat,jump:true,waypointMode:'jump'},
+  {path:flat.map(p=>({...p,y:p.y-1})),jump:false,waypointMode:'fall'}
+ ];
+ for(let index=0;index<cases.length;index++){
+  let plan=cases[index],beatOne;
+  const world={movement,terrain:terrain(),dimension:0,position:{...point},closed:false,spawned:true,
+   movementAuthority:1,lastServerPositionAt:1000,
+   layerTwo:{preview:()=>({goal:'follow',status:'route_unverified',nextPoint:{x:4.5,y:65.62,z:.5}})},
+   gameplayWorld:()=>({safetyHold:false}),routePlanner:()=>({status:'route_found',
+    waypoint:plan.path[1],path:plan.path,jump:plan.jump,waypointMode:plan.waypointMode})};
+  const runner=new VerifiedAutonomyRunner({clock:()=>1000,setInterval:fn=>{beatOne=fn;return 1;},clearInterval:()=>{}});
+  assert.equal(runner.enable(world,{confirmed:true}).status,'accepted');beatOne();
+  assert.equal(received[index].sprint,undefined);
+  runner.stop('test_cleanup');
+ }
+});

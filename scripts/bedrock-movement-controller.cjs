@@ -360,12 +360,19 @@ class BedrockMovementController {
     const yawDegrees = Math.atan2(-dx, dz) * 180 / Math.PI;
     if (this.state) this.state.yaw = fromWireYaw(yawDegrees);
     const jump = options?.jump === true;
-    this.setControls({ x: 0, z: 1 }, { jump });
+    // Sprint is only requested by the verified route planner for a long,
+    // straight, level corridor. Keep the pulse deliberately short so the
+    // next navigation tick can re-check terrain before another burst.
+    const sprint = options?.sprint === true && !jump;
+    const durationTicks = sprint ? Math.min(ticks, 3) : ticks;
+    this.setControls({ x: 0, z: 1 }, { jump, sprint });
     this.jumpPulseDeadline = jump ? this.clock() + Math.max(50, Math.min(250,
       Number.isFinite(options.jumpPulseMs) ? options.jumpPulseMs : 150)) : null;
     this.manualHoldActive = true;
-    this.manualHoldDeadline = this.clock() + ticks * TICK_MS;
-    this.lastMovementResult = { status: 'accepted', reason: 'verified_navigation_step' };
+    this.manualHoldDeadline = this.clock() + durationTicks * TICK_MS;
+    this.lastMovementResult = { status: 'accepted',
+      reason: jump ? 'verified_navigation_jump_pulse' :
+        sprint ? 'verified_navigation_sprint_pulse' : 'verified_navigation_step' };
     return this.lastMovementResult;
   }
 
