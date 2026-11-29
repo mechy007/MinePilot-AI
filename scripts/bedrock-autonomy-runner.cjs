@@ -46,12 +46,12 @@ class VerifiedAutonomyRunner {
       return {status:'waiting',reason:plan.reason??'player_position_stale'};
     if(plan.status==='at_target')
       return {status:'complete',reason:'target_reached'};
-    if(plan.status!=='route_unverified'||!plan.nextPoint)
+    if(plan.status!=='route_unverified'||!finite3(plan.nextPoint))
       return {status:'rejected',reason:plan.reason??'route_not_ready'};
     if(!world.terrain || !world.routePlanner || !world.position)
       return {status:'rejected',reason:'terrain_decoder_unavailable'};
     const nav=world.routePlanner(world.terrain,world.dimension,world.position,plan.nextPoint);
-    if(nav?.status!=='route_found' || !nav.waypoint)
+    if(nav?.status!=='route_found' || !finite3(nav.waypoint))
       return {status:'rejected',reason:nav?.reason??'unverified_terrain'};
     // Sprint only across at least three consecutive, verified, cardinal,
     // same-height route segments. A jump, drop, turn, short route or unknown
@@ -75,6 +75,8 @@ class VerifiedAutonomyRunner {
         !world.position || ![1,2].includes(world.movementAuthority))
       return 'world_not_ready';
     if (world.gameplayWorld().safetyHold) return 'survival_safety_override';
+    if (world.movement?.snapshot?.()?.manualOverrideActive === true) return 'manual_control_preempted';
+    if (typeof world.positionUsable === 'function' && world.positionUsable() !== true) return 'server_position_stale';
     if (!world.terrain?.snapshot().collisionClassificationReady)
       return 'block_registry_unavailable';
     if (world.blockBreaker?.snapshot()?.active) return 'block_action_busy';
@@ -167,7 +169,7 @@ class VerifiedAutonomyRunner {
     if(movement?.snapshot()?.active)return;
     const predictedBefore=movement?.snapshot?.()?.predictedPosition;
     const movementOptions={jump:route.jump===true};
-    if(route.sprint===true) movementOptions.sprint=true;
+    if(route.sprint===true) { movementOptions.sprint=true; movementOptions.routeVerified=true; }
     const result=movement?.runVerifiedStep(w,route.waypoint,8,movementOptions);
     if(result?.status!=='accepted'){
       this.stop(result?.reason??'movement_rejected');return;
@@ -184,13 +186,14 @@ class VerifiedAutonomyRunner {
     const world=this.world;
     this.world=null;this.active=false;this.phase='idle';
     this.lastReason=reason;
-    if(world && world.movement?.snapshot()?.active)
+    if(world && reason!=='manual_control_preempted' && world.movement?.snapshot()?.active)
       world.movement.stop('autonomy_cancelled');
   }
   snapshot(){
     return {active:this.active,mode:this.followMode?'continuous_follow':'bounded_task',
       phase:this.phase,attemptedSteps:this.stepCount,
       serverVerifiedSteps:this.verifiedSteps,predictionSteps:this.predictionSteps,
+      pulsesSent:this.stepCount,
       stopReason:this.lastReason,
       maxSteps:this.followMode?null:MAX_STEPS,executed:this.stepCount>0,
       autonomousMining:false,autonomousCombat:false};
