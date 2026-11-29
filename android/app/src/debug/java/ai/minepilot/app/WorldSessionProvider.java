@@ -463,6 +463,32 @@ public final class WorldSessionProvider extends ContentProvider {
                             if (terrainState.matches("[a-z_]{1,24}"))
                                 result.putString("world_terrain_state", terrainState);
                         }
+                        JSONObject layers = worldAwareness.optJSONObject("layers");
+                        if (layers != null) {
+                            for (String layerId : new String[]{"primary", "secondary", "tertiary"}) {
+                                JSONObject layer = layers.optJSONObject(layerId);
+                                if (layer == null) continue;
+                                String prefix = "world_layer_" + layerId + "_";
+                                String layerState = layer.optString("status", "");
+                                if (layerState.matches("[a-z_]{1,24}"))
+                                    result.putString(prefix + "state", layerState);
+                                result.putInt(prefix + "radius", Math.max(0, Math.min(64, layer.optInt("radius", 0))));
+                                result.putInt(prefix + "sampled", Math.max(0, Math.min(4096, layer.optInt("sampledCells", 0))));
+                                result.putInt(prefix + "walkable", Math.max(0, Math.min(4096, layer.optInt("walkable", 0))));
+                                result.putInt(prefix + "blocked", Math.max(0, Math.min(4096, layer.optInt("blocked", 0))));
+                                result.putInt(prefix + "hazard", Math.max(0, Math.min(4096, layer.optInt("hazard", 0))));
+                                result.putInt(prefix + "unknown", Math.max(0, Math.min(4096, layer.optInt("unknown", 0))));
+                                double coverage = layer.optDouble("coverage", -1);
+                                if (Double.isFinite(coverage) && coverage >= 0 && coverage <= 1)
+                                    result.putFloat(prefix + "coverage", (float) coverage);
+                                JSONObject entityCounts = layer.optJSONObject("entities");
+                                if (entityCounts != null) {
+                                    result.putInt(prefix + "hostiles", Math.max(0, Math.min(32, entityCounts.optInt("hostiles", 0))));
+                                    result.putInt(prefix + "players", Math.max(0, Math.min(32, entityCounts.optInt("players", 0))));
+                                    result.putInt(prefix + "passive", Math.max(0, Math.min(32, entityCounts.optInt("passive", 0))));
+                                }
+                            }
+                        }
                     }
                     JSONObject stuckRecovery = runtimeExtensions.optJSONObject("stuckRecovery");
                     JSONObject stuckAssessment = stuckRecovery == null ? null :
