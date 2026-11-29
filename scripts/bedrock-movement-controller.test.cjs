@@ -295,7 +295,7 @@ test('verified automated sprint emits a short sprint input pulse then returns to
   controller.clock = () => now;
   assert.equal(controller.startPresence(world), true);
   assert.equal(controller.runVerifiedStep(world,
-    { x: 1.5, y: 1.62, z: 0.5 }, 8, { sprint: true, routeVerified: true }).status, 'accepted');
+    { x: 1.0, y: 1.62, z: 0.5 }, 8, { sprint: true, routeVerified: true }).status, 'accepted');
   const sprinting = controller.tick(101n);
   assert.ok(sprinting.input_data.includes('up'));
   assert.ok(sprinting.input_data.includes('sprinting'));
