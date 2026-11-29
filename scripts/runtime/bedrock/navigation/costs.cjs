@@ -1,5 +1,5 @@
 'use strict';
-const DEFAULTS = Object.freeze({ walk:1,water:4,climb:5,jump:6,fall:2,hazard:Infinity,unknown:Infinity });
+const DEFAULTS = Object.freeze({ walk:1,water:4,swim:4,climb:5,jump:6,fall:2,hazard:Infinity,unknown:Infinity });
 function estimateStepCost(step,options={}) {
   const costs={...DEFAULTS,...(options.costs??{})};
   if(!step||typeof step!=='object'||step.verified!==true)return Infinity;
