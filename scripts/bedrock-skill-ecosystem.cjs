@@ -92,7 +92,7 @@ const EDGES = Object.freeze([
   ['layered_world_analysis', 'terrain_awareness', 'multi_resolution_collision_and_hazard_context'],
   ['layered_world_analysis', 'obstacle_avoidance', 'primary_secondary_tertiary_hazard_layers'],
   ['layered_world_analysis', 'pathfinding', 'graded_route_cost_and_confidence'],
-  ['layered_world_analysis', 'safe_exploration', 'multi_scale_exploration_constraints'],
+  ['layered_world_analysis', 'pathfinding', 'multi_scale_exploration_constraints'],
   ['terrain_awareness', 'find_safe_position', 'known_footing_and_headroom_candidate'],
   ['terrain_awareness', 'single_block_placement', 'placement_support_and_neighbour_context'],
   ['terrain_awareness', 'wood_gathering', 'decoded_wood_target_and_reach_context'],
@@ -272,7 +272,7 @@ const CAPABILITY_SOLUTIONS = Object.freeze([
     title: 'Understand and execute contextual player commands',
     currentLimit: 'The runtime has selected-player workflows and explicit skill requests, but a complete command-intent and cancellation model is not yet present.',
     solution: 'Normalize commands into typed goals with target, quantity, range, deadline and autonomy scope; require confirmation for consequential actions and support interrupt, pause, resume and explain.',
-    dependsOn: ['entity_awareness','player_follow','guardian_companion','skill_workflow_orchestration','movement_priority','inventory_observation'],
+    dependsOn: ['entity_awareness','player_follow','guardian_companion','guardian_companion','movement_priority','inventory_observation'],
     acceptanceEvidence: ['ambiguous goals request clarification rather than dispatch','every goal has a cancellation token and owner','the user can inspect planned, active, blocked and verified stages'] },
   { id: 'event_driven_skill_orchestration', family: 'orchestration', status: 'partial',
     title: 'Make skill hand-offs event-driven and conflict-free',
@@ -528,6 +528,13 @@ function buildBedrockSkillEcosystem(world, manifest, engine = null) {
       if (!visited.has(neighbour)) queue.push(neighbour);
     }
   }
+  const familyById = new Map(SKILLS.map(skill => [skill.id, skill.family]));
+  const crossDomainConnectionCounts = new Map(SKILLS.map(skill => [skill.id, 0]));
+  for (const edge of edges) {
+    if (familyById.get(edge.from) === familyById.get(edge.to)) continue;
+    crossDomainConnectionCounts.set(edge.from, crossDomainConnectionCounts.get(edge.from) + 1);
+    crossDomainConnectionCounts.set(edge.to, crossDomainConnectionCounts.get(edge.to) + 1);
+  }
   const nodes = SKILLS.map(skill => {
     const progression = getSkillProgression(skill.id);
     return {
@@ -537,6 +544,7 @@ function buildBedrockSkillEcosystem(world, manifest, engine = null) {
       level: progression?.level ?? (skill.level ?? 2),
       connected: (incoming.get(skill.id) + outgoing.get(skill.id)) > 0,
       reachableFromWorldInspection: visited.has(skill.id),
+      crossDomainConnectionCount: crossDomainConnectionCounts.get(skill.id),
       inputs: [...(incoming.get(skill.id) > 0 ? edges.filter(edge => edge.to === skill.id).map(edge => edge.artifact) : [])],
       outputs: [...(outgoing.get(skill.id) > 0 ? edges.filter(edge => edge.from === skill.id).map(edge => edge.artifact) : [])]
     };
@@ -548,7 +556,6 @@ function buildBedrockSkillEcosystem(world, manifest, engine = null) {
     taskIds: [...workflow.taskIds],
     status: evaluateBedrockSkillWorkflow(world, manifest, workflow.id, engine).status
   }));
-  const familyById = new Map(SKILLS.map(skill => [skill.id, skill.family]));
   const crossDomainEdges = edges.filter(edge => familyById.get(edge.from) !== familyById.get(edge.to));
   const capabilitySolutions = CAPABILITY_SOLUTIONS.map(solution => ({
     ...solution,
@@ -580,6 +587,8 @@ function buildBedrockSkillEcosystem(world, manifest, engine = null) {
       unknownTerrainRemainsUnsafe: true,
       readOnlySkillsNeverWriteGameplay: true,
       unsupportedExecutorsRemainBlocked: true,
+      crossDomainEdgesAreEvidenceDependencies: true,
+      capabilitySolutionsArePlansNotExecutors: true,
       arbitraryCodeExecution: false
     }
   };
