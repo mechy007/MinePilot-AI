@@ -1420,7 +1420,16 @@ public final class DashboardActivity extends Activity {
                         + " · Server block changed: " + current.getBoolean("block_break_changed", false)
                         + (current.getString("block_break_reason", "").isEmpty() ? ""
                             : "\nBlock action note: " + current.getString("block_break_reason"))
-                        + "\nNavigation owner: " + addonNavOwner + " · " + addonNavState
+                        + "\nResource gathering: " + current.getString("resource_gather_status", "idle")
+                         + " · " + current.getString("resource_gather_type", "")
+                         + " · " + current.getString("resource_gather_block", "")
+                         + " · Block changed: " + current.getBoolean("resource_gather_block_changed", false)
+                         + " · Inventory verified: " + current.getBoolean("resource_gather_inventory_verified", false)
+                         + (current.getString("resource_gather_reason", "").isEmpty() ? ""
+                             : "\nGather note: " + current.getString("resource_gather_reason"))
+                         + "\nCrafting guide: " + current.getInt("crafting_guide_count")
+                         + " recipes · Live server recipes: " + current.getInt("crafting_server_recipe_count")
+                         + "\nNavigation owner: " + addonNavOwner + " · " + addonNavState
                         + (addonNavReason.isEmpty() ? "" : "\nNavigation note: " + addonNavReason)
                         + "\nCompanion advisor: " + advisorModeText
                         + ("off".equals(advisorModeText) ? "" :
