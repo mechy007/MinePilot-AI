@@ -38,7 +38,7 @@ function recipeFor(catalog, resultItem, counts, now, maxAgeMs, requiredOutput = 
   const recipe = candidates[0];
   const crafts = Math.ceil(requiredOutput / recipe.resultCount);
   const missing = (recipe.ingredients ?? []).filter(i => (counts[i.name] ?? 0) < i.count * crafts);
-  return { recipe, missing, crafts };
+  return missing.length ? null : { recipe, missing, crafts };
 }
 function recipeForMatching(catalog, predicate, counts, now, maxAgeMs, requiredOutput) {
   if (!catalog || !Number.isFinite(catalog.observedAt) || now - catalog.observedAt < 0 ||
