@@ -689,6 +689,32 @@ test('ODYSSEY read-only observation results survive the private IPC receipt boun
 });
 
 
+test('native Level 1 inventory skill routes through the read-only executor', () => {
+  const client = new Client();
+  const layerThree = {
+    reset() {},
+    inventoryItems: () => ({ known: true, observedAt: 10000, counts: {
+      'minecraft:oak_log': 4, 'minecraft:stripped_oak_log': 2,
+      'minecraft:oak_planks': 12, 'minecraft:birch_planks': 3
+    } })
+  };
+  const bridge = new BedrockGameplayBridge(client, { layerThree, clock: () => 10000 }).start();
+  initialized(client, bridge);
+  // This test isolates the action dispatch; the production Layer 8 preflight
+  // remains enabled and is exercised by the normal command lifecycle tests.
+  bridge.layerEight = null;
+  const result = bridge.executeCommand({
+    version: 'minepilot.gameplay.v1', requestId: 'level1-count-logs',
+    action: 'native_skill_start', skillId: 'count_logs'
+  });
+  assert.equal(result.status, 'ok');
+  assert.equal(result.result, 6);
+  assert.equal(result.primitive, 'getLogsCount');
+  assert.equal(result.readOnly, true);
+  assert.equal(result.executed, false);
+  bridge.stop();
+});
+
 test('general gameplay start reconciles learning results and generic stop cannot take ownership', () => {
   const client = new Client();
   let agent = { active: false, goal: 'none', reason: 'gameplay_run_budget_exhausted', serverVerifiedSteps: 3 };
