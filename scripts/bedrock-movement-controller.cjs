@@ -133,6 +133,7 @@ class BedrockMovementController {
     this.manualHoldDeadline = 0;
     this.jumpPulseDeadline = null;
     this.manualHoldActive = false;
+    this.manualOverrideActive = false;
     this.lastServerPosition = null;
     this.lastServerPositionAt = null;
     this.lastServerTick = null;
@@ -338,6 +339,7 @@ class BedrockMovementController {
       if (this.state) this.state.pitch = clamp(this.state.pitch +
         direction * (5 * Math.PI / 180), -Math.PI / 2, Math.PI / 2);
     }
+    this.manualOverrideActive = true;
     this.manualHoldActive = Math.hypot(vector.x, vector.z) > 0 || options.jump === true ||
       options.sprint === true || options.sneak === true;
     this.manualHoldDeadline = this.clock() + 1100;
@@ -352,7 +354,20 @@ class BedrockMovementController {
         !Number.isInteger(ticks) || ticks < 1 || ticks > 20)
       return { status: 'rejected', reason: 'movement_unavailable' };
     const dx = target.x - world.position.x;
+    const dy = target.y - world.position.y;
     const dz = target.z - world.position.z;
+    const horizontalDistance = Math.hypot(dx, dz);
+    if (horizontalDistance > 2.1 || Math.abs(dy) > 1.1) return { status:'rejected',reason:'waypoint_outside_single_step_bounds' };
+    if (options?.jump === true && options?.sprint === true) return { status:'rejected',reason:'jump_and_sprint_are_mutually_exclusive' };
+    if (options?.jump === true && dy < 0.5) return { status:'rejected',reason:'jump_requires_verified_step_up' };
+    if (options?.sprint === true && (options?.routeVerified !== true || Math.abs(dy)>0.15 || horizontalDistance>1.5))
+      return { status:'rejected',reason:'sprint_requires_verified_flat_route_segment' };
+    if(typeof world.terrain?.tile==='function'){
+      const tx=Math.floor(target.x),ty=Math.floor(target.y-EYE_HEIGHT+0.01),tz=Math.floor(target.z);
+      if(world.terrain.tile(world.dimension,tx,ty,tz)!=='walkable')return {status:'rejected',reason:'waypoint_not_verified_walkable'};
+      for(const [ox,oz] of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]])
+        if(world.terrain.tile(world.dimension,tx+ox,ty,tz+oz)==='hazard')return {status:'rejected',reason:'waypoint_adjacent_to_hazard'};
+    }
     if (Math.hypot(dx, dz) < 0.15) {
       this.releaseManual();
       return { status: 'ok', reason: 'target_reached' };
@@ -365,6 +380,7 @@ class BedrockMovementController {
     // next navigation tick can re-check terrain before another burst.
     const sprint = options?.sprint === true && !jump;
     const durationTicks = sprint ? Math.min(ticks, 3) : ticks;
+    this.manualOverrideActive = false;
     this.setControls({ x: 0, z: 1 }, { jump, sprint });
     this.jumpPulseDeadline = jump ? this.clock() + Math.max(50, Math.min(250,
       Number.isFinite(options.jumpPulseMs) ? options.jumpPulseMs : 150)) : null;
@@ -386,6 +402,7 @@ class BedrockMovementController {
     this.setControls();
     this.jumpPulseDeadline = null;
     this.manualHoldActive = false;
+    this.manualOverrideActive = false;
     this.manualHoldDeadline = 0;
     this.lastMovementResult = { status: 'idle', reason: 'manual_control_released' };
   }
@@ -713,6 +730,7 @@ class BedrockMovementController {
       lastServerAckAt: this.lastServerAckAt,
       state: this.started ? 'running' : 'stopped',
       active: this.manualHoldActive,
+      manualOverrideActive: this.manualOverrideActive,
       jumpPulseActive: this.jumpPulseDeadline !== null,
       framesSent: this.framesSent,
       corrections: this.corrections,
