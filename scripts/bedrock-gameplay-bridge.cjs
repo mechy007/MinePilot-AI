@@ -2114,8 +2114,16 @@ class BedrockGameplayBridge {
     if (!inventory || inventory.known !== true || inventory.fresh !== true ||
         inventory.fullSnapshotFresh !== true || inventory.registryKnown !== true ||
         inventory.unresolvedItemCount !== 0 || inventory.generation !== pending.inventoryGeneration ||
-        !Number.isInteger(inventory.revision) || inventory.revision <= pending.inventoryRevision ||
-        !Number.isFinite(inventory.observedAt) || inventory.observedAt <= pending.startedAt) return false;
+        !Number.isInteger(inventory.revision) || inventory.revision <= pending.inventoryRevision) return false;
+    // A fresh full snapshot taken after the break is sufficient. Otherwise,
+    // an authoritative incremental slot update may prove the post-start delta,
+    // but only while the full baseline snapshot remains fresh.
+    const fullSnapshotAfterStart = Number.isFinite(inventory.observedAt) &&
+      inventory.observedAt > pending.startedAt;
+    const incrementalItemAfterStart = Array.isArray(inventory.items) && inventory.items.some(item =>
+      pending.candidates.includes(item?.itemName) && item.source === 'incremental' &&
+      Number.isFinite(item.observedAt) && item.observedAt > pending.startedAt);
+    if (!fullSnapshotAfterStart && !incrementalItemAfterStart) return false;
     const increases = pending.candidates.map(name => ({
       itemName: name, before: pending.baseline[name] ?? 0, after: sumItem(inventory, name)
     })).filter(item => item.after > item.before);
