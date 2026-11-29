@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {SKILLS,skillProgressionSnapshot,getSkillProgression}=require('./bedrock-skill-progression.cjs');
 const {DEFINITIONS,bedrockNativeSkillCatalog}=require('./bedrock-native-skill-system.cjs');
 
-test('the Level 2 baseline remains intact and five new foundations are explicitly Level 1',()=>{
+test('the Level 2 baseline remains intact and six foundations are explicitly Level 1',()=>{
  const level2=['world_inspection','inventory_observation','terrain_awareness','layered_world_analysis',
   'entity_awareness','player_follow','return_home','pathfinding','obstacle_avoidance','automated_jump',
   'automated_sprint','manual_movement','movement_priority','survival_safety','observation_freshness',
