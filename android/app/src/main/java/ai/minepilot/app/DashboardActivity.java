@@ -22,6 +22,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
@@ -727,7 +728,51 @@ public final class DashboardActivity extends Activity {
     }
 
     private void showSkills() {
-        SkillsScreen.render(this, body);
+        SkillsScreen.render(this, body, new SkillsScreen.WorkflowActions() {
+            @Override public void onStartRequested(String skillId) {
+                showSkillWorkflowConfirmation(skillId);
+            }
+            @Override public void onStopRequested() {
+                requestGameplay("learning_stop", true, null, null, 0);
+            }
+        });
+    }
+
+    private void showSkillWorkflowConfirmation(String skillId) {
+        if (worldSessionId.isEmpty()) {
+            Toast.makeText(this, "Join your Bedrock world before starting a mission.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String title;
+        String details;
+        switch (skillId) {
+            case "guardian_companion":
+                title = "Guardian companion mission";
+                details = "Runs the existing safety patrol, then escorts your already-selected player and returns to your marked home. Select the player and mark a home in this same dimension first. The mission stops if any stage is not server-verified.";
+                break;
+            case "scout_and_return":
+                title = "Safe scout and return";
+                details = "Explores only verified safe terrain within the existing movement budget, then returns to your marked home in the same dimension. Mark a home first. Unknown terrain remains blocked.";
+                break;
+            case "collect_and_return":
+                title = "Retrieve resource and return";
+                details = "Approaches only a previously selected, server-observed item drop. It must verify the inventory increase before starting the marked-home return. Select the drop and mark a home first.";
+                break;
+            case "escort_and_return":
+                title = "Player escort and return";
+                details = "Follows your already-selected visible player using bounded navigation, then returns to your marked home. Select the player and mark a home in this dimension first.";
+                break;
+            default:
+                Toast.makeText(this, "Unknown Bedrock mission.", Toast.LENGTH_SHORT).show();
+                return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(details + "\n\nOnly one gameplay task controls movement at a time. Manual movement keeps priority. A failed, interrupted or newly blocked stage stops the mission.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Start mission", (dialog, which) ->
+                        requestGameplay("native_skill_start", true, null, null, 0, skillId))
+                .show();
     }
 
 
@@ -1673,7 +1718,10 @@ public final class DashboardActivity extends Activity {
             extras.putString("item_name", itemName);
             extras.putInt("item_count", itemCount);
         }
-        if (taskId != null) extras.putString("task_id", taskId);
+        if (taskId != null) {
+            if ("native_skill_start".equals(action)) extras.putString("skill_id", taskId);
+            else extras.putString("task_id", taskId);
+        }
         int generation = worldViewGeneration;
         worldReader.execute(() -> {
             org.json.JSONObject sent = new org.json.JSONObject();
