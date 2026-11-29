@@ -4,20 +4,26 @@ const assert=require('node:assert/strict');
 const {SKILLS,skillProgressionSnapshot,getSkillProgression}=require('./bedrock-skill-progression.cjs');
 const {DEFINITIONS,bedrockNativeSkillCatalog}=require('./bedrock-native-skill-system.cjs');
 
-test('every currently implemented skill baseline has an explicit Level 2 profile',()=>{
- const required=['world_inspection','inventory_observation','terrain_awareness','layered_world_analysis',
+test('the Level 2 baseline remains intact and five new foundations are explicitly Level 1',()=>{
+ const level2=['world_inspection','inventory_observation','terrain_awareness','layered_world_analysis',
   'entity_awareness','player_follow','return_home','pathfinding','obstacle_avoidance','automated_jump',
   'automated_sprint','manual_movement','movement_priority','survival_safety','observation_freshness',
   'observed_drop_retrieval','single_block_mining','single_recipe_crafting','single_block_placement'];
- assert.deepEqual(SKILLS.map(s=>s.id),required);
- for(const id of required){const profile=getSkillProgression(id);assert.equal(profile.level,2);
+ const level1=['inspect_block_above','inspect_blocks_around','find_safe_position','count_logs','count_planks'];
+ assert.deepEqual(SKILLS.filter(s=>(s.level??2)===2).map(s=>s.id),level2);
+ assert.deepEqual(SKILLS.filter(s=>s.level===1).map(s=>s.id),level1);
+ for(const id of level2){const profile=getSkillProgression(id);assert.equal(profile.level,2);
   assert.equal(profile.previousLevel,1);assert.equal(profile.liveValidation,'required');
   assert.ok(profile.upgrades.length>0);assert.ok(profile.requiredEvidence.length>0);}
+ for(const id of level1){const profile=getSkillProgression(id);assert.equal(profile.level,1);
+  assert.equal(profile.previousLevel,0);assert.equal(profile.foundation,true);
+  assert.equal(profile.upgrades.length,0);assert.ok(profile.requiredEvidence.length>0);}
 });
 
 test('Level 2 means implementation tier; CI is not live-world proof',()=>{
  const snapshot=skillProgressionSnapshot({worldReady:true,navigationReady:true});
- assert.equal(snapshot.currentLevel,2);assert.equal(snapshot.liveWorldValidationRequired,true);
+ assert.equal(snapshot.currentLevel,2);assert.equal(snapshot.skillCount,24);
+ assert.deepEqual(snapshot.levelCounts,{level1:5,level2:19});assert.equal(snapshot.liveWorldValidationRequired,true);
  assert.equal(snapshot.policy.ciAloneProvesLiveGameplay,false);
  assert.equal(snapshot.policy.unsupportedCapabilitiesRemainBlocked,true);
 });
@@ -33,7 +39,7 @@ test('native catalogue reports Level 2 without unlocking unsupported actions',()
  const catalog=bedrockNativeSkillCatalog(world,manifest);
  assert.equal(catalog.progression.currentLevel,2);
  for(const definition of DEFINITIONS){const row=catalog.skills.find(skill=>skill.id===definition.id);
-  assert.equal(row.progression.level,2,definition.id);}
+  assert.equal(row.progression.level,getSkillProgression(definition.progressionId).level,definition.id);}
  assert.equal(catalog.roadmap.find(item=>item.id==='combat').status,'unsupported');
  assert.equal(catalog.policy.unsupportedSkillsCanExecute,false);
 });
