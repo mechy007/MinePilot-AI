@@ -337,7 +337,7 @@ with ZipFile(zip_path, "w", ZIP_DEFLATED) as archive:
 with ZipFile(zip_path) as archive:
     required = {
         "android-xbox-auth-probe.cjs", "android-friend-world-join.cjs", "bedrock-gameplay-bridge.cjs", "bedrock-terrain-check.cjs",
-        "bedrock-skill-progression.cjs", "bedrock-skill-ecosystem.cjs", "bedrock-skill-coordinator.cjs", "bedrock-resource-progression.cjs", "bedrock-resource-progression.cjs", "bedrock-movement-recovery.cjs", "bedrock-local-path.cjs",
+        "bedrock-skill-progression.cjs", "bedrock-skill-ecosystem.cjs", "bedrock-skill-coordinator.cjs", "bedrock-resource-progression.cjs", "bedrock-movement-recovery.cjs", "bedrock-local-path.cjs",
         "runtime/bedrock/index.cjs",
         "runtime/bedrock/events/event-bus.cjs",
         "runtime/bedrock/adapters/packet-normalizer.cjs",
