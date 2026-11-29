@@ -33,6 +33,8 @@ on:
       - scripts/bedrock-local-path.test.cjs
       - scripts/bedrock-skill-ecosystem.cjs
       - scripts/bedrock-skill-ecosystem.test.cjs
+      - scripts/bedrock-skill-coordinator.cjs
+      - scripts/bedrock-skill-coordinator.test.cjs
       - scripts/bedrock-collision-data.cjs
       - scripts/bedrock-protocol-wire-contract.cjs
       - scripts/bedrock-autonomy-runner.cjs
