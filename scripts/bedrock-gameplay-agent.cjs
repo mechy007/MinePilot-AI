@@ -525,9 +525,19 @@ class BedrockGameplayAgent {
     }
     const from=copy(world.position);
     const samePlannedMode=!movementIntent.waypointMode||movementIntent.waypointMode===path.waypointMode;
+    // Revalidate every traversal flag against the fresh final route. Intent
+    // from the earlier goal planner is not sufficient on its own: terrain or
+    // route geometry may have changed before this packet is emitted.
+    const verifiedJump=movementIntent.jump===true&&path.jump===true;
+    const verifiedSprintJump=movementIntent.sprintJump===true&&path.sprintJump===true&&
+      verifiedJump&&samePlannedMode;
+    const verifiedSprint=movementIntent.sprint===true&&path.sprint===true&&
+      samePlannedMode&&!verifiedJump;
     const result=movement.runVerifiedStep?.(world,path.waypoint,8,{
-      jump:path.jump===true,swim:path.swim===true,climb:path.climb===true,
-      sprint:(movementIntent.sprint===true||movementIntent.sprintJump===true)&&samePlannedMode,sprintJump:movementIntent.sprintJump===true&&samePlannedMode&&path.jump===true,routeVerified:true
+      jump:verifiedJump,swim:movementIntent.swim===true&&path.swim===true,
+      climb:movementIntent.climb===true&&path.climb===true,
+      sprint:verifiedSprint||verifiedSprintJump,sprintJump:verifiedSprintJump,
+      routeVerified:true
     });
     if(result?.status!=='accepted') {
       this.noteFailure(result?.reason??'movement_input_rejected');return;
