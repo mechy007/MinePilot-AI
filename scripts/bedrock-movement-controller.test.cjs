@@ -328,6 +328,28 @@ test('manual movement ownership is reported and cleared on release', () => {
 });
 
 
+test('manual movement acquires and releases the highest-priority shared skill lease', () => {
+  const { controller, world } = movementWorld();
+  assert.equal(controller.startPresence(world), true);
+  assert.equal(controller.runManualHold(world,{mode:'forward',ticks:8}).status,'accepted');
+  const coordinator=world.skillCoordinator;
+  assert.ok(coordinator);
+  assert.equal(coordinator.snapshot().lease.owner,'manual_control');
+  assert.ok(coordinator.readEvents({types:['manual.input']}).length>0);
+  controller.releaseManual();
+  assert.equal(coordinator.snapshot().lease,null);
+  assert.ok(coordinator.readEvents({types:['action.released']}).length>0);
+  controller.stop('test_cleanup');
+});
+
+test('look-only manual controls do not retain a gameplay movement lease', () => {
+  const { controller, world } = movementWorld();
+  assert.equal(controller.startPresence(world), true);
+  assert.equal(controller.runManualHold(world,{mode:'turn_left'}).status,'accepted');
+  assert.equal(world.skillCoordinator.snapshot().lease,null);
+  controller.stop('test_cleanup');
+});
+
 test('verified sprint-jump is accepted and emits both Bedrock input flags',()=>{
  const {controller,world}=movementWorld();
  assert.equal(controller.startPresence(world),true);
