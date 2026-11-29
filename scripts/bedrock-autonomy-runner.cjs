@@ -177,9 +177,11 @@ class VerifiedAutonomyRunner {
     if(route.status!=='ready'){this.stop(route.reason);return;}
     if(movement?.snapshot()?.active)return;
     const predictedBefore=movement?.snapshot?.()?.predictedPosition;
-    const movementOptions={jump:route.jump===true,swim:route.swim===true,
-      climb:route.climb===true,sprintJump:route.sprintJump===true,routeVerified:true};
-    if(route.sprint===true) movementOptions.sprint=true;
+    const movementOptions={jump:route.jump===true};
+    if(route.swim===true)movementOptions.swim=true;
+    if(route.climb===true)movementOptions.climb=true;
+    if(route.sprint===true){movementOptions.sprint=true;movementOptions.routeVerified=true;}
+    if(route.sprintJump===true){movementOptions.sprint=true;movementOptions.sprintJump=true;movementOptions.routeVerified=true;}
     const result=movement?.runVerifiedStep(w,route.waypoint,8,movementOptions);
     if(result?.status!=='accepted'){
       this.stop(result?.reason??'movement_rejected');return;
