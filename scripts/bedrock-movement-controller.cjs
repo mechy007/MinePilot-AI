@@ -361,7 +361,9 @@ class BedrockMovementController {
     const climb = options?.climb === true, swim = options?.swim === true;
     if (options?.jump === true && dy < 0.5 && !swim && !climb) return {status:'rejected',reason:'jump_requires_verified_step_up'};
     if (options?.sprint === true && (options?.routeVerified !== true || horizontalDistance > 1.5 || (Math.abs(dy) > 0.15 && !options?.jump)))
-      return {status:'rejected',reason:'sprint_requires_verified_route_segment'};
+      return {status:'rejected',reason:'sprint_requires_verified_flat_route_segment'};
+    if (options?.sprint === true && options?.jump === true && options?.sprintJump !== true)
+      return {status:'rejected',reason:'sprint_jump_requires_verified_landing'};
     const sourceCell={x:Math.floor(world.position.x),y:Math.floor(world.position.y-EYE_HEIGHT+0.01),z:Math.floor(world.position.z)};
     const targetCell={x:Math.floor(target.x),y:Math.floor(target.y-EYE_HEIGHT+0.01),z:Math.floor(target.z)};
     const movementCell=(x,y,z)=>typeof world.terrain?.movementCell==='function'?world.terrain.movementCell(world.dimension,x,y,z):null;
@@ -385,7 +387,7 @@ class BedrockMovementController {
     if(horizontalDistance<0.15&&Math.abs(dy)<0.15){this.releaseManual();return {status:'ok',reason:'target_reached'};}
     if(!verticalOnly&&horizontalDistance<0.15){this.releaseManual();return {status:'rejected',reason:'vertical_movement_mode_required'};}
     if(!verticalOnly){const yawDegrees=Math.atan2(-dx,dz)*180/Math.PI;if(this.state)this.state.yaw=fromWireYaw(yawDegrees);}
-    const jump=options?.jump===true||(verticalOnly&&dy>0.15&&swim),sprint=options?.sprint===true;
+    const jump=options?.jump===true||(verticalOnly&&dy>0.15&&(swim||climb)),sprint=options?.sprint===true;
     const durationTicks=climb||swim?Math.min(ticks,8):sprint?Math.min(ticks,3):ticks;
     const vector=verticalOnly?{x:0,z:0}:{x:0,z:1},sneak=swim&&dy< -0.15;
     this.manualOverrideActive=false;this.setControls(vector,{jump,sprint,sneak});
