@@ -137,7 +137,7 @@ class BedrockSkillCoordinator {
     try { data = cloneEvidence(payload); }
     catch (error) { return { status: 'rejected', reason: error.message }; }
     const event = Object.freeze({
-      id: id ?? 'event-' + (this.sequence + 1), type, payload: data,
+      id: id ?? 'event-' + (this.sequence + 1), type, payload: deepFreeze(data),
       sequence: ++this.sequence, generation: this.generation, at: this.clock()
     });
     this.events.push(event);
@@ -147,6 +147,18 @@ class BedrockSkillCoordinator {
       if (removed?.id) this.eventIds.delete(removed.id);
     }
     return { status: 'emitted', event };
+  }
+
+  readEvents(options = {}) {
+    const afterSequence = Number.isSafeInteger(options.afterSequence)
+      ? Math.max(0, options.afterSequence) : 0;
+    const allowedTypes = Array.isArray(options.types)
+      ? new Set(options.types.filter(type => typeof type === 'string' && KEY.test(type)))
+      : null;
+    const limit = Number.isFinite(options.limit)
+      ? Math.max(1, Math.min(this.maxEvents, Math.round(options.limit))) : 32;
+    return this.events.filter(event => event.sequence > afterSequence &&
+      (!allowedTypes || allowedTypes.has(event.type))).slice(-limit);
   }
 
   acquireActionLease(owner, options = {}) {
