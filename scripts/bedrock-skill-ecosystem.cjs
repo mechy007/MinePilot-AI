@@ -15,6 +15,9 @@ const EDGES = Object.freeze([
   ['world_inspection', 'layered_world_analysis', 'shared_observation_generation'],
   ['world_inspection', 'entity_awareness', 'world_entity_context'],
   ['world_inspection', 'observation_freshness', 'observation_timestamp_context'],
+  ['world_inspection', 'inspect_block_above', 'player_position_and_dimension_context'],
+  ['world_inspection', 'inspect_blocks_around', 'bounded_world_observation_context'],
+  ['world_inspection', 'find_safe_position', 'player_position_and_collision_context'],
   ['inspect_block_above', 'terrain_awareness', 'vertical_block_observation'],
   ['inspect_blocks_around', 'terrain_awareness', 'bounded_nearby_block_observations'],
   ['find_safe_position', 'pathfinding', 'verified_safe_position_candidate'],
@@ -277,7 +280,6 @@ function buildBedrockSkillEcosystem(world, manifest, engine = null) {
   const outgoing = new Map(SKILLS.map(skill => [skill.id, 0]));
   for (const edge of edges) {
     adjacency.get(edge.from).add(edge.to);
-    adjacency.get(edge.to).add(edge.from);
     outgoing.set(edge.from, outgoing.get(edge.from) + 1);
     incoming.set(edge.to, incoming.get(edge.to) + 1);
   }
