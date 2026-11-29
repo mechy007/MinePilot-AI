@@ -2038,8 +2038,14 @@ class BedrockGameplayBridge {
       return { status: 'rejected', reason: 'fresh_resolved_inventory_baseline_required' };
     if (resource === 'stone' && (this.lastHotbarSelection?.status !== 'verified' ||
         !this.lastHotbarSelection.itemName?.endsWith('_pickaxe') ||
-        this.selectedHotbarSlot !== this.lastHotbarSelection.slot))
-      return { status: 'rejected', reason: 'server_confirmed_pickaxe_selection_required' };
+        this.selectedHotbarSlot !== this.lastHotbarSelection.slot)) {
+      const selection = this.selectHotbarTool('equipPickaxe');
+      return { status: 'blocked',
+        reason: selection.status === 'accepted'
+          ? 'pickaxe_selection_sent_wait_for_server_confirmation_then_retry'
+          : selection.reason ?? 'server_confirmed_pickaxe_selection_required',
+        toolSelection: selection };
+    }
     const started = this.blockBreaker?.start(this, position, true);
     if (started?.status !== 'accepted') return started ?? { status: 'rejected', reason: 'block_break_unavailable' };
     const pending = {
