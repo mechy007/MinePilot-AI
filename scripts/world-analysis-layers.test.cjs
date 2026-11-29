@@ -62,6 +62,6 @@ it('keeps hazards and blocked cells visible at each analysis depth',()=>{
 
 it('uses different spatial analysis profiles rather than three labels on one scan',()=>{
  assert.deepEqual(LAYERS.map(x=>[x.id,x.radius,x.stride,x.verticalOffsets.length]),[
-  ['primary',3,1,3],['secondary',7,2,3],['tertiary',15,4,1]
+  ['primary',3,1,3],['secondary',7,3,3],['tertiary',15,5,1]
  ]);
 });
