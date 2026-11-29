@@ -121,7 +121,10 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
     return { status: 'manual_experimental', reason: 'single_block_keep_command_with_server_ack_and_block_update_verification',
       canStart: true, confirmationRequired: true };
   }
-  if (definition.observationPrimitive === 'getRecipeGuide') {\n    return { status: 'ready', reason: 'curated_bedrock_recipe_guide_available', canStart: true, readOnly: true };\n  }\n  if (definition.observationPrimitive) {
+  if (definition.observationPrimitive === 'getRecipeGuide') {
+    return { status: 'ready', reason: 'curated_bedrock_recipe_guide_available', canStart: true, readOnly: true };
+  }
+  if (definition.observationPrimitive) {
     const now = typeof world.clock === 'function' ? world.clock() : Date.now();
     const positionFresh = world.spawned === true && world.position &&
       world.dimension != null && world.receivedChunks?.size > 0 &&
@@ -208,7 +211,13 @@ function executeBedrockNativeObservation(bridge, skillId, args = {}) {
   if (!definition) return { status: 'rejected', reason: 'unknown_bedrock_native_skill', executable: false };
   if (definition.mode !== 'read_only' || typeof definition.observationPrimitive !== 'string')
     return { status: 'rejected', reason: 'skill_is_not_a_read_only_observation', executable: false };
-  if (definition.observationPrimitive === 'getRecipeGuide')\n    return { status: 'ok', reason: 'bedrock_recipe_guide', guide: bridge.recipeCatalog?.snapshot?.(0)?.guide ?? [] };\n  return executeBedrockObservation(bridge, definition.observationPrimitive, args);
+  if (definition.observationPrimitive === 'getRecipeGuide') {
+    const snapshot = bridge.recipeCatalog?.snapshot?.(64) ?? {};
+    return { status: 'ok', reason: 'bedrock_recipe_guide', readOnly: true, executed: false,
+      guide: snapshot.guide ?? [], serverRecipes: snapshot.recipes ?? [],
+      serverRecipeCount: snapshot.supported ?? 0 };
+  }
+  return executeBedrockObservation(bridge, definition.observationPrimitive, args);
 }
 
 function startBedrockNativeSkill(world, manifest, engine, skillId, options = {}) {
