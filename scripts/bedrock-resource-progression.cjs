@@ -77,21 +77,27 @@ function planBedrockResourceProgression(bridge, goalId, options = {}) {
   if (goal.pickaxe && !pickaxe) {
     const logs = totalMatching(counts, LOGS);
     const planks = totalMatching(counts, PLANKS);
-    if (logs < 1) steps.push(step('gather_wood', 'requires_target',
-      { required: 1, reason: 'logs_can_be_broken_by_hand', targetSource: 'fresh_decoded_terrain' }));
-    if (planks < 3) {
-      const recipe = recipeFor(bridge.recipeCatalog?.snapshot?.(256), 'minecraft:oak_planks', counts, now, maxAgeMs);
-      steps.push(step('craft_planks', recipe ? 'preview_ready' : 'blocked',
-        { reason: recipe ? 'server_recipe_available' : 'matching_plank_recipe_or_inventory_missing',
-          requiredPlanks: 3, availablePlanks: planks, recipeId: recipe?.recipe?.id ?? null }));
-    }
     const sticks = counts['minecraft:stick'] ?? 0;
+    const tables = counts['minecraft:crafting_table'] ?? 0;
+    // 3 planks for the pickaxe + 4 for the table + 2 for two sticks.
+    const plankRequirement = (tables > 0 ? 0 : 4) + (sticks >= 2 ? 0 : 2) + 3;
+    const plankDeficit = Math.max(0, plankRequirement - planks);
+    const requiredLogs = Math.ceil(plankDeficit / 4);
+    if (logs < requiredLogs) steps.push(step('gather_wood', 'requires_target',
+      { requiredLogs: requiredLogs - logs, reason: 'logs_can_be_broken_by_hand', targetSource: 'fresh_decoded_terrain' }));
+    if (plankDeficit > 0) {
+      const catalog = bridge.recipeCatalog?.snapshot?.(256);
+      const plankRecipe = (catalog?.recipes ?? []).find(r => r?.supported === true && PLANKS.test(r.resultItem) &&
+        (r.ingredients ?? []).every(i => (counts[i.name] ?? 0) >= i.count));
+      steps.push(step('craft_planks', plankRecipe ? 'preview_ready' : 'blocked',
+        { reason: plankRecipe ? 'server_recipe_available' : 'matching_plank_recipe_or_inventory_missing',
+          requiredPlanks: plankRequirement, availablePlanks: planks, recipeId: plankRecipe?.id ?? null }));
+    }
     if (sticks < 2) {
       const recipe = recipeFor(bridge.recipeCatalog?.snapshot?.(256), 'minecraft:stick', counts, now, maxAgeMs);
       steps.push(step('craft_sticks', recipe ? 'preview_ready' : 'blocked',
         { requiredSticks: 2, availableSticks: sticks, recipeId: recipe?.recipe?.id ?? null }));
     }
-    const tables = counts['minecraft:crafting_table'] ?? 0;
     if (tables < 1) {
       const recipe = recipeFor(bridge.recipeCatalog?.snapshot?.(256), 'minecraft:crafting_table', counts, now, maxAgeMs);
       steps.push(step('craft_crafting_table', recipe ? 'preview_ready' : 'blocked',
