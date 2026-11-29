@@ -15,7 +15,7 @@ function fixture() {
     closed: false,
     clock: () => now,
     gameplayWorld: () => ({ safetyHold: false }),
-    gameplayAgent: { snapshot: () => ({ active: false }) },
+    gameplayAgent: { snapshot: () => ({ active: false }), start: () => ({ status: 'accepted' }), stop: () => ({ status: 'ok' }) },
     lifeSenses: {},
     intelligence: {},
     layerTwo: { snapshot: () => ({ homeKnown: true, preview: { goal: 'follow' } }) },
