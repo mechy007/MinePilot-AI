@@ -30,14 +30,28 @@ function inventoryCounts(inventory) {
 function totalMatching(counts, pattern) {
   return Object.entries(counts).reduce((sum, [name, count]) => sum + (pattern.test(name) ? count : 0), 0);
 }
-function recipeFor(catalog, resultItem, counts, now, maxAgeMs) {
+function recipeFor(catalog, resultItem, counts, now, maxAgeMs, requiredOutput = 1) {
   if (!catalog || !Number.isFinite(catalog.observedAt) || now - catalog.observedAt < 0 ||
       now - catalog.observedAt > maxAgeMs) return null;
   const candidates = (catalog.recipes ?? []).filter(r => r?.supported === true && r.resultItem === resultItem);
   if (candidates.length !== 1) return null;
   const recipe = candidates[0];
-  const missing = (recipe.ingredients ?? []).filter(i => (counts[i.name] ?? 0) < i.count);
-  return { recipe, missing };
+  const crafts = Math.ceil(requiredOutput / recipe.resultCount);
+  const missing = (recipe.ingredients ?? []).filter(i => (counts[i.name] ?? 0) < i.count * crafts);
+  return { recipe, missing, crafts };
+}
+function recipeForMatching(catalog, predicate, counts, now, maxAgeMs, requiredOutput) {
+  if (!catalog || !Number.isFinite(catalog.observedAt) || now - catalog.observedAt < 0 ||
+      now - catalog.observedAt > maxAgeMs) return null;
+  const candidates = (catalog.recipes ?? []).filter(r => r?.supported === true && predicate(r));
+  const ready = candidates.map(recipe => ({ recipe, crafts: Math.ceil(requiredOutput / recipe.resultCount) }))
+    .filter(entry => entry.recipe.ingredients.every(i => (counts[i.name] ?? 0) >= i.count * entry.crafts));
+  return ready.length === 1 ? ready[0] : null;
+}
+function applyRecipe(counts, recipe, crafts = 1) {
+  for (const ingredient of recipe.ingredients ?? [])
+    counts[ingredient.name] = Math.max(0, (counts[ingredient.name] ?? 0) - ingredient.count * crafts);
+  counts[recipe.resultItem] = (counts[recipe.resultItem] ?? 0) + recipe.resultCount * crafts;
 }
 function step(type, status, detail = {}) {
   return { type, status, ...detail, serverVerified: false };
@@ -88,23 +102,23 @@ function planBedrockResourceProgression(bridge, goalId, options = {}) {
     const projected = { ...counts };
     if (plankDeficit > 0) {
       const catalog = bridge.recipeCatalog?.snapshot?.(256);
-      const plankRecipe = (catalog?.recipes ?? []).find(r => r?.supported === true && PLANKS.test(r.resultItem) &&
-        (r.ingredients ?? []).every(i => (counts[i.name] ?? 0) >= i.count));
-      const crafts = plankRecipe ? Math.ceil(plankDeficit / plankRecipe.resultCount) : 0;
+      const plankPlan = recipeForMatching(catalog, r => PLANKS.test(r.resultItem), counts, now, maxAgeMs, plankDeficit);
+      const plankRecipe = plankPlan?.recipe ?? null;
+      const crafts = plankPlan?.crafts ?? 0;
       steps.push(step('craft_planks', plankRecipe ? 'preview_ready' : 'blocked',
         { reason: plankRecipe ? 'server_recipe_available' : 'matching_plank_recipe_or_inventory_missing',
           requiredPlanks: plankRequirement, availablePlanks: planks, crafts,
           recipeId: plankRecipe?.id ?? null }));
-      if (plankRecipe) projected[plankRecipe.resultItem] = (projected[plankRecipe.resultItem] ?? 0) + crafts * plankRecipe.resultCount;
+      if (plankRecipe) applyRecipe(projected, plankRecipe, crafts);
     }
     if (sticks < 2) {
-      const recipe = recipeFor(bridge.recipeCatalog?.snapshot?.(256), 'minecraft:stick', projected, now, maxAgeMs);
+      const recipe = recipeFor(bridge.recipeCatalog?.snapshot?.(256), 'minecraft:stick', projected, now, maxAgeMs, 2);
       steps.push(step('craft_sticks', recipe ? 'preview_ready' : 'blocked',
         { requiredSticks: 2, availableSticks: sticks, recipeId: recipe?.recipe?.id ?? null }));
-      if (recipe) projected['minecraft:stick'] = (projected['minecraft:stick'] ?? 0) + recipe.recipe.resultCount;
+      if (recipe) applyRecipe(projected, recipe.recipe, recipe.crafts);
     }
     if (tables < 1) {
-      const recipe = recipeFor(bridge.recipeCatalog?.snapshot?.(256), 'minecraft:crafting_table', projected, now, maxAgeMs);
+      const recipe = recipeFor(bridge.recipeCatalog?.snapshot?.(256), 'minecraft:crafting_table', projected, now, maxAgeMs, 1);
       steps.push(step('craft_crafting_table', recipe ? 'preview_ready' : 'blocked',
         { requiredPlanks: 4, availablePlanks: planks, recipeId: recipe?.recipe?.id ?? null }));
     }
@@ -134,4 +148,4 @@ function planBedrockResourceProgression(bridge, goalId, options = {}) {
   };
 }
 
-module.exports = { GOALS, PICKAXES, planBedrockResourceProgression };
+module.exports = { GOALS, PICKAXES, planBedrockResourceProgression, recipeFor, recipeForMatching };
