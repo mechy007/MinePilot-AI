@@ -319,7 +319,7 @@ class BedrockGameplayBridge {
       this.layerFour?.observeInventory(this.layerThree?.inventoryItems() ?? { known: false, observedAt: null, counts: {} });
       this.layerFive?.observeInventory(this.layerThree?.inventoryItems() ?? { known: false, observedAt: null, counts: {} });
       this.layerSix?.observeContainer(p);
-      this.checkPendingCraft();
+      this.checkPendingCraft();\n      this.checkPendingResourceGather();
     });
     this.bind('item_registry', p => {
       this.inventoryLedger?.observeItemRegistry(p);
@@ -332,7 +332,7 @@ class BedrockGameplayBridge {
     this.bind('set_time', p => this.layerFour?.observeTime(p?.time));
     this.bind('command_output', p => this.onCommandOutput(p));
     this.bind('update_block', p => {
-      this.blockBreaker?.observedBlock(p, this.dimension);
+      this.blockBreaker?.observedBlock(p, this.dimension);\n      this.observePendingResourceBlock(p);
       this.terrain?.updateBlock(p, this.dimension);
       this.observeBlockPlacement(p);
       this.layerThree?.observeBlock(p, this.dimension);
@@ -674,7 +674,7 @@ class BedrockGameplayBridge {
       this.spawned = false;
       this.movementPresence = { ...this.movementPresence, state: 'waiting', reason: 'player_died' };
       this.autonomy?.stop('player_died');
-      this.blockBreaker?.abort('player_died');
+      this.blockBreaker?.abort('player_died');\n      this.cancelResourceGather('player_died');
       this.movement?.stopPresence?.('player_died');
       this.movement?.stop?.('player_died', { silent: true });
       this.layerTwo?.cancel?.();
@@ -1633,6 +1633,8 @@ class BedrockGameplayBridge {
       const definition = NATIVE_SKILL_DEFINITIONS.find(item => item.id === raw.skillId);
       if (definition?.observationPrimitive)
         return executeBedrockNativeObservation(this, raw.skillId, raw.args ?? {});
+      if (raw.skillId === 'wood_gathering' || raw.skillId === 'stone_gathering')
+        return this.startResourceGather(raw.skillId, raw.args?.position, raw.confirmed === true);
       return startBedrockNativeSkill(this, evaluateCapabilities(this), learningEngineFor(this),
         raw.skillId, { confirmed: raw.confirmed });
     }
@@ -1820,7 +1822,7 @@ class BedrockGameplayBridge {
       this.layerSeven?.setMode('off');
       this.addonNavigation?.emergencyStop();
       this.autonomy?.stop('user_stop');
-      this.blockBreaker?.abort('user_stop');
+      this.blockBreaker?.abort('user_stop');\n      this.cancelResourceGather('user_stop');
       if (typeof this.movement?.releaseManual === 'function') this.movement.releaseManual();
       else this.movement?.stop?.();
       return { status: 'ok', reason: 'movement_cancelled' };
@@ -1989,6 +1991,121 @@ class BedrockGameplayBridge {
   cancelPendingBlockPlacement(reason = 'cancelled') {
     if (this.pendingBlockPlacement) return this.finishBlockPlacement('rejected', reason);
     return false;
+  }
+
+  resourceDropCandidates(resource, blockName) {
+    if (resource === 'wood') {
+      const woodBlock = /^minecraft:(?:stripped_)?(?:oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|crimson|warped)_(?:log|wood|stem|hyphae)$/;
+      return woodBlock.test(blockName) ? [blockName] : null;
+    }
+    const stoneBlocks = new Set([
+      'minecraft:stone', 'minecraft:deepslate', 'minecraft:cobblestone',
+      'minecraft:cobbled_deepslate', 'minecraft:granite', 'minecraft:diorite',
+      'minecraft:andesite', 'minecraft:tuff'
+    ]);
+    if (!stoneBlocks.has(blockName)) return null;
+    if (blockName === 'minecraft:stone') return ['minecraft:cobblestone', 'minecraft:stone'];
+    if (blockName === 'minecraft:deepslate') return ['minecraft:cobbled_deepslate', 'minecraft:deepslate'];
+    return [blockName];
+  }
+
+  startResourceGather(skillId, position, confirmed) {
+    const resource = skillId === 'wood_gathering' ? 'wood' :
+      skillId === 'stone_gathering' ? 'stone' : null;
+    if (!resource) return { status: 'rejected', reason: 'unknown_resource_gathering_skill' };
+    if (confirmed !== true) return { status: 'rejected', reason: 'confirmation_required' };
+    if (this.closed || !this.spawned || !this.position || this.dimension == null)
+      return { status: 'rejected', reason: 'authenticated_bedrock_world_required' };
+    if (this.pendingResourceGather || this.blockBreaker?.snapshot?.()?.active)
+      return { status: 'rejected', reason: 'resource_gathering_busy' };
+    if (this.autonomy?.snapshot?.()?.active || this.gameplayAgent?.snapshot?.()?.active)
+      return { status: 'rejected', reason: 'autonomous_movement_busy' };
+    if (!position || !['x','y','z'].every(key => Number.isInteger(position[key])))
+      return { status: 'rejected', reason: 'integer_block_position_required' };
+    const blockName = this.terrain?.blockName?.(this.dimension, position.x, position.y, position.z);
+    const candidates = this.resourceDropCandidates(resource, blockName);
+    if (!candidates) return { status: 'rejected', reason: 'selected_block_is_not_a_supported_resource_target',
+      observedBlock: blockName ?? null };
+    const inventory = this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
+    if (!inventory || inventory.known !== true || inventory.fresh !== true ||
+        inventory.fullSnapshotFresh !== true || inventory.registryKnown !== true ||
+        inventory.unresolvedItemCount !== 0 || !Number.isInteger(inventory.revision))
+      return { status: 'rejected', reason: 'fresh_resolved_inventory_baseline_required' };
+    if (resource === 'stone' && (this.lastHotbarSelection?.status !== 'verified' ||
+        !this.lastHotbarSelection.itemName?.endsWith('_pickaxe') ||
+        this.selectedHotbarSlot !== this.lastHotbarSelection.slot))
+      return { status: 'rejected', reason: 'server_confirmed_pickaxe_selection_required' };
+    const started = this.blockBreaker?.start(this, position, true);
+    if (started?.status !== 'accepted') return started ?? { status: 'rejected', reason: 'block_break_unavailable' };
+    const pending = {
+      resource, blockName, position: { ...position }, candidates,
+      baseline: Object.fromEntries(candidates.map(name => [name, sumItem(inventory, name)])),
+      inventoryRevision: inventory.revision, inventoryGeneration: inventory.generation,
+      startedAt: this.clock(), blockChanged: false, timer: null
+    };
+    pending.timer = setTimeout(() => {
+      if (this.pendingResourceGather !== pending) return;
+      this.finishResourceGather('incomplete', pending.blockChanged
+        ? 'block_changed_but_resource_inventory_increase_not_observed'
+        : 'server_block_change_not_observed');
+    }, 10000);
+    pending.timer.unref?.();
+    this.pendingResourceGather = pending;
+    this.lastResourceGather = {
+      status: 'awaiting_server_confirmation', resource, blockName,
+      position: { ...position }, blockChanged: false, inventoryVerified: false
+    };
+    return { status: 'accepted', reason: 'single_block_resource_gather_started_waiting_for_server_evidence',
+      resource, blockName, position: { ...position }, awaitingServerConfirmation: true };
+  }
+
+  observePendingResourceBlock(packet) {
+    const pending = this.pendingResourceGather;
+    if (!pending || !packet?.position ||
+        packet.position.x !== pending.position.x ||
+        packet.position.y !== pending.position.y ||
+        packet.position.z !== pending.position.z) return false;
+    const state = this.blockBreaker?.snapshot?.();
+    if (state?.status !== 'observed' || state?.serverChanged !== true) return false;
+    pending.blockChanged = true;
+    if (this.lastResourceGather) this.lastResourceGather = { ...this.lastResourceGather, blockChanged: true };
+    return this.checkPendingResourceGather();
+  }
+
+  checkPendingResourceGather() {
+    const pending = this.pendingResourceGather;
+    if (!pending || !pending.blockChanged) return false;
+    const inventory = this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
+    if (!inventory || inventory.known !== true || inventory.fresh !== true ||
+        inventory.fullSnapshotFresh !== true || inventory.registryKnown !== true ||
+        inventory.unresolvedItemCount !== 0 || inventory.generation !== pending.inventoryGeneration ||
+        !Number.isInteger(inventory.revision) || inventory.revision <= pending.inventoryRevision ||
+        !Number.isFinite(inventory.observedAt) || inventory.observedAt <= pending.startedAt) return false;
+    const increases = pending.candidates.map(name => ({
+      itemName: name, before: pending.baseline[name] ?? 0, after: sumItem(inventory, name)
+    })).filter(item => item.after > item.before);
+    if (!increases.length) return false;
+    this.finishResourceGather('collected', 'server_block_change_and_inventory_increase_observed', increases);
+    return true;
+  }
+
+  finishResourceGather(status, reason, inventoryDelta = []) {
+    const pending = this.pendingResourceGather;
+    if (!pending) return false;
+    this.pendingResourceGather = null;
+    if (pending.timer) clearTimeout(pending.timer);
+    this.lastResourceGather = {
+      status, reason, resource: pending.resource, blockName: pending.blockName,
+      position: { ...pending.position }, blockChanged: pending.blockChanged,
+      inventoryVerified: status === 'collected', inventoryDelta: inventoryDelta.map(item => ({ ...item })),
+      completedAt: this.clock()
+    };
+    return true;
+  }
+
+  cancelResourceGather(reason = 'cancelled') {
+    if (!this.pendingResourceGather) return false;
+    return this.finishResourceGather('stopped', reason);
   }
 
   startCraftRecipe(raw, args) {
