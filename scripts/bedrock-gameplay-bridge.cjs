@@ -1468,7 +1468,8 @@ class BedrockGameplayBridge {
       crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe.id,
         resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
       resourceGathering: this.pendingResourceGather ? {
-        state: 'awaiting_server_confirmation', resource: this.pendingResourceGather.resource,
+        state: 'awaiting_server_confirmation', status: 'awaiting_server_confirmation',
+        resource: this.pendingResourceGather.resource,
         blockName: this.pendingResourceGather.blockName, position: { ...this.pendingResourceGather.position },
         blockChanged: this.pendingResourceGather.blockChanged
       } : this.lastResourceGather ? { ...this.lastResourceGather } : { state: 'idle' },
