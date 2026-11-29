@@ -69,10 +69,12 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
   canTraverse:(from,to,edge)=>{
    const a=typeAt(from.x,from.y,from.z),b=typeAt(to.x,to.y,to.z),mode=edge?.mode;
    const dx=Math.abs(to.x-from.x),dy=Math.abs(to.y-from.y),dz=Math.abs(to.z-from.z);
-   if(dx+dy+dz!==1)return false;
-   if(mode==='walk')return dy===0&&a==='walk'&&b==='walk';
+   if(mode==='walk')return dx+dz===1&&dy===0&&a==='walk'&&b==='walk';
+   // A one-block step-up/down is a diagonal voxel transition: one horizontal
+   // cell plus one vertical cell. Keep it distinct from cardinal walking.
    if(mode==='jump'||mode==='fall')return dx+dz===1&&dy===1&&a==='walk'&&b==='walk';
-   if(mode==='swim')return (a==='water'||b==='water')&&['water','walk'].includes(a)&&['water','walk'].includes(b);
+   if(mode==='swim')return ((dx+dz===1&&dy===0)||(dx+dz===0&&dy===1))&&
+     (a==='water'||b==='water')&&['water','walk'].includes(a)&&['water','walk'].includes(b);
    if(mode==='climb')return a==='climb'&&b==='climb'&&dx+dz===0&&dy===1;
    if(mode==='climb_attach')return a==='walk'&&b==='climb'&&dy===0&&dx+dz===1;
    if(mode==='climb_detach')return a==='climb'&&b==='walk'&&dy===0&&dx+dz===1;
@@ -84,7 +86,15 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
  if(result.path.length<2)return fail('target_already_reached',result.expanded);
  for(let i=0;i<result.path.length;i++){
   const p=result.path[i];if(!safe(p.x,p.y,p.z))return fail('route_cell_not_safe',result.expanded);
-  if(i>0){const prev=result.path[i-1];if(Math.abs(p.x-prev.x)+Math.abs(p.y-prev.y)+Math.abs(p.z-prev.z)!==1)return fail('route_discontinuous',result.expanded);}
+  if(i>0){
+   const prev=result.path[i-1],dx=Math.abs(p.x-prev.x)+Math.abs(p.z-prev.z),dy=Math.abs(p.y-prev.y),mode=p.mode;
+   const valid=mode==='walk'?(dx===1&&dy===0):
+    (mode==='jump'||mode==='fall')?(dx===1&&dy===1):
+    mode==='swim'?((dx===1&&dy===0)||(dx===0&&dy===1)):
+    mode==='climb'?(dx===0&&dy===1):
+    (mode==='climb_attach'||mode==='climb_detach')?(dx===1&&dy===0):false;
+   if(!valid)return fail('route_discontinuous',result.expanded);
+  }
  }
  const path=result.path.map(p=>({x:p.x+0.5,y:p.y+1.62,z:p.z+0.5,mode:p.mode??'start'}));
  const first=path[1],waypointMode=first.mode,jump=waypointMode==='jump',swim=waypointMode==='swim';
