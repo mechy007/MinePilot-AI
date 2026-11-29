@@ -71,10 +71,12 @@ class VerifiedAutonomyRunner {
     const straight=segments.length===3 && segments.every(step=>
       Math.abs(step.x)+Math.abs(step.z)===1) &&
       segments.every(step=>step.x===segments[0].x&&step.z===segments[0].z);
-    const sprint=nav.jump!==true && nav.waypointMode!=='fall' && flat && straight;
+    const withinSprintBound=Math.hypot(nav.waypoint.x-world.position.x,nav.waypoint.z-world.position.z)<=1.5;
+    const sprint=withinSprintBound && nav.jump!==true && nav.waypointMode!=='fall' && flat && straight;
+    const sprintJump=withinSprintBound && nav.sprintJump===true;
     return {status:'ready',waypoint:nav.waypoint,jump:nav.jump===true,
-      swim:nav.swim===true,climb:nav.climb===true,sprintJump:nav.sprintJump===true,
-      sprint:nav.sprint===true||sprint,waypointMode:nav.waypointMode,reason:nav.reason};
+      swim:nav.swim===true,climb:nav.climb===true,sprintJump,
+      sprint:withinSprintBound&&(nav.sprint===true||sprint),waypointMode:nav.waypointMode,reason:nav.reason};
   }
   safety(world) {
     if (!world || world.closed || !world.spawned || world.dimension==null ||
