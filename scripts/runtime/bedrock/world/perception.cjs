@@ -13,6 +13,42 @@ function classifyEntity(entity){
  if(NEUTRAL.has(name))return 'neutral';
  return 'unknown';
 }
+const LAYERS=[
+ {id:'primary',power:'maximum',role:'immediate_safety_and_footing',radius:3,stride:1,verticalOffsets:[0,1,-1],entityRadius:8},
+ {id:'secondary',power:'high',role:'tactical_surroundings_and_route_shape',radius:7,stride:2,verticalOffsets:[0,1,-1],entityRadius:28},
+ {id:'tertiary',power:'strategic',role:'wide_area_patterns_and_exploration_context',radius:15,stride:4,verticalOffsets:[0],entityRadius:64}
+];
+function countEntities(entities){
+ const counts={players:0,hostiles:0,passive:0,neutral:0,drops:0,unknown:0};
+ for(const e of entities){const key={player:'players',hostile:'hostiles',passive:'passive',neutral:'neutral',item_drop:'drops'}[e.classification]??'unknown';counts[key]++;}
+ return counts;
+}
+function analyzeLayer(config,terrain,dimension,position,entities){
+ const result={id:config.id,power:config.power,role:config.role,radius:config.radius,samplingStride:config.stride,
+  verticalBands:config.verticalOffsets.slice(),status:'unknown',sampledCells:0,walkable:0,blocked:0,hazard:0,unknown:0,
+  coverage:0,levels:{},entityCount:entities.length,entities:countEntities(entities)};
+ if(!terrain||typeof terrain.tile!=='function'){result.reason='verified_terrain_unavailable';return result;}
+ const baseY=Math.floor(position.y-1.62+0.01);
+ for(const offset of config.verticalOffsets){
+  const level={offset,walkable:0,blocked:0,hazard:0,unknown:0};
+  for(let dx=-config.radius;dx<=config.radius;dx+=config.stride){
+   for(let dz=-config.radius;dz<=config.radius;dz+=config.stride){
+    let tile='unknown';
+    try{tile=terrain.tile(dimension,Math.floor(position.x)+dx,baseY+offset,Math.floor(position.z)+dz);}catch{}
+    if(!['walkable','blocked','hazard'].includes(tile))tile='unknown';
+    level[tile]++;result.sampledCells++;
+    if(offset===0)result[tile]++;
+   }
+  }
+  result.levels[String(offset)]=level;
+ }
+ const known=result.walkable+result.blocked+result.hazard;
+ result.coverage=result.sampledCells?Number((known/result.sampledCells).toFixed(3)):0;
+ result.status=result.unknown===0?'observed':known>0?'partial':'unknown';
+ result.risk={hazards:result.hazard,obstructions:result.blocked,unknown:result.unknown,
+  immediateThreats:result.entities.hostiles+result.entities.players};
+ return result;
+}
 function createWorldPerception(store,options={}){
  const clock=options.clock??Date.now,maxAgeMs=Math.max(250,Math.min(30000,options.maxAgeMs??5000));
  return {
@@ -34,7 +70,9 @@ function createWorldPerception(store,options={}){
   snapshot(input={}){
    const {position,dimension,terrain}=input,freshness=this.freshness();
    if(!position||!['x','y','z'].every(k=>Number.isFinite(position[k]))||!Number.isInteger(dimension)||dimension<0||dimension>2)
-    return {status:'unavailable',reason:'world_position_or_dimension_unavailable',freshness,entities:[],terrain:{status:'unknown',sampledCells:0,walkable:0,blocked:0,hazard:0,unknown:0}};
+    return {status:'unavailable',reason:'world_position_or_dimension_unavailable',freshness,entities:[],
+     terrain:{status:'unknown',sampledCells:0,walkable:0,blocked:0,hazard:0,unknown:0},
+     layers:Object.fromEntries(LAYERS.map(layer=>[layer.id,{id:layer.id,power:layer.power,status:'unavailable',reason:'world_position_or_dimension_unavailable'}]))};
    const radius=Math.max(1,Math.min(8,Number.isFinite(input.radius)?Math.floor(input.radius):4));
    const entities=this.nearbyEntities(position,{dimension,radius:Math.min(64,radius*4),limit:32}).entities??[];
    const terrainSummary={status:'unknown',radius,sampledCells:0,walkable:0,blocked:0,hazard:0,unknown:0,levels:{}};
@@ -43,8 +81,7 @@ function createWorldPerception(store,options={}){
     for(const offset of [0,1,-1]){
      const level={offset,walkable:0,blocked:0,hazard:0,unknown:0};
      for(let dx=-radius;dx<=radius;dx++)for(let dz=-radius;dz<=radius;dz++){
-      const x=Math.floor(position.x)+dx,z=Math.floor(position.z)+dz;
-      let tile='unknown';try{tile=terrain.tile(dimension,x,baseY+offset,z);}catch{}
+      let tile='unknown';try{tile=terrain.tile(dimension,Math.floor(position.x)+dx,baseY+offset,Math.floor(position.z)+dz);}catch{}
       if(!['walkable','blocked','hazard'].includes(tile))tile='unknown';
       level[tile]++;if(offset===0)terrainSummary[tile]++;
      }
@@ -52,11 +89,19 @@ function createWorldPerception(store,options={}){
     }
     terrainSummary.sampledCells=(radius*2+1)**2;terrainSummary.status=terrainSummary.unknown===0?'observed':'partial';
    }
-   const counts={players:0,hostiles:0,passive:0,neutral:0,drops:0,unknown:0};
-   for(const e of entities){const key={player:'players',hostile:'hostiles',passive:'passive',neutral:'neutral',item_drop:'drops'}[e.classification]??'unknown';counts[key]++;}
+   const counts=countEntities(entities);
+   // All layers consume the same position, dimension and observation generation.
+   // Sampling resolution and scope differ; no layer invents unseen terrain.
+   const layers={};
+   for(const config of LAYERS){
+    const nearby=this.nearbyEntities(position,{dimension,radius:config.entityRadius,limit:32}).entities??[];
+    layers[config.id]=analyzeLayer(config,terrain,dimension,position,nearby);
+    layers[config.id].freshness={...freshness};
+   }
    return {status:freshness.fresh?'observed':'stale',reason:freshness.fresh?'fresh_server_observations':'spatial_observation_stale',
-    observedOnly:true,dimension,freshness,entityCount:entities.length,counts,entities,terrain:terrainSummary};
+    observedOnly:true,dimension,freshness,entityCount:entities.length,counts,entities,terrain:terrainSummary,layers,
+    analysis:{mode:'parallel_same_snapshot',layers:['primary','secondary','tertiary'],unknownTerrainPolicy:'never_assume_safe'}};
   }
  };
 }
-module.exports={createWorldPerception,classifyEntity};
+module.exports={createWorldPerception,classifyEntity,LAYERS};
