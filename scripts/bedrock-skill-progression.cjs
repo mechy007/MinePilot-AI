@@ -1,0 +1,29 @@
+'use strict';
+
+// Level is an implementation tier, not a claim of live-world mastery.
+const VERSION = 'minepilot.bedrock-skill-progression.v1';
+const SKILLS = Object.freeze([
+{id:'world_inspection',family:'observation',title:'World inspection',upgrades:['Dimension and world readiness gates','Shared observation-generation provenance'],evidence:['fresh authenticated Bedrock world snapshot','decoded terrain registry']},
+{id:'inventory_observation',family:'inventory',title:'Inventory observation',upgrades:['Freshness and item-registry validation','Unresolved item identifiers cannot be treated as known inventory'],evidence:['newer full server inventory snapshot','resolved item registry']},
+{id:'terrain_awareness',family:'perception',title:'Terrain awareness',upgrades:['Coverage, risk and unknown cells reported independently','Unknown collision data remains unsafe'],evidence:['known collision mapping','server-observed terrain cells']},
+{id:'layered_world_analysis',family:'perception',title:'Three-layer world analysis',upgrades:['All layers derive from one entity read per snapshot','Each layer keeps independent range and terrain resolution'],evidence:['one consistent observation generation','per-layer sampled-cell counts']},
+{id:'entity_awareness',family:'perception',title:'Entity and mob awareness',upgrades:['Stale/future observations excluded','Per-layer freshness and excluded-record diagnostics'],evidence:['fresh entity timestamp','recognised Bedrock entity identifier']},
+{id:'player_follow',family:'navigation',title:'Player following',upgrades:['Re-evaluate selected player continuously','Safe hold during stale target observations','Trace each bounded movement pulse'],evidence:['fresh selected-player observation','verified route and movement outcome']},
+{id:'return_home',family:'navigation',title:'Return home',upgrades:['Same-dimension home validation','Replan from current position each cycle'],evidence:['marked home in current dimension','fresh server position','verified local route']},
+{id:'pathfinding',family:'navigation',title:'3D pathfinding',upgrades:['Bounded A* plus route continuity verification','Revalidate route cells before returning the waypoint'],evidence:['walkable start and goal','continuous cardinal route']},
+{id:'obstacle_avoidance',family:'navigation',title:'Obstacle and hazard avoidance',upgrades:['Eight-neighbour hazard buffer','Unknown cells never become safe footing'],evidence:['known footing and headroom','hazard-free adjacent safety ring']},
+{id:'automated_jump',family:'movement',title:'Automated jumping',upgrades:['One-block verified step-ups only','Short jump pulse released before the next route check'],evidence:['one-block upward waypoint','known collision envelope']},
+{id:'automated_sprint',family:'movement',title:'Automated sprint',upgrades:['Three straight, cardinal, same-height verified segments required','Short sprint pulse and no jump combination'],evidence:['verified flat corridor','route-planner sprint authorization']},
+{id:'manual_movement',family:'control',title:'Manual movement',upgrades:['Explicit manual-input ownership state','Movement remains separate from autonomous step ownership'],evidence:['Android command accepted','outbound Bedrock input telemetry']},
+{id:'movement_priority',family:'control',title:'Movement priority',upgrades:['Manual movement preempts autonomy','Autonomy relinquishes control without cancelling the user manual hold'],evidence:['manual-override state transition','neutral release frame']},
+{id:'survival_safety',family:'survival',title:'Survival safety',upgrades:['Safety and position-freshness checks each autonomy pulse','Unsafe states stop autonomous movement'],evidence:['fresh vitals and terrain','safety gate result']},
+{id:'observation_freshness',family:'reliability',title:'Observation freshness',upgrades:['Entity TTL filtering','Negative-age and stale observations excluded'],evidence:['non-negative observation age','observation TTL satisfied']},
+{id:'observed_drop_retrieval',family:'gathering',title:'Observed drop retrieval',upgrades:['Observation-led target selection','Completion requires server-confirmed inventory increase'],evidence:['fresh observed drop','authoritative inventory delta']},
+{id:'single_block_mining',family:'gathering',title:'Single-block mining',upgrades:['Single target, explicit confirmation and bounded duration','No success without matching server block update'],evidence:['confirmed target block','server block-change observation']},
+{id:'single_recipe_crafting',family:'crafting',title:'Single-recipe crafting',upgrades:['Resolved vanilla 2x2 recipes only','Stack response and newer inventory delta both required'],evidence:['server recipe ID','stack response','authoritative inventory delta']},
+{id:'single_block_placement',family:'building',title:'Single-block placement',upgrades:['Operator-only keep placement','Observed air target plus command acknowledgement and block update'],evidence:['operator permission','observed air cell','command ack and block update']}
+]);
+const INDEX=new Map(SKILLS.map(skill=>[skill.id,skill]));
+function getSkillProgression(id){const skill=INDEX.get(id);return skill?{id:skill.id,family:skill.family,title:skill.title,level:2,previousLevel:1,tier:'level_2',upgrades:[...skill.upgrades],requiredEvidence:[...skill.evidence],liveValidation:'required'}:null;}
+function skillProgressionSnapshot(context={}){return{version:VERSION,currentLevel:2,previousLevel:1,skillCount:SKILLS.length,implementationTier:'level_2',liveWorldValidationRequired:true,liveWorldConnected:context.worldReady===true,navigationReady:context.navigationReady===true,skills:SKILLS.map(skill=>getSkillProgression(skill.id)),policy:{levelMeansImplementationTier:true,ciAloneProvesLiveGameplay:false,unsupportedCapabilitiesRemainBlocked:true,requireFreshBedrockEvidence:true}};}
+module.exports={VERSION,SKILLS,getSkillProgression,skillProgressionSnapshot};
