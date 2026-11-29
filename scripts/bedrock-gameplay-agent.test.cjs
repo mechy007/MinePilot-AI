@@ -93,7 +93,9 @@ function fixture() {
     tick(){agent.pulse();ticks++;},
     changeLife(next){life={...life,...next};},
     setTerrainUnknown(value){muted=value;},
-    setMovementEnabled(value){enabled=value;},\n    setManualOverride(value){manualOverrideActive=value;active=value;},\n    setRouteMetadata(value){routeMetadata={...value};},
+    setMovementEnabled(value){enabled=value;},
+    setManualOverride(value){manualOverrideActive=value;active=value;},
+    setRouteMetadata(value){routeMetadata={...value};},
     movementEnds(){active=false;},
     advance(ms){now+=ms;},
     updatePosition(point){
