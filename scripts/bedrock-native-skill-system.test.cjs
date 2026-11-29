@@ -8,7 +8,7 @@ const {
 
 function fixture() {
   const world = {
-    closed: false, spawned: true, position: { x: 8.5, y: 64, z: 10.5 },
+    closed: false, spawned: true, position: { x: 8.5, y: 64, z: 10.5 }, dimension: 0,
     positionUsable: () => true, commandsEnabled: true, permissionLevel: 'operator',
     lastServerPositionAt: 1000, receivedChunks: new Map([['0:0:0', 1000]]),
     terrain: {
