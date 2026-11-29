@@ -67,6 +67,9 @@ test('the dependency graph connects every progression skill to the shared world 
   assert.deepEqual(graph.disconnectedSkillIds, []);
   assert.ok(graph.edgeCount >= graph.nodeCount);
   assert.ok(graph.nodes.every(node => node.connected && node.reachableFromWorldInspection));
+  assert.ok(graph.edges.some(edge => edge.from === 'recipe_knowledge' && edge.to === 'single_recipe_crafting'));
+  assert.ok(graph.edges.some(edge => edge.from === 'wood_gathering' && edge.to === 'inventory_observation'));
+  assert.ok(graph.edges.some(edge => edge.from === 'stone_gathering' && edge.to === 'inventory_observation'));
   const ids = new Set(graph.nodes.map(node => node.id));
   for (const edge of graph.edges) {
     assert.ok(ids.has(edge.from), `missing dependency source ${edge.from}`);
