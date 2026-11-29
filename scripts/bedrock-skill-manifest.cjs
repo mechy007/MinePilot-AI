@@ -5,6 +5,7 @@ const {
   evaluateOdysseySkill, listOdysseySkills, planOdysseySkill, summarizeOdysseyLibrary
 } = require('./bedrock-odyssey-skill-library.cjs');
 const { bedrockNativeSkillCatalog, startBedrockNativeSkill } = require('./bedrock-native-skill-system.cjs');
+const { skillProgressionSnapshot } = require('./bedrock-skill-progression.cjs');
 
 /**
  * Capability catalog for MinePilot's Bedrock runtime. A capability advertised
@@ -168,6 +169,7 @@ function gameplaySkillManifest(world) {
   return {
     ...manifest,
     nativeSkillLibrary: bedrockNativeSkillCatalog(world, manifest),
+    skillProgression: skillProgressionSnapshot({ worldReady: manifest.worldReady, navigationReady: manifest.localNavigationReady }),
     recipeCatalog: world?.recipeCatalog?.snapshot?.(64) ?? { version:'minepilot.bedrock-recipes.v1', total:0, supported:0, recipes:[] },
     odysseyLibrary: summarizeOdysseyLibrary(odysseyCapabilities),
     // Reading a manifest is observational only. Curriculum state changes happen
