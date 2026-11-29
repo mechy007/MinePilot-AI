@@ -138,6 +138,8 @@ class BedrockGameplayBridge {
     this.runtimeExtensions = options.runtimeExtensions ?? createRuntimeExtensions({ clock: this.clock });
     this.pendingCraft = null;
     this.lastCraft = null;
+    this.pendingResourceGather = null;
+    this.lastResourceGather = null;
     this.selectedHotbarSlot = null;
     this.pendingHotbarSelection = null;
     this.lastHotbarSelection = null;
@@ -379,6 +381,7 @@ class BedrockGameplayBridge {
     this.gameplayAgent?.stop('new_world_session');
     this.cancelPendingBlockPlacement('new_world_session');
     this.cancelPendingCraft('new_world_session');
+    this.cancelResourceGather('new_world_session');
     this.recipeCatalog?.reset();
     this.commandsEnabled = packet.enable_commands === true;
     this.permissionLevel = typeof packet.permission_level === 'string' ? packet.permission_level : 'visitor';
@@ -1232,6 +1235,7 @@ class BedrockGameplayBridge {
     if (this.closed) return;
     this.cancelPendingBlockPlacement('dimension_changed');
     this.cancelPendingCraft('dimension_changed');
+    this.cancelResourceGather('dimension_changed');
     this.gameplayAgent?.stop('dimension_changed');
     this.dimension = validDimension(packet?.dimension);
     this.terrain?.reset(this.dimension);
@@ -1460,6 +1464,11 @@ class BedrockGameplayBridge {
       craftingRecipes: this.recipeCatalog?.snapshot?.(64) ?? null,
       crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe.id,
         resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
+      resourceGathering: this.pendingResourceGather ? {
+        state: 'awaiting_server_confirmation', resource: this.pendingResourceGather.resource,
+        blockName: this.pendingResourceGather.blockName, position: { ...this.pendingResourceGather.position },
+        blockChanged: this.pendingResourceGather.blockChanged
+      } : this.lastResourceGather ? { ...this.lastResourceGather } : { state: 'idle' },
       ...(this.navigationRoute ? { navigationRoute: this.navigationRoute } : {}),
       ...(this.autonomy ? { autonomy: this.autonomy.snapshot() } : {}),
       ...(this.gameplayAgent ? { gameplayAgent: this.gameplayAgent.snapshot() } : {}),
@@ -2365,6 +2374,7 @@ class BedrockGameplayBridge {
     this.movement?.releaseManual?.();
     this.cancelPendingBlockPlacement('session_closed');
     this.cancelPendingCraft('session_closed');
+    this.cancelResourceGather('session_closed');
     this.closed = true;
     stopLocalAutopilot(this, 'session_closed');
     if (this.watch) this.clearInterval(this.watch);
