@@ -24,13 +24,13 @@ test('unknown destination terrain is rejected without guessing',()=>{
 });
 test('one-block rise produces a jump-enabled first step',()=>{
  const t=world({walkable:new Set([cell(0,64,0),cell(1,65,0),cell(2,65,0)])});
- const r=planLocalRoute(t,0,pos(0,0),pos(2,0,66.62));assert.equal(r.status,'route_found');
+ const r=planLocalRoute(t,0,pos(0,0),pos(2,0,66.62));assert.equal(r.status,'route_found',r.reason);
  assert.equal(r.jump,true);assert.equal(r.waypointMode,'jump');assert.equal(r.path[1].y,66.62);
 });
 test('one-block descent is allowed while a sudden two-block drop is rejected',()=>{
  const down=world({walkable:new Set([cell(0,65,0),cell(1,64,0)])});
  const r=planLocalRoute(down,0,pos(0,0,66.62),pos(1,0,65.62));
- assert.equal(r.status,'route_found');assert.equal(r.waypointMode,'fall');
+ assert.equal(r.status,'route_found',r.reason);assert.equal(r.waypointMode,'fall');
  const cliff=world({walkable:new Set([cell(0,65,0),cell(1,63,0)])});
  assert.equal(planLocalRoute(cliff,0,pos(0,0,66.62),pos(1,0,64.62)).status,'unverified');
 });
@@ -55,7 +55,7 @@ test('long verified straight corridor exposes an automated sprint intent',()=>{
 test('verified step-up followed by a straight corridor exposes sprint-jump intent',()=>{
  const t=world({walkable:new Set([cell(0,64,0),cell(1,65,0),cell(2,65,0),cell(3,65,0),cell(4,65,0)])});
  const r=planLocalRoute(t,0,pos(0,0),pos(4,0,66.62));
- assert.equal(r.status,'route_found');assert.equal(r.jump,true);assert.equal(r.sprintJump,true);
+ assert.equal(r.status,'route_found',r.reason);assert.equal(r.jump,true);assert.equal(r.sprintJump,true);
 });
 
 test('mode-aware terrain routes through exact observed water cells only',()=>{
