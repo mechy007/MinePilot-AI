@@ -10,14 +10,15 @@ function fixture(tile){
   {entityId:'2',entityType:'player',identifier:null,dimension:0,position:{x:20,y:64,z:0},seenAt:now},
   {entityId:'3',entityType:'mob',identifier:'minecraft:cow',dimension:0,position:{x:45,y:64,z:0},seenAt:now}
  ];
+ let nearestReads=0;
  const store={
   snapshot:()=>({lastSpatialObservationAt:now}),
-  nearestEntities:(position,options={})=>entities
+  nearestEntities:(position,options={})=>{nearestReads++;return entities
    .filter(e=>e.dimension===(options.dimension??0))
-   .map(e=>({...e,ageMs:0,distance:Math.hypot(e.position.x-position.x,e.position.y-position.y,e.position.z-position.z)}))
-   .filter(e=>e.distance<=(options.radius??32)).slice(0,options.limit??32)
+   .map(e=>({...e,ageMs:Number.isFinite(e.seenAt)?now-e.seenAt:0,distance:Math.hypot(e.position.x-position.x,e.position.y-position.y,e.position.z-position.z)}))
+   .filter(e=>e.distance<=(options.radius??32)).slice(0,options.limit??32);}
  };
- return {perception:createWorldPerception(store,{clock:()=>now}),terrain:{tile},position:{x:0,y:65.62,z:0},dimension:0};
+ return {perception:createWorldPerception(store,{clock:()=>now}),terrain:{tile},position:{x:0,y:65.62,z:0},dimension:0,nearestReads:()=>nearestReads,entities};
 }
 
 it('runs primary, secondary and tertiary analysis together against one fresh world snapshot',()=>{
@@ -64,4 +65,18 @@ it('uses different spatial analysis profiles rather than three labels on one sca
  assert.deepEqual(LAYERS.map(x=>[x.id,x.radius,x.stride,x.verticalOffsets.length]),[
   ['primary',3,1,3],['secondary',7,3,3],['tertiary',15,5,1]
  ]);
+});
+
+
+test('uses one entity read for all layers and excludes stale and future observations',()=>{
+ const {perception,terrain,position,dimension,nearestReads,entities}=fixture(()=> 'walkable');
+ entities.push(
+  {entityId:'4',entityType:'mob',identifier:'minecraft:creeper',dimension:0,position:{x:1,y:64,z:0},seenAt:0},
+  {entityId:'5',entityType:'mob',identifier:'minecraft:creeper',dimension:0,position:{x:1,y:64,z:0},seenAt:11000}
+ );
+ const result=perception.snapshot({position,dimension,terrain});
+ assert.equal(nearestReads(),1);
+ assert.equal(result.analysis.entitySnapshotReads,1);
+ assert.equal(result.analysis.staleEntitiesExcluded,2);
+ assert.equal(result.layers.primary.entities.hostiles,1);
 });
