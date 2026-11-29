@@ -68,7 +68,7 @@ it('uses different spatial analysis profiles rather than three labels on one sca
 });
 
 
-test('uses one entity read for all layers and excludes stale and future observations',()=>{
+it('uses one entity read for all layers and excludes stale and future observations',()=>{
  const {perception,terrain,position,dimension,nearestReads,entities}=fixture(()=> 'walkable');
  entities.push(
   {entityId:'4',entityType:'mob',identifier:'minecraft:creeper',dimension:0,position:{x:1,y:64,z:0},seenAt:-10000},
