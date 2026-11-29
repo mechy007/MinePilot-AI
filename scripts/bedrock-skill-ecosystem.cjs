@@ -41,6 +41,7 @@ const EDGES = Object.freeze([
   ['pathfinding', 'observed_drop_retrieval', 'verified_drop_approach_route'],
   ['pathfinding', 'automated_jump', 'verified_step_up_waypoint'],
   ['pathfinding', 'automated_sprint', 'verified_flat_corridor'],
+  ['world_inspection', 'movement_priority', 'authenticated_session_control_context'],
   ['movement_priority', 'manual_movement', 'manual_control_ownership'],
   ['manual_movement', 'movement_priority', 'manual_preemption_and_release'],
   ['automated_jump', 'pathfinding', 'verified_jump_outcome'],
