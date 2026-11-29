@@ -1602,7 +1602,7 @@ test('wood gathering accepts only observed log-family blocks and verifies block 
   assert.equal(bridge.startResourceGather('wood_gathering', { x: 8, y: 64, z: 10 }, true).status, 'accepted');
   assert.equal(bridge.snapshot().resourceGathering.blockChanged, false);
   bridge.observePendingResourceBlock({ position: { x: 8, y: 64, z: 10 } });
-  assert.equal(bridge.snapshot().resourceGathering.status, 'awaiting_server_confirmation');
+  assert.equal(bridge.snapshot().resourceGathering.state, 'awaiting_server_confirmation');
   inventory = { ...inventory, revision: 2, observedAt: ++now,
     items: [{ itemName: 'minecraft:oak_log', count: 1, empty: false }] };
   bridge.checkPendingResourceGather();
