@@ -741,9 +741,24 @@ public final class DashboardActivity extends Activity {
         });
     }
 
+    private boolean restoreActiveWorldSession() {
+        if (!worldRuntimeAvailable) {
+            worldSessionId = "";
+            return false;
+        }
+        // The Skills tab can be reopened after the in-memory ID was cleared.
+        // Re-read the provider's current authenticated session before dispatch.
+        Bundle current = worldRequest("status", null);
+        String session = current == null ? "" : current.getString("session_id", "");
+        boolean active = current != null && "spawned".equals(current.getString("phase", ""))
+                && !session.isEmpty();
+        worldSessionId = active ? session : "";
+        return active;
+    }
+
     private void showResourceGatherDialog(String skillId) {
         if (!"wood_gathering".equals(skillId) && !"stone_gathering".equals(skillId)) return;
-        if (worldSessionId.isEmpty()) {
+        if (!restoreActiveWorldSession()) {
             Toast.makeText(this, "Join your Bedrock world before gathering resources.", Toast.LENGTH_LONG).show();
             return;
         }
