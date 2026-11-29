@@ -229,6 +229,8 @@ cp "$root/scripts/bedrock-stack-request-manager.cjs" "$temp/bedrock-stack-reques
 cp "$root/scripts/bedrock-recipe-catalog.cjs" "$temp/bedrock-recipe-catalog.cjs"
 cp "$root/scripts/bedrock-inventory-ledger.cjs" "$temp/bedrock-inventory-ledger.cjs"
 cp "$root/scripts/bedrock-movement-controller.cjs" "$temp/bedrock-movement-controller.cjs"
+cp "$root/scripts/bedrock-movement-recovery.cjs" "$temp/bedrock-movement-recovery.cjs"
+cp "$root/scripts/bedrock-local-path.cjs" "$temp/bedrock-local-path.cjs"
 cp "$root/scripts/bedrock-collision-data.cjs" "$temp/bedrock-collision-data.cjs"
 mkdir -p "$temp/vendor/bedboo-physics"
 cp -R "$root/vendor/bedboo-physics/lib" "$temp/vendor/bedboo-physics/lib"
@@ -301,7 +303,7 @@ zip_path = runtime / "bedrock-sdk.zip"
 with ZipFile(zip_path, "w", ZIP_DEFLATED) as archive:
     for entrypoint in (
         "node-smoke.cjs", "xbox-auth-probe.cjs", "android-xbox-auth-probe.cjs", "friend-world-session.cjs", "android-friend-world-join.cjs",
-        "bedrock-gameplay-bridge.cjs", "bedrock-movement-controller.cjs", "bedrock-collision-data.cjs",
+        "bedrock-gameplay-bridge.cjs", "bedrock-movement-controller.cjs", "bedrock-movement-recovery.cjs", "bedrock-local-path.cjs", "bedrock-collision-data.cjs",
         "bedrock-terrain-cache.cjs", "bedrock-terrain-check.cjs", "bedrock-runtime-registry.cjs",
         "bedrock-vanilla-12660-states.json", "bedrock-vanilla-12660-hashed-states.json",
         "bedrock-local-path.cjs", "bedrock-autonomy-runner.cjs",
@@ -333,7 +335,7 @@ with ZipFile(zip_path, "w", ZIP_DEFLATED) as archive:
 with ZipFile(zip_path) as archive:
     required = {
         "android-xbox-auth-probe.cjs", "android-friend-world-join.cjs", "bedrock-gameplay-bridge.cjs", "bedrock-terrain-check.cjs",
-        "bedrock-skill-progression.cjs", "bedrock-skill-ecosystem.cjs",
+        "bedrock-skill-progression.cjs", "bedrock-skill-ecosystem.cjs", "bedrock-movement-recovery.cjs", "bedrock-local-path.cjs",
         "runtime/bedrock/index.cjs",
         "runtime/bedrock/events/event-bus.cjs",
         "runtime/bedrock/adapters/packet-normalizer.cjs",
@@ -416,6 +418,8 @@ cp "$temp/friend-world-join.test.cjs" "$temp/verify/"
 # Tests execute from verify/, so provide their expected source-module basename there too.
 cp "$temp/friend-world-session.cjs" "$temp/verify/android-friend-world-session.cjs"
 cp "$root/scripts/bedrock-movement-controller.test.cjs" "$temp/verify/"
+cp "$root/scripts/bedrock-movement-recovery.test.cjs" "$temp/verify/"
+cp "$root/scripts/bedrock-local-path.test.cjs" "$temp/verify/"
 cp "$temp/bedrock-gameplay-bridge.test.cjs" "$temp/verify/"
 cp "$temp/bedrock-manual-terrain.test.cjs" "$temp/verify/"
 cp "$temp/bedrock-terrain-check.test.cjs" "$temp/verify/"
@@ -442,7 +446,7 @@ mkdir -p "$destination"
 cp "$temp/bedrock-sdk.zip" "$destination/bedrock-sdk.zip"
 
 if [[ "${MINEPILOT_SKIP_SDK_CONTRACT_TESTS:-0}" != "1" ]]; then
-  timeout --signal=TERM --kill-after=10s 180s node --test --test-concurrency=1 "$temp/verify/friend-world-join.test.cjs" "$temp/verify/friend-world-session.test.cjs" "$temp/verify/bedrock-movement-controller.test.cjs" "$temp/verify/bedrock-gameplay-bridge.test.cjs" "$temp/verify/bedrock-manual-terrain.test.cjs" "$temp/verify/bedrock-terrain-check.test.cjs" "$temp/verify/bedrock-autonomy-runtime.test.cjs" "$temp/verify/bedrock-block-break.test.cjs" "$temp/verify/bedrock-respawn-recovery.test.cjs" "$temp/verify/bedrock-life-senses.test.cjs" "$temp/verify/bedrock-intelligence-core.test.cjs" "$temp/verify/bedrock-gameplay-agent.test.cjs" "$temp/verify/bedrock-voyager-learning.test.cjs" "$temp/verify/bedrock-native-skill-system.test.cjs" "$temp/verify/bedrock-skill-level-2.test.cjs" "$temp/verify/bedrock-block-placement.test.cjs" "$temp/verify/bedrock-odyssey-skill-library.test.cjs" "$temp/verify/bedrock-odyssey-bedrock-adapter.test.cjs" "$temp/verify/bedrock-odyssey-observation-executor.test.cjs" "$temp/verify/bedrock-stack-request-manager.test.cjs" "$temp/verify/bedrock-inventory-ledger.test.cjs" "$temp/verify/bedrock-survival-mission.test.cjs" "$temp/verify/bedrock-first-person-scene.test.cjs" "$temp/verify/bedrock-recipe-catalog.test.cjs" "$temp/verify/bedrock-skill-ecosystem.test.cjs"
+  timeout --signal=TERM --kill-after=10s 180s node --test --test-concurrency=1 "$temp/verify/friend-world-join.test.cjs" "$temp/verify/friend-world-session.test.cjs" "$temp/verify/bedrock-movement-controller.test.cjs" "$temp/verify/bedrock-movement-recovery.test.cjs" "$temp/verify/bedrock-local-path.test.cjs" "$temp/verify/bedrock-gameplay-bridge.test.cjs" "$temp/verify/bedrock-manual-terrain.test.cjs" "$temp/verify/bedrock-terrain-check.test.cjs" "$temp/verify/bedrock-autonomy-runtime.test.cjs" "$temp/verify/bedrock-block-break.test.cjs" "$temp/verify/bedrock-respawn-recovery.test.cjs" "$temp/verify/bedrock-life-senses.test.cjs" "$temp/verify/bedrock-intelligence-core.test.cjs" "$temp/verify/bedrock-gameplay-agent.test.cjs" "$temp/verify/bedrock-voyager-learning.test.cjs" "$temp/verify/bedrock-native-skill-system.test.cjs" "$temp/verify/bedrock-skill-level-2.test.cjs" "$temp/verify/bedrock-block-placement.test.cjs" "$temp/verify/bedrock-odyssey-skill-library.test.cjs" "$temp/verify/bedrock-odyssey-bedrock-adapter.test.cjs" "$temp/verify/bedrock-odyssey-observation-executor.test.cjs" "$temp/verify/bedrock-stack-request-manager.test.cjs" "$temp/verify/bedrock-inventory-ledger.test.cjs" "$temp/verify/bedrock-survival-mission.test.cjs" "$temp/verify/bedrock-first-person-scene.test.cjs" "$temp/verify/bedrock-recipe-catalog.test.cjs" "$temp/verify/bedrock-skill-ecosystem.test.cjs"
 else
   echo "Full SDK contract suite is scheduled in its own CI job."
 fi
