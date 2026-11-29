@@ -1598,9 +1598,9 @@ test('wood gathering accepts only observed log-family blocks and verifies block 
     inventoryLedger: { playerInventory: () => inventory },
     movement: { stop() {}, stopPresence() {}, snapshot() { return { active: false, presenceActive: true }; } }
   }).start();
-  client.emit('start_game', start); client.emit('spawn');
+  client.emit('start_game', start); client.emit('spawn'); client.emit('level_chunk', { x: 0, z: 0, dimension: 0 });
   assert.equal(bridge.startResourceGather('wood_gathering', { x: 8, y: 64, z: 10 }, true).status, 'accepted');
-  assert.equal(bridge.snapshot().resourceGathering.inventoryVerified, false);
+  assert.equal(bridge.snapshot().resourceGathering.blockChanged, false);
   bridge.observePendingResourceBlock({ position: { x: 8, y: 64, z: 10 } });
   assert.equal(bridge.snapshot().resourceGathering.status, 'awaiting_server_confirmation');
   inventory = { ...inventory, revision: 2, observedAt: ++now,
@@ -1622,7 +1622,7 @@ test('stone gathering rejects missing pickaxe confirmation and non-stone targets
     blockBreaker: { start: () => ({ status: 'accepted' }), snapshot: () => ({}), abort() {} },
     movement: { stop() {}, stopPresence() {}, snapshot() { return { active: false, presenceActive: true }; } }
   }).start();
-  client.emit('start_game', start); client.emit('spawn');
+  client.emit('start_game', start); client.emit('spawn'); client.emit('level_chunk', { x: 0, z: 0, dimension: 0 });
   assert.equal(bridge.startResourceGather('stone_gathering', { x: 8, y: 64, z: 10 }, true).reason,
     'server_confirmed_pickaxe_selection_required');
   bridge.terrain.blockName = () => 'minecraft:oak_log';
