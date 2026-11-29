@@ -91,7 +91,8 @@ class BedrockGameplayAgent {
       world.movement?.snapshot?.()?.unconfirmedMovement===true &&
       this.clock()-this.awaiting.startedAt>=0 &&
       this.clock()-this.awaiting.startedAt<=ACK_MS+1800;
-    if(!positionUsable&&!pendingOwnAck)return 'server_position_stale';
+    const manualOverride=world.movement?.snapshot?.()?.manualOverrideActive===true;
+    if(!positionUsable&&!pendingOwnAck&&!manualOverride)return 'server_position_stale';
     if(!world.terrain?.snapshot?.().collisionClassificationReady ||
        typeof world.terrain.tile!=='function' ||
        typeof world.routePlanner!=='function')
@@ -389,6 +390,20 @@ class BedrockGameplayAgent {
       closed:world.closed,respawnState:world.respawnRecovery.state,
       terrain:world.terrain
     });
+    const activeLease=this.skillCoordinator.snapshot().lease;
+    if(world.movement?.snapshot?.()?.manualOverrideActive===true ||
+       activeLease?.owner==='manual_control') {
+      if(this.awaiting) {
+        for(const skillId of this.awaiting.skills??['pathfinding'])
+          this.skillCoordinator.recordOutcome(skillId,'interrupted',{reason:'manual_override_preempted'});
+        this.awaiting=null;
+      }
+      if(this.actionLeaseToken)
+        this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,'manual_override_preempted');
+      this.actionLeaseToken=null;
+      this.pause('manual_override_preempted');
+      return;
+    }
     // The intelligence core is the high-level intent arbiter. The gameplay
     // agent remains the bounded executor and independently verifies every
     // route, movement pulse and server acknowledgement.
