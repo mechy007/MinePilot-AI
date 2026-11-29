@@ -24,7 +24,7 @@ it('runs primary, secondary and tertiary analysis together against one fresh wor
  const {perception,terrain,position,dimension}=fixture(()=> 'walkable');
  const result=perception.snapshot({position,dimension,terrain});
  assert.deepEqual(Object.keys(result.layers),['primary','secondary','tertiary']);
- assert.equal(result.analysis.mode,'parallel_same_snapshot');
+ assert.equal(result.analysis.mode,'same_snapshot_multi_resolution');
  assert.equal(result.layers.primary.entities.hostiles,1);
  assert.equal(result.layers.secondary.entities.players,1);
  assert.equal(result.layers.tertiary.entities.passive,1);
