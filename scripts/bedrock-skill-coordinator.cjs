@@ -7,6 +7,26 @@ const PRIORITY = Object.freeze({ background: 10, navigation: 30, safety: 80, man
 const KEY = /^[a-z][a-z0-9_.-]{0,63}$/;
 const OWNER = /^[a-z][a-z0-9_.-]{0,63}$/;
 
+function deepFreeze(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function getBedrockSkillCoordinator(world, options = {}) {
+  if (world?.skillCoordinator &&
+      typeof world.skillCoordinator.publish === 'function' &&
+      typeof world.skillCoordinator.emit === 'function' &&
+      typeof world.skillCoordinator.acquireActionLease === 'function')
+    return world.skillCoordinator;
+  const coordinator = new BedrockSkillCoordinator({ clock: options.clock ?? world?.clock ?? Date.now });
+  try { if (world && typeof world === 'object') world.skillCoordinator = coordinator; }
+  catch { return coordinator; }
+  return coordinator;
+}
+
 function cloneEvidence(value, depth = 0) {
   if (depth > 5) throw new TypeError('evidence_too_deep');
   if (value === null || typeof value === 'boolean') return value;
@@ -80,7 +100,7 @@ class BedrockSkillCoordinator {
     try { data = cloneEvidence(value); }
     catch (error) { return { status: 'rejected', reason: error.message }; }
     const artifact = Object.freeze({
-      key, value: data, sequence: ++this.sequence,
+      key, value: deepFreeze(data), sequence: ++this.sequence,
       generation: this.generation, dimension: options.dimension ?? this.dimension,
       observedAt, expiresAt: observedAt + ttlMs,
       source: typeof options.source === 'string' ? options.source.slice(0, 64) : 'skill'
@@ -228,4 +248,4 @@ class BedrockSkillCoordinator {
   }
 }
 
-module.exports = { BedrockSkillCoordinator, PRIORITY };
+module.exports = { BedrockSkillCoordinator, PRIORITY, getBedrockSkillCoordinator };
