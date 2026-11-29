@@ -588,6 +588,11 @@ function buildBedrockSkillEcosystem(world, manifest, engine = null) {
     edges,
     workflows,
     activeWorkflow: skillWorkflowSnapshot(world),
+    coordination: world?.skillCoordinator?.snapshot?.() ?? {
+      version: 'minepilot.bedrock-skill-coordinator.v1', generation: 0,
+      dimension: null, artifactCount: 0, artifacts: [], pendingEvents: 0, lease: null,
+      outcomes: {}, status: 'available_when_gameplay_agent_starts'
+    },
     policy: {
       oneGameplayMovementOwner: true,
       workflowsReuseExistingBedrockTasks: true,
@@ -598,6 +603,10 @@ function buildBedrockSkillEcosystem(world, manifest, engine = null) {
       unsupportedExecutorsRemainBlocked: true,
       crossDomainEdgesAreEvidenceDependencies: true,
       capabilitySolutionsArePlansNotExecutors: true,
+      sharedVersionedBlackboard: true,
+      idempotentSkillEvents: true,
+      priorityActionLeases: true,
+      oneActionLeasePerGameplayActor: true,
       arbitraryCodeExecution: false
     }
   };
