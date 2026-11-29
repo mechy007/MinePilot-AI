@@ -295,7 +295,7 @@ test('verified automated sprint emits a short sprint input pulse then returns to
   controller.clock = () => now;
   assert.equal(controller.startPresence(world), true);
   assert.equal(controller.runVerifiedStep(world,
-    { x: 4.5, y: 65.62, z: 0.5 }, 8, { sprint: true }).status, 'accepted');
+    { x: 1.5, y: 1.62, z: 0.5 }, 8, { sprint: true, routeVerified: true }).status, 'accepted');
   const sprinting = controller.tick(101n);
   assert.ok(sprinting.input_data.includes('up'));
   assert.ok(sprinting.input_data.includes('sprinting'));
@@ -305,4 +305,24 @@ test('verified automated sprint emits a short sprint input pulse then returns to
   assert.equal(released.input_data.includes('up'), false);
   assert.deepEqual(released.move_vector, { x: 0, z: 0 });
   controller.stop('session_closed');
+});
+
+
+test('Level 2 movement rejects distant waypoints and unverified sprint authorization', () => {
+  const { controller, world } = movementWorld();
+  assert.equal(controller.startPresence(world), true);
+  assert.equal(controller.runVerifiedStep(world,{x:4.5,y:1.62,z:0.5},8).reason,'waypoint_outside_single_step_bounds');
+  assert.equal(controller.runVerifiedStep(world,{x:1.5,y:1.62,z:0.5},8,{sprint:true}).reason,'sprint_requires_verified_flat_route_segment');
+  assert.equal(controller.runVerifiedStep(world,{x:1.5,y:2.62,z:0.5},8,{jump:true,sprint:true}).reason,'jump_and_sprint_are_mutually_exclusive');
+  controller.stop('test_cleanup');
+});
+
+test('manual movement ownership is reported and cleared on release', () => {
+  const { controller, world } = movementWorld();
+  assert.equal(controller.startPresence(world), true);
+  assert.equal(controller.runManualHold(world,{mode:'forward',ticks:8}).status,'accepted');
+  assert.equal(controller.snapshot().manualOverrideActive,true);
+  controller.releaseManual();
+  assert.equal(controller.snapshot().manualOverrideActive,false);
+  controller.stop('test_cleanup');
 });
