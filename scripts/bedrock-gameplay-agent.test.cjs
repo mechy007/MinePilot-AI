@@ -7,7 +7,7 @@ const {BedrockGameplayBridge}=require('./bedrock-gameplay-bridge.cjs');
 const {EventEmitter}=require('node:events');
 
 function fixture() {
-  let now=1000,enabled=true,active=false,unconfirmed=false,muted=false;
+  let now=1000,enabled=true,active=false,unconfirmed=false,muted=false,routeMetadata={};
   let ticks=0,stopCount=0,foodPlans=0;
   let callback;
   const sent=[];
@@ -22,9 +22,9 @@ function fixture() {
   const movement={
     capability(){return enabled?'ready':'unavailable';},
     snapshot(){return {active,unconfirmedMovement:unconfirmed};},
-    runVerifiedStep(world,point,ticks){
+    runVerifiedStep(world,point,ticks,options){
       assert.ok(Math.hypot(point.x-world.position.x,point.z-world.position.z)<=2.1);
-      sent.push({point:{...point},ticks});active=true;unconfirmed=true;
+      sent.push({point:{...point},ticks,options:{...options}});active=true;unconfirmed=true;
       return {status:'accepted',reason:'queued_not_verified'};
     },
     stop(reason){stopCount++;active=false;unconfirmed=false;},
@@ -66,7 +66,7 @@ function fixture() {
       if(dist<0.01)return {status:'unverified',reason:'at_target'};
       const waypoint={x:start.x+x/dist*Math.min(0.95,dist),
         y:start.y,z:start.z+z/dist*Math.min(0.95,dist)};
-      return {status:'route_found',waypoint,path:[{...start},waypoint]};
+      return {status:'route_found',waypoint,path:[{...start},waypoint],...routeMetadata};
     },
     movement,
     layerTwo,layerThree,
@@ -93,7 +93,7 @@ function fixture() {
     tick(){agent.pulse();ticks++;},
     changeLife(next){life={...life,...next};},
     setTerrainUnknown(value){muted=value;},
-    setMovementEnabled(value){enabled=value;},
+    setMovementEnabled(value){enabled=value;},\n    setRouteMetadata(value){routeMetadata={...value};},
     movementEnds(){active=false;},
     advance(ms){now+=ms;},
     updatePosition(point){
@@ -373,4 +373,39 @@ test('server-corrected failed waypoint is temporarily excluded from the next rou
  f.agent.noteFailure('server_correction_not_verified_progress');
  assert.deepEqual(f.agent.snapshot().movementRecovery.blockedWaypoints.map(item=>item.key),['0:9,64,8']);
  f.agent.stop('test_cleanup');
+});
+
+
+test('gameplay agent sends jump only when both planned intent and final route verify a step-up',()=>{
+  const f=fixture();
+  f.setRouteMetadata({jump:true,waypointMode:'jump'});
+  f.agent.start(f.world,{confirmed:true,goal:'explore'});
+  f.tick();
+  assert.equal(f.sent.length,1);
+  assert.equal(f.sent[0].options.jump,true);
+  assert.equal(f.sent[0].options.routeVerified,true);
+  f.agent.stop('test_cleanup');
+});
+
+test('gameplay agent preserves sprint only when both planned intent and final route verify sprint',()=>{
+  const f=fixture();
+  f.setRouteMetadata({sprint:true,waypointMode:'walk'});
+  f.agent.start(f.world,{confirmed:true,goal:'explore'});
+  f.tick();
+  assert.equal(f.sent.length,1);
+  assert.equal(f.sent[0].options.sprint,true);
+  assert.equal(f.sent[0].options.jump,false);
+  f.agent.stop('test_cleanup');
+});
+
+test('gameplay agent preserves sprint-jump only when final route confirms both flags',()=>{
+  const f=fixture();
+  f.setRouteMetadata({jump:true,sprintJump:true,waypointMode:'jump'});
+  f.agent.start(f.world,{confirmed:true,goal:'explore'});
+  f.tick();
+  assert.equal(f.sent.length,1);
+  assert.equal(f.sent[0].options.jump,true);
+  assert.equal(f.sent[0].options.sprint,true);
+  assert.equal(f.sent[0].options.sprintJump,true);
+  f.agent.stop('test_cleanup');
 });
