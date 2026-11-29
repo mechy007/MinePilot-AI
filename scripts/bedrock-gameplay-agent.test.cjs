@@ -365,3 +365,12 @@ test('automatic AI mode prioritizes a verified retreat when a recognized hostile
   assert.equal(f.agent.snapshot().lastPlan.kind,'retreat');
   f.agent.stop();
 });
+
+
+test('server-corrected failed waypoint is temporarily excluded from the next route plan',()=>{
+ const f=fixture();f.agent.world=f.world;f.agent.active=true;f.agent.dimension=0;
+ f.agent.awaiting={target:{x:9.5,y:65.62,z:8.5}};
+ f.agent.noteFailure('server_correction_not_verified_progress');
+ assert.deepEqual(f.agent.snapshot().movementRecovery.blockedWaypoints.map(item=>item.key),['0:9,64,8']);
+ f.agent.stop('test_cleanup');
+});

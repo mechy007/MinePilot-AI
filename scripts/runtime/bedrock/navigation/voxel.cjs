@@ -26,10 +26,16 @@ function searchVoxelAStar(options={}) {
     const node=heap.pop(); if(closed.has(node.key)||node.g!==costs.get(node.key))continue;
     closed.add(node.key); expanded++;
     if(goal.isEnd(node.point)){
-      const path=[];let cursor=node.key;
-      while(cursor){path.push({x:Number(cursor.split(',')[0]),y:Number(cursor.split(',')[1]),z:Number(cursor.split(',')[2])});
-        cursor=previous.get(cursor)?.from??null;if(path.length>maxPath)return {status:'unverified',reason:'path_length_budget_exceeded',path:[],cost:null,expanded,executable:false};}
-      path.reverse();return {status:'preview',reason:'verified_voxel_route_found',path,cost:node.g,expanded,executable:false,source:'minepilot_verified_terrain'};
+      const keys=[];let cursor=node.key;
+      while(cursor){keys.push(cursor);cursor=previous.get(cursor)?.from??null;
+        if(keys.length>maxPath)return {status:'unverified',reason:'path_length_budget_exceeded',path:[],cost:null,expanded,executable:false};}
+      keys.reverse();
+      const path=keys.map((key,index)=>{
+        const [x,y,z]=key.split(',').map(Number);
+        const edge=index===0?null:previous.get(key)?.edge;
+        return {x,y,z,mode:edge?.mode??'start'};
+      });
+      return {status:'preview',reason:'verified_voxel_route_found',path,cost:node.g,expanded,executable:false,source:'minepilot_verified_terrain'};
     }
     let next;try{next=neighbors(node.point);}catch{return fail('neighbor_provider_failed');}
     if(!Array.isArray(next))return fail('neighbor_provider_contract_invalid');
