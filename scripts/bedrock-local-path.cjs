@@ -34,7 +34,7 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
  const verticalRadius=Math.max(0,Math.min(6,Number.isFinite(options.verticalRadius)?Math.floor(options.verticalRadius):4));
  const blocked=new Set(Array.isArray(options.blockedCells)?options.blockedCells.slice(0,96):[]);
  const typeAt=(x,y,z)=>classifyCell(terrain,dimension,x,y,z);
- const safe=(x,y,z)=>!blocked.has([dimension,x,y,z].join(':'))&&typeAt(x,y,z)!==null;
+ const safe=(x,y,z)=>!blocked.has(`${dimension}:${x},${y},${z}`)&&!blocked.has([dimension,x,y,z].join(':'))&&typeAt(x,y,z)!==null;
  if(Math.abs(s.x-g.x)>radius||Math.abs(s.z-g.z)>radius)return fail('target_outside_verified_local_radius');
  if(Math.abs(s.y-g.y)>verticalRadius)return fail('target_outside_verified_vertical_radius');
  if(!safe(s.x,s.y,s.z))return fail('start_not_verified_walkable');
