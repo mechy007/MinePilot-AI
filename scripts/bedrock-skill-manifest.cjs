@@ -4,7 +4,7 @@ const { BedrockOpenWorldLearningEngine } = require('./bedrock-open-world-skills.
 const {
   evaluateOdysseySkill, listOdysseySkills, planOdysseySkill, summarizeOdysseyLibrary
 } = require('./bedrock-odyssey-skill-library.cjs');
-const { bedrockNativeSkillCatalog, startBedrockNativeSkill } = require('./bedrock-native-skill-system.cjs');
+const { bedrockNativeSkillCatalog, startBedrockNativeSkill, executeBedrockNativeObservation } = require('./bedrock-native-skill-system.cjs');
 const { skillProgressionSnapshot } = require('./bedrock-skill-progression.cjs');
 
 /**
@@ -232,5 +232,6 @@ module.exports = {
   evaluateOdysseySkill,
   listOdysseySkills,
   planOdysseySkill,
-  startBedrockNativeSkill
+  startBedrockNativeSkill,
+  executeBedrockNativeObservation
 };
