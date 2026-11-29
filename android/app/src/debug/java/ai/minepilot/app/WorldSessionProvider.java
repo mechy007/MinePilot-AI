@@ -717,6 +717,22 @@ public final class WorldSessionProvider extends ContentProvider {
                     result.putInt("block_break_frames", breaker.optInt("frames", 0));
                     result.putBoolean("block_break_changed", breaker.optBoolean("serverChanged", false));
                 }
+                JSONObject resourceGathering = gameplay.optJSONObject("resourceGathering");
+                if (resourceGathering != null) {
+                    result.putString("resource_gather_status", resourceGathering.optString("status",
+                            resourceGathering.optString("state", "idle")));
+                    result.putString("resource_gather_type", resourceGathering.optString("resource", ""));
+                    result.putString("resource_gather_block", resourceGathering.optString("blockName", ""));
+                    result.putString("resource_gather_reason", resourceGathering.optString("reason", ""));
+                    result.putBoolean("resource_gather_block_changed", resourceGathering.optBoolean("blockChanged", false));
+                    result.putBoolean("resource_gather_inventory_verified", resourceGathering.optBoolean("inventoryVerified", false));
+                }
+                JSONObject recipes = gameplay.optJSONObject("craftingRecipes");
+                if (recipes != null) {
+                    JSONArray guide = recipes.optJSONArray("guide");
+                    result.putInt("crafting_guide_count", guide == null ? 0 : guide.length());
+                    result.putInt("crafting_server_recipe_count", Math.max(0, recipes.optInt("supported", 0)));
+                }
                 JSONObject autonomy = gameplay.optJSONObject("autonomy");
                 if (autonomy != null) {
                     result.putBoolean("autonomy_active", autonomy.optBoolean("active", false));
