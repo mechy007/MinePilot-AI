@@ -100,6 +100,7 @@ test('native composite dispatch maps only to existing Bedrock learning tasks and
   assert.equal(startBedrockNativeSkill(world, manifest, engine, 'safe_exploration', { confirmed: true }).status, 'accepted');
   assert.equal(received[2], 'safe_exploration');
   assert.equal(received[3].confirmed, true);
+  assert.ok(world.skillCoordinator.events.some(event=>event.type==='skill.started'));
 });
 
 test('read-only and experimental skills cannot be routed through composite task dispatch', () => {
