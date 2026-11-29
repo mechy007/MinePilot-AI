@@ -8,8 +8,8 @@ test('the Level 2 baseline remains intact and five new foundations are explicitl
  const level2=['world_inspection','inventory_observation','terrain_awareness','layered_world_analysis',
   'entity_awareness','player_follow','return_home','pathfinding','obstacle_avoidance','automated_jump',
   'automated_sprint','manual_movement','movement_priority','survival_safety','observation_freshness',
-  'observed_drop_retrieval','single_block_mining','single_recipe_crafting','single_block_placement','guardian_companion',
-  'scout_and_return','collect_and_return','escort_and_return','wood_gathering','stone_gathering'];
+  'observed_drop_retrieval','single_block_mining','single_recipe_crafting','single_block_placement','wood_gathering','stone_gathering',
+  'guardian_companion','scout_and_return','collect_and_return','escort_and_return'];
  const level1=['inspect_block_above','inspect_blocks_around','find_safe_position','count_logs','count_planks','recipe_knowledge'];
  assert.deepEqual(SKILLS.filter(s=>(s.level??2)===2).map(s=>s.id),level2);
  assert.deepEqual(SKILLS.filter(s=>s.level===1).map(s=>s.id),level1);
