@@ -7,7 +7,7 @@ const {DEFINITIONS,bedrockNativeSkillCatalog}=require('./bedrock-native-skill-sy
 test('the Level 2 baseline remains intact and six foundations are explicitly Level 1',()=>{
  const level2=['world_inspection','inventory_observation','terrain_awareness','layered_world_analysis',
   'entity_awareness','player_follow','return_home','pathfinding','obstacle_avoidance','automated_jump',
-  'automated_sprint','manual_movement','movement_priority','survival_safety','observation_freshness',
+  'automated_sprint','swimming_navigation','climb_navigation','movement_recovery','manual_movement','movement_priority','survival_safety','observation_freshness',
   'observed_drop_retrieval','single_block_mining','single_recipe_crafting','single_block_placement','wood_gathering','stone_gathering',
   'guardian_companion','scout_and_return','collect_and_return','escort_and_return'];
  const level1=['inspect_block_above','inspect_blocks_around','find_safe_position','count_logs','count_planks','recipe_knowledge'];
@@ -23,8 +23,8 @@ test('the Level 2 baseline remains intact and six foundations are explicitly Lev
 
 test('Level 2 means implementation tier; CI is not live-world proof',()=>{
  const snapshot=skillProgressionSnapshot({worldReady:true,navigationReady:true});
- assert.equal(snapshot.currentLevel,2);assert.equal(snapshot.skillCount,31);
- assert.deepEqual(snapshot.levelCounts,{level1:6,level2:25});assert.equal(snapshot.liveWorldValidationRequired,true);
+ assert.equal(snapshot.currentLevel,2);assert.equal(snapshot.skillCount,34);
+ assert.deepEqual(snapshot.levelCounts,{level1:6,level2:28});assert.equal(snapshot.liveWorldValidationRequired,true);
  assert.equal(snapshot.policy.ciAloneProvesLiveGameplay,false);
  assert.equal(snapshot.policy.unsupportedCapabilitiesRemainBlocked,true);
 });
