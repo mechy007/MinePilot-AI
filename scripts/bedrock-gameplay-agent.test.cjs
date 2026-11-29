@@ -171,6 +171,31 @@ test('observe-plan-move-verify: queued movement is never claimed as server-confi
   assert.equal(f.agent.snapshot().phase,'verified');
   assert.equal(f.sent.length,1);
 });
+test('gameplay movement publishes shared skill evidence and holds one lease until server verification',()=>{
+  const f=fixture();
+  f.agent.start(f.world,{confirmed:true,goal:'explore'});
+  f.tick();
+  const coordinator=f.world.skillCoordinator;
+  assert.ok(coordinator,'the gameplay agent must expose its shared coordinator to other skills');
+  const snapshot=coordinator.snapshot();
+  assert.equal(snapshot.lease.owner,'gameplay_agent');
+  assert.equal(coordinator.read('world.position',{dimension:0}).status,'ok');
+  assert.equal(coordinator.read('navigation.verified_route',{dimension:0,
+    generation:snapshot.generation}).artifact.value.routeVerified,true);
+  assert.equal(snapshot.outcomes.pathfinding,undefined);
+  f.movementEnds();
+  f.advance(300);
+  const from=f.agent.awaiting.from,target=f.agent.awaiting.target;
+  f.updatePosition({x:from.x+(target.x-from.x)*0.6,y:from.y,
+    z:from.z+(target.z-from.z)*0.6});
+  f.tick();
+  assert.equal(coordinator.snapshot().lease,null,
+    'the exclusive action lease is released only after fresh server position confirms progress');
+  assert.equal(coordinator.snapshot().outcomes.pathfinding.verified,1);
+  assert.ok(coordinator.events.some(event=>event.type==='movement.verified'));
+  f.agent.stop();
+});
+
 test('unconfirmed movement timeout stops without retrying from a stale server anchor',()=>{
   const f=fixture();
   f.agent.start(f.world,{confirmed:true,goal:'explore'});
