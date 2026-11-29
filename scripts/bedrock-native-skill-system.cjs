@@ -38,7 +38,7 @@ const DEFINITIONS = Object.freeze([
   { id: 'recipe_guide', progressionId: 'recipe_knowledge', title: 'Wood and stone crafting recipes', family: 'crafting',
     description: 'Read curated Bedrock recipe layouts and distinguish player-grid recipes, crafting-table recipes and unsupported smelting automation.',
     mode: 'read_only', taskId: null, observationPrimitive: 'getRecipeGuide' },
-  { id: 'plan_resource_progression', progressionId: 'inventory_observation', title: 'Plan resource progression', family: 'workflow',
+  { id: 'plan_resource_progression', progressionId: 'resource_progression', title: 'Plan resource progression', family: 'workflow',
     description: 'Build one dependency-aware Bedrock plan linking wood gathering, planks, sticks, crafting-table prerequisites, pickaxe selection, mining targets and verified inventory deltas.',
     mode: 'read_only', taskId: null, observationPrimitive: 'planResourceProgression' },
   { id: 'wood_gathering', progressionId: 'wood_gathering', title: 'Gather wood', family: 'gathering',
