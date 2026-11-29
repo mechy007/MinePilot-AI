@@ -310,3 +310,34 @@ test('automatic sprint is disabled for turns, short paths, jumps and drops',()=>
   runner.stop('test_cleanup');
  }
 });
+
+
+test('manual movement preempts autonomy without autonomy cancelling the manual hold', () => {
+  let now=1000,beat,manualStopCalls=0,manualOverride=false;
+  const point={x:.5,y:65.62,z:.5};
+  const movement={capability:()=> 'ready',
+    snapshot:()=>({active:manualOverride,manualOverrideActive:manualOverride,predictedPosition:{...point}}),
+    runVerifiedStep(){throw new Error('autonomy must not issue a step during manual override');},
+    stop(){manualStopCalls++;}};
+  const world={movement,terrain:terrain(),dimension:0,position:{...point},closed:false,spawned:true,
+    movementAuthority:1,lastServerPositionAt:1000,
+    layerTwo:{preview:()=>({goal:'follow',status:'at_target',distance:2})},
+    gameplayWorld:()=>({safetyHold:false}),routePlanner:planLocalRoute};
+  const runner=new VerifiedAutonomyRunner({clock:()=>now,setInterval:fn=>{beat=fn;return 1;},clearInterval:()=>{}});
+  assert.equal(runner.enable(world,{confirmed:true}).status,'accepted');
+  manualOverride=true;now+=250;beat();
+  assert.equal(runner.snapshot().active,false);
+  assert.equal(runner.snapshot().stopReason,'manual_control_preempted');
+  assert.equal(manualStopCalls,0);
+});
+
+test('autonomy rejects stale authoritative position when freshness is available', () => {
+  const point={x:.5,y:65.62,z:.5};
+  const world={movement:{capability:()=> 'ready',snapshot:()=>({active:false})},
+    terrain:terrain(),dimension:0,position:{...point},closed:false,spawned:true,movementAuthority:1,
+    lastServerPositionAt:1000,positionUsable:()=>false,
+    layerTwo:{preview:()=>({goal:'follow',status:'at_target',distance:2})},
+    gameplayWorld:()=>({safetyHold:false}),routePlanner:planLocalRoute};
+  const runner=new VerifiedAutonomyRunner();
+  assert.equal(runner.enable(world,{confirmed:true}).reason,'server_position_stale');
+});
