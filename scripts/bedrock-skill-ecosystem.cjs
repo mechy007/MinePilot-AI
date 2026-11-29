@@ -6,6 +6,7 @@
 
 const { SKILLS, getSkillProgression } = require('./bedrock-skill-progression.cjs');
 const { COMPOSITE_SKILLS, taskPreflight } = require('./bedrock-open-world-skills.cjs');
+const { getBedrockSkillCoordinator } = require('./bedrock-skill-coordinator.cjs');
 
 const VERSION = 'minepilot.bedrock-skill-ecosystem.v1';
 
@@ -426,6 +427,11 @@ function startBedrockSkillWorkflow(world, manifest, engine, workflowId, options 
     seenRuns: new Set(Array.isArray(engine.recentRuns) ? engine.recentRuns : [])
   };
   activeWorkflows.set(world, state);
+  const coordinator = getBedrockSkillCoordinator(world);
+  coordinator.publish('workflow.active',{workflowId,status:'running',stageIndex:0,
+    taskId:firstTaskId,stageCount:workflow.taskIds.length},
+    {dimension:world.dimension,observedAt:state.startedAt,ttlMs:120000,source:'bedrock_skill_workflow'});
+  coordinator.emit('workflow.started',{workflowId,taskId:firstTaskId,stageCount:workflow.taskIds.length});
   return {
     status: 'accepted',
     reason: 'bedrock_skill_workflow_started',
@@ -450,6 +456,8 @@ function tickBedrockSkillWorkflow(world, manifest, engine) {
     state.status = 'interrupted';
     state.reason = 'session_closed';
     state.updatedAt = typeof world.clock === 'function' ? world.clock() : Date.now();
+    getBedrockSkillCoordinator(world).recordOutcome(state.workflowId,'interrupted',{reason:state.reason});
+    getBedrockSkillCoordinator(world).emit('workflow.interrupted',{workflowId:state.workflowId,reason:state.reason});
     return workflowSnapshotFor(state);
   }
 
@@ -477,9 +485,19 @@ function tickBedrockSkillWorkflow(world, manifest, engine) {
   if (result.outcome !== 'verified') {
     state.status = result.outcome === 'interrupted' ? 'interrupted' : 'failed';
     state.reason = result.reason ?? 'workflow_stage_not_verified';
+    const coordinator = getBedrockSkillCoordinator(world);
+    coordinator.recordOutcome(expectedTaskId,result.outcome === 'interrupted' ? 'interrupted' : 'failed',
+      {workflowId:state.workflowId,reason:state.reason,verifiedSteps:result.verifiedSteps??0});
+    coordinator.emit('workflow.stage_failed',{workflowId:state.workflowId,taskId:expectedTaskId,
+      outcome:result.outcome,reason:state.reason});
     return workflowSnapshotFor(state);
   }
 
+  const coordinator = getBedrockSkillCoordinator(world);
+  coordinator.recordOutcome(expectedTaskId,'verified',{workflowId:state.workflowId,
+    verifiedSteps:Number.isSafeInteger(result.verifiedSteps)?result.verifiedSteps:0});
+  coordinator.emit('workflow.stage_verified',{workflowId:state.workflowId,taskId:expectedTaskId,
+    verifiedSteps:Number.isSafeInteger(result.verifiedSteps)?result.verifiedSteps:0});
   state.verifiedStages.push({
     taskId: expectedTaskId,
     reason: result.reason ?? 'server_verified',
@@ -488,6 +506,10 @@ function tickBedrockSkillWorkflow(world, manifest, engine) {
   if (state.stageIndex + 1 >= workflow.taskIds.length) {
     state.status = 'completed';
     state.reason = 'all_workflow_stages_server_verified';
+    coordinator.publish('workflow.active',{workflowId:state.workflowId,status:'completed',
+      verifiedStages:state.verifiedStages.length},{dimension:world.dimension,ttlMs:120000,source:'bedrock_skill_workflow'});
+    coordinator.emit('workflow.completed',{workflowId:state.workflowId,
+      verifiedStages:state.verifiedStages.length});
     return workflowSnapshotFor(state);
   }
 
@@ -506,6 +528,10 @@ function tickBedrockSkillWorkflow(world, manifest, engine) {
     return workflowSnapshotFor(state);
   }
   state.stageIndex = nextIndex;
+  coordinator.publish('workflow.active',{workflowId:state.workflowId,status:'running',
+    stageIndex:nextIndex,taskId:nextTaskId,stageCount:workflow.taskIds.length},
+    {dimension:world.dimension,ttlMs:120000,source:'bedrock_skill_workflow'});
+  coordinator.emit('workflow.stage_started',{workflowId:state.workflowId,taskId:nextTaskId,stageIndex:nextIndex});
   state.seenRuns = new Set(Array.isArray(engine.recentRuns) ? engine.recentRuns : []);
   state.reason = 'next_workflow_stage_started';
   return workflowSnapshotFor(state);
