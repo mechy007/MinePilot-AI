@@ -199,7 +199,8 @@ test('recipe guide is a read-only Bedrock skill and returns curated recipe infor
     ] }) }
   }, 'recipe_guide');
   assert.equal(result.status, 'ok');
-  assert.equal(result.readOnly, true);\n  assert.equal(result.executed, false);
+  assert.equal(result.readOnly, true);
+  assert.equal(result.executed, false);
   assert.equal(result.guide[0].id, 'stone_pickaxe');
 });
 
