@@ -55,6 +55,16 @@ test('unknown goal and stale or unresolved inventory fail closed', () => {
   stale.inventoryLedger.playerInventory = () => ({ known: true, fresh: false });
   assert.equal(planBedrockResourceProgression(stale, 'mine_coal_ore').reason,
     'fresh_resolved_server_inventory_required');
+  const incomplete = bridgeWith([]);
+  incomplete.inventoryLedger.playerInventory = () => ({ known: true, fresh: true, fullSnapshotFresh: true,
+    registryKnown: true, unresolvedItemCount: 0, observedAt: 1000 });
+  assert.equal(planBedrockResourceProgression(incomplete, 'mine_coal_ore').reason,
+    'fresh_resolved_server_inventory_required');
+  const future = bridgeWith([]);
+  future.inventoryLedger.playerInventory = () => ({ known: true, fresh: true, fullSnapshotFresh: true,
+    registryKnown: true, unresolvedItemCount: 0, items: [], observedAt: 1001 });
+  assert.equal(planBedrockResourceProgression(future, 'mine_coal_ore').reason,
+    'fresh_resolved_server_inventory_required');
 });
 
 test('missing world session blocks planning', () => {
