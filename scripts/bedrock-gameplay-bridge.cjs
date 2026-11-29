@@ -313,6 +313,9 @@ class BedrockGameplayBridge {
     this.bind('inventory_slot', p => {
       this.inventoryLedger?.observeSlot(p);
       this.layerThree?.observeInventorySlot(p);
+      // A slot delta may complete a pending gather only when the full-snapshot
+      // freshness gate still passes inside checkPendingResourceGather().
+      this.checkPendingResourceGather();
     });
     this.bind('inventory_content', p => {
       this.inventoryLedger?.observeContent(p);
@@ -2045,9 +2048,20 @@ class BedrockGameplayBridge {
         inventory.fullSnapshotFresh !== true || inventory.registryKnown !== true ||
         inventory.unresolvedItemCount !== 0 || !Number.isInteger(inventory.revision))
       return { status: 'rejected', reason: 'fresh_resolved_inventory_baseline_required' };
-    if (resource === 'stone' && (this.lastHotbarSelection?.status !== 'verified' ||
-        !this.lastHotbarSelection.itemName?.endsWith('_pickaxe') ||
-        this.selectedHotbarSlot !== this.lastHotbarSelection.slot)) {
+    const hotbar = this.layerThree?.hotbarItems?.();
+    const hotbarObservedAt = hotbar?.observedAt;
+    const hotbarAge = this.clock() - hotbarObservedAt;
+    const selectedHotbarItem = hotbar?.known === true &&
+      Number.isFinite(hotbarObservedAt) && hotbarAge >= 0 && hotbarAge <= 10000 &&
+      Array.isArray(hotbar.slots)
+      ? hotbar.slots.find(item => item?.slot === this.selectedHotbarSlot) : null;
+    const heldPickaxeVerified = selectedHotbarItem?.count > 0 &&
+      selectedHotbarItem.itemName?.endsWith('_pickaxe') &&
+      this.lastHotbarSelection?.status === 'verified' &&
+      this.lastHotbarSelection.itemName === selectedHotbarItem.itemName &&
+      Number(this.lastHotbarSelection.networkId) === Number(selectedHotbarItem.networkId) &&
+      this.selectedHotbarSlot === this.lastHotbarSelection.slot;
+    if (resource === 'stone' && !heldPickaxeVerified) {
       const selection = this.selectHotbarTool('equipPickaxe');
       return { status: 'blocked',
         reason: selection.status === 'accepted'
