@@ -27,6 +27,12 @@ on:
       - scripts/bedrock-terrain-check.test.cjs
       - scripts/bedrock-movement-controller.cjs
       - scripts/bedrock-movement-controller.test.cjs
+      - scripts/bedrock-movement-recovery.cjs
+      - scripts/bedrock-movement-recovery.test.cjs
+      - scripts/bedrock-local-path.cjs
+      - scripts/bedrock-local-path.test.cjs
+      - scripts/bedrock-skill-ecosystem.cjs
+      - scripts/bedrock-skill-ecosystem.test.cjs
       - scripts/bedrock-collision-data.cjs
       - scripts/bedrock-protocol-wire-contract.cjs
       - scripts/bedrock-autonomy-runner.cjs
