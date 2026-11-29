@@ -2018,8 +2018,9 @@ class BedrockGameplayBridge {
       skillId === 'stone_gathering' ? 'stone' : null;
     if (!resource) return { status: 'rejected', reason: 'unknown_resource_gathering_skill' };
     if (confirmed !== true) return { status: 'rejected', reason: 'confirmation_required' };
-    if (this.closed || !this.spawned || !this.position || this.dimension == null)
-      return { status: 'rejected', reason: 'authenticated_bedrock_world_required' };
+    if (this.closed || !this.spawned || !this.position || this.dimension == null ||
+        !this.positionUsable())
+      return { status: 'rejected', reason: 'fresh_authenticated_bedrock_position_required' };
     if (this.pendingResourceGather || this.blockBreaker?.snapshot?.()?.active)
       return { status: 'rejected', reason: 'resource_gathering_busy' };
     if (this.autonomy?.snapshot?.()?.active || this.gameplayAgent?.snapshot?.()?.active)
