@@ -30,3 +30,17 @@ The runtime snapshot contains a compact `worldAwareness` object with observation
 ## Validation boundary
 
 Unit/integration tests cover packet normalization, sparse actor movement, entity observation TTL, awareness summaries, verified climb/descent routing, hard barriers, jump-pulse timing and continuous Follow integration. Passing CI validates deterministic software tests and Android packaging; real collision and physics behavior still must be confirmed in an Xbox-hosted Bedrock Android world.
+
+## Concurrent three-layer surroundings analysis
+
+Every world-awareness refresh evaluates three analysis profiles from the same player position, dimension and current server-observation generation. They run in one synchronous analysis pass so their results are temporally aligned; the layers do not create separate Bedrock connections or independent world caches.
+
+| Layer | Scope and sampling | Analysis responsibility |
+|---|---|---|
+| Primary | Radius 3 blocks; every horizontal cell; three vertical bands | Highest-priority immediate footing, hazards, collision/obstruction density and nearby threat candidates |
+| Secondary | Radius 7 blocks; 3-block sampling stride; three vertical bands | Tactical surroundings, local obstacle/elevation patterns and short-range route context |
+| Tertiary | Radius 15 blocks; 5-block sampling stride; surface band | Strategic area coverage, broad terrain patterns, distant entity context and exploration awareness |
+
+The power differs by precision and scope, not by permission to guess: primary is the most detailed, secondary is a wider tactical scan, and tertiary trades detail for reach. Each result reports its own sampling count, coverage, terrain counts, entity classifications and freshness. All layers preserve unknown cells; only verified terrain is classified as walkable, blocked or hazardous. A stale shared observation remains stale even if a layer's cached terrain summary exists.
+
+The Android diagnostics panel reports each layer's state, radius, coverage, hazards, blocked/unknown cells and nearby hostiles/players. The existing compact world-awareness fields remain available for compatibility.
