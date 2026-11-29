@@ -4,8 +4,9 @@ const { BedrockOpenWorldLearningEngine } = require('./bedrock-open-world-skills.
 const {
   evaluateOdysseySkill, listOdysseySkills, planOdysseySkill, summarizeOdysseyLibrary
 } = require('./bedrock-odyssey-skill-library.cjs');
-const { bedrockNativeSkillCatalog, startBedrockNativeSkill } = require('./bedrock-native-skill-system.cjs');
+const { bedrockNativeSkillCatalog, startBedrockNativeSkill, executeBedrockNativeObservation } = require('./bedrock-native-skill-system.cjs');
 const { skillProgressionSnapshot } = require('./bedrock-skill-progression.cjs');
+const { buildBedrockSkillEcosystem, tickBedrockSkillWorkflow, skillWorkflowSnapshot } = require('./bedrock-skill-ecosystem.cjs');
 
 /**
  * Capability catalog for MinePilot's Bedrock runtime. A capability advertised
@@ -168,8 +169,10 @@ function gameplaySkillManifest(world) {
   const odysseyCapabilities = odysseyCapabilityStates(world, manifest);
   return {
     ...manifest,
-    nativeSkillLibrary: bedrockNativeSkillCatalog(world, manifest),
+    nativeSkillLibrary: bedrockNativeSkillCatalog(world, manifest, engine),
     skillProgression: skillProgressionSnapshot({ worldReady: manifest.worldReady, navigationReady: manifest.localNavigationReady }),
+    skillEcosystem: buildBedrockSkillEcosystem(world, manifest, engine),
+    activeSkillWorkflow: skillWorkflowSnapshot(world),
     recipeCatalog: world?.recipeCatalog?.snapshot?.(64) ?? { version:'minepilot.bedrock-recipes.v1', total:0, supported:0, recipes:[] },
     odysseyLibrary: summarizeOdysseyLibrary(odysseyCapabilities),
     // Reading a manifest is observational only. Curriculum state changes happen
@@ -186,6 +189,17 @@ function gameplaySkillManifest(world) {
       compositions: []
     }
   };
+}
+
+function tickBedrockSkillEcosystem(world) {
+  // The existing learning engine remains the sole gameplay/movement owner.
+  // Workflow orchestration only observes its verified completion and starts the
+  // next preflighted task; it never runs a second movement loop.
+  const learning = tickLearningEngine(world);
+  const manifest = evaluateCapabilities(world);
+  const engine = learningEngineFor(world);
+  const workflow = tickBedrockSkillWorkflow(world, manifest, engine);
+  return { learning, workflow };
 }
 
 function startLearningTask(world, taskId, options = {}) {
@@ -221,6 +235,7 @@ function proposeLearningSkill(world, proposal) {
 module.exports = {
   gameplaySkillManifest,
   tickLearningEngine,
+  tickBedrockSkillEcosystem,
   evaluateCapabilities,
   learningEngineFor,
   startLearningTask,
@@ -232,5 +247,6 @@ module.exports = {
   evaluateOdysseySkill,
   listOdysseySkills,
   planOdysseySkill,
-  startBedrockNativeSkill
+  startBedrockNativeSkill,
+  executeBedrockNativeObservation
 };

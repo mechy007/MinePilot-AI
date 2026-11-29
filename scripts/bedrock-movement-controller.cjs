@@ -358,37 +358,43 @@ class BedrockMovementController {
     const dz = target.z - world.position.z;
     const horizontalDistance = Math.hypot(dx, dz);
     if (horizontalDistance > 2.1 || Math.abs(dy) > 1.1) return { status:'rejected',reason:'waypoint_outside_single_step_bounds' };
-    if (options?.jump === true && options?.sprint === true) return { status:'rejected',reason:'jump_and_sprint_are_mutually_exclusive' };
-    if (options?.jump === true && dy < 0.5) return { status:'rejected',reason:'jump_requires_verified_step_up' };
-    if (options?.sprint === true && (options?.routeVerified !== true || Math.abs(dy)>0.15 || horizontalDistance>1.5))
-      return { status:'rejected',reason:'sprint_requires_verified_flat_route_segment' };
-    if(typeof world.terrain?.tile==='function'){
-      const tx=Math.floor(target.x),ty=Math.floor(target.y-EYE_HEIGHT+0.01),tz=Math.floor(target.z);
-      if(world.terrain.tile(world.dimension,tx,ty,tz)!=='walkable')return {status:'rejected',reason:'waypoint_not_verified_walkable'};
+    const climb = options?.climb === true, swim = options?.swim === true;
+    if (options?.jump === true && dy < 0.5 && !swim && !climb) return {status:'rejected',reason:'jump_requires_verified_step_up'};
+    if (options?.sprint === true && options?.jump === true && options?.sprintJump !== true)
+      return {status:'rejected',reason:'sprint_jump_requires_verified_landing'};
+    if (options?.sprint === true && (options?.routeVerified !== true || horizontalDistance > 1.5 || (Math.abs(dy) > 0.15 && !options?.jump)))
+      return {status:'rejected',reason:'sprint_requires_verified_flat_route_segment'};
+    const sourceCell={x:Math.floor(world.position.x),y:Math.floor(world.position.y-EYE_HEIGHT+0.01),z:Math.floor(world.position.z)};
+    const targetCell={x:Math.floor(target.x),y:Math.floor(target.y-EYE_HEIGHT+0.01),z:Math.floor(target.z)};
+    const movementCell=(x,y,z)=>typeof world.terrain?.movementCell==='function'?world.terrain.movementCell(world.dimension,x,y,z):null;
+    const bodyKinds=cell=>[movementCell(cell.x,cell.y,cell.z),movementCell(cell.x,cell.y+1,cell.z)];
+    if(climb||swim){
+      if(options?.routeVerified!==true||typeof world.terrain?.movementCell!=='function')return {status:'rejected',reason:'verified_special_terrain_route_required'};
+      const sourceKinds=bodyKinds(sourceCell),targetKinds=bodyKinds(targetCell),all=[...sourceKinds,...targetKinds];
+      if(!all.every(kind=>typeof kind==='string')||all.includes('hazard'))return {status:'rejected',reason:'special_terrain_body_not_fully_observed'};
+      const sourceClimb=sourceKinds.includes('climbable'),targetClimb=targetKinds.includes('climbable');
+      const sourceWater=sourceKinds.includes('water'),targetWater=targetKinds.includes('water');
+      if(climb&&(!sourceClimb&&!targetClimb||!all.every(kind=>['air','climbable'].includes(kind))))return {status:'rejected',reason:'climbable_route_not_verified'};
+      if(swim&&(!sourceWater&&!targetWater||!all.every(kind=>['air','water'].includes(kind))))return {status:'rejected',reason:'water_route_not_verified'};
       for(const [ox,oz] of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]])
-        if(world.terrain.tile(world.dimension,tx+ox,ty,tz+oz)==='hazard')return {status:'rejected',reason:'waypoint_adjacent_to_hazard'};
+       if(movementCell(targetCell.x+ox,targetCell.y,targetCell.z+oz)==='hazard')return {status:'rejected',reason:'special_route_adjacent_to_hazard'};
+    }else if(typeof world.terrain?.tile==='function'){
+      if(world.terrain.tile(world.dimension,targetCell.x,targetCell.y,targetCell.z)!=='walkable')return {status:'rejected',reason:'waypoint_not_verified_walkable'};
+      for(const [ox,oz] of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]])
+       if(world.terrain.tile(world.dimension,targetCell.x+ox,targetCell.y,targetCell.z+oz)==='hazard')return {status:'rejected',reason:'waypoint_adjacent_to_hazard'};
     }
-    if (Math.hypot(dx, dz) < 0.15) {
-      this.releaseManual();
-      return { status: 'ok', reason: 'target_reached' };
-    }
-    const yawDegrees = Math.atan2(-dx, dz) * 180 / Math.PI;
-    if (this.state) this.state.yaw = fromWireYaw(yawDegrees);
-    const jump = options?.jump === true;
-    // Sprint is only requested by the verified route planner for a long,
-    // straight, level corridor. Keep the pulse deliberately short so the
-    // next navigation tick can re-check terrain before another burst.
-    const sprint = options?.sprint === true && !jump;
-    const durationTicks = sprint ? Math.min(ticks, 3) : ticks;
-    this.manualOverrideActive = false;
-    this.setControls({ x: 0, z: 1 }, { jump, sprint });
-    this.jumpPulseDeadline = jump ? this.clock() + Math.max(50, Math.min(250,
-      Number.isFinite(options.jumpPulseMs) ? options.jumpPulseMs : 150)) : null;
-    this.manualHoldActive = true;
-    this.manualHoldDeadline = this.clock() + durationTicks * TICK_MS;
-    this.lastMovementResult = { status: 'accepted',
-      reason: jump ? 'verified_navigation_jump_pulse' :
-        sprint ? 'verified_navigation_sprint_pulse' : 'verified_navigation_step' };
+    const verticalOnly=(climb||swim)&&horizontalDistance<0.15;
+    if(horizontalDistance<0.15&&Math.abs(dy)<0.15){this.releaseManual();return {status:'ok',reason:'target_reached'};}
+    if(!verticalOnly&&horizontalDistance<0.15){this.releaseManual();return {status:'rejected',reason:'vertical_movement_mode_required'};}
+    if(!verticalOnly){const yawDegrees=Math.atan2(-dx,dz)*180/Math.PI;if(this.state)this.state.yaw=fromWireYaw(yawDegrees);}
+    const jump=options?.jump===true||(verticalOnly&&dy>0.15&&(swim||climb)),sprint=options?.sprint===true;
+    const durationTicks=climb||swim?Math.min(ticks,8):sprint?Math.min(ticks,3):ticks;
+    const vector=verticalOnly?{x:0,z:0}:{x:0,z:1},sneak=swim&&dy< -0.15;
+    this.manualOverrideActive=false;this.setControls(vector,{jump,sprint,sneak});
+    this.jumpPulseDeadline=(climb||swim)?null:jump?this.clock()+Math.max(50,Math.min(250,Number.isFinite(options.jumpPulseMs)?options.jumpPulseMs:150)):null;
+    this.manualHoldActive=true;this.manualHoldDeadline=this.clock()+durationTicks*TICK_MS;
+    this.lastMovementResult={status:'accepted',reason:climb?'verified_climb_step':swim?'verified_swim_step':
+      jump&&sprint?'verified_sprint_jump_pulse':jump?'verified_navigation_jump_pulse':sprint?'verified_navigation_sprint_pulse':'verified_navigation_step'};
     return this.lastMovementResult;
   }
 

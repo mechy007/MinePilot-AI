@@ -6,8 +6,10 @@
 // prerequisites are currently observable and its existing actor can execute it.
 
 const { getSkillProgression, skillProgressionSnapshot } = require('./bedrock-skill-progression.cjs');
+const { executeBedrockObservation } = require('./bedrock-odyssey-observation-executor.cjs');
+const { evaluateBedrockSkillWorkflow, startBedrockSkillWorkflow } = require('./bedrock-skill-ecosystem.cjs');
 
-const VERSION = 'minepilot.bedrock-skills.v2';
+const VERSION = 'minepilot.bedrock-skills.v5';
 
 const DEFINITIONS = Object.freeze([
   { id: 'inspect_world', progressionId: 'world_inspection', title: 'Inspect world', family: 'observation',
@@ -16,8 +18,44 @@ const DEFINITIONS = Object.freeze([
   { id: 'inspect_inventory', progressionId: 'inventory_observation', title: 'Inspect inventory', family: 'observation',
     description: 'Read the latest server-observed Bedrock inventory and hotbar snapshot.',
     mode: 'read_only', taskId: null },
+  { id: 'inspect_block_above', progressionId: 'inspect_block_above', title: 'Inspect block above', family: 'observation',
+    description: 'Read the block state directly above a supplied observed block position. Read-only; unknown cells are rejected.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'checkBlockAbove' },
+  { id: 'inspect_blocks_around', progressionId: 'inspect_blocks_around', title: 'Inspect nearby blocks', family: 'observation',
+    description: 'Read a bounded set of already-observed blocks around the player or supplied position. Unknown cells are omitted, never guessed.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'checkBlocksAround' },
+  { id: 'find_safe_position', progressionId: 'find_safe_position', title: 'Find a safe standing position', family: 'navigation',
+    description: 'Search decoded terrain for the nearest known walkable standing candidate. This observes a candidate; it does not move the bot.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'findSuitablePosition' },
+  { id: 'count_logs', progressionId: 'count_logs', title: 'Count logs in inventory', family: 'inventory',
+    description: 'Count server-observed vanilla log, wood, stem and hyphae items from a fresh inventory snapshot.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'getLogsCount' },
+  { id: 'count_planks', progressionId: 'count_planks', title: 'Count planks in inventory', family: 'inventory',
+    description: 'Count server-observed vanilla plank items from a fresh inventory snapshot.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'getPlanksCount' },
+  { id: 'recipe_guide', progressionId: 'recipe_knowledge', title: 'Wood and stone crafting recipes', family: 'crafting',
+    description: 'Read curated Bedrock recipe layouts and distinguish player-grid recipes, crafting-table recipes and unsupported smelting automation.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'getRecipeGuide' },
+  { id: 'wood_gathering', progressionId: 'wood_gathering', title: 'Gather wood', family: 'gathering',
+    description: 'Break one explicitly selected nearby log or stem and report collection only after a fresh server inventory increase.',
+    mode: 'manual_experimental', taskId: null, requires: ['mine'] },
+  { id: 'stone_gathering', progressionId: 'stone_gathering', title: 'Gather stone and cobblestone', family: 'gathering',
+    description: 'Break one explicitly selected stone-family block with a server-confirmed selected pickaxe; report collection only after a fresh inventory increase.',
+    mode: 'manual_experimental', taskId: null, requires: ['mine'] },
   { id: 'safe_exploration', progressionId: 'pathfinding', title: 'Explore safely', family: 'navigation',
-    description: 'Explore only collision-classified terrain with bounded movement and fresh server-position verification.',
+    description: 'Explore collision-classified terrain using verified walking, step-up jumps, safe sprint corridors, ladder climbing and swimming when those terrain modes are decoded.',
+    mode: 'bounded_agent', taskId: 'safe_exploration', requires: ['explore'] },
+  { id: 'automated_jump', progressionId: 'automated_jump', title: 'Automated obstacle jumping', family: 'movement',
+    description: 'Use short Bedrock jump pulses only for verified one-block step-ups with known headroom and collision-safe footing.',
+    mode: 'bounded_agent', taskId: 'safe_exploration', requires: ['explore'] },
+  { id: 'automated_sprint', progressionId: 'automated_sprint', title: 'Automated sprint and sprint-jump', family: 'movement',
+    description: 'Sprint across decoded straight corridors, including bounded sprint-jumps only when landing and continuation are verified.',
+    mode: 'bounded_agent', taskId: 'safe_exploration', requires: ['explore'] },
+  { id: 'swimming_navigation', progressionId: 'swimming_navigation', title: 'Swimming navigation', family: 'movement',
+    description: 'Traverse registry-confirmed water cells with known player-body clearance; stop when water or exit terrain is uncertain.',
+    mode: 'bounded_agent', taskId: 'safe_exploration', requires: ['explore'] },
+  { id: 'climb_navigation', progressionId: 'climb_navigation', title: 'Ladder and vine climbing', family: 'movement',
+    description: 'Attach to and climb continuous decoded ladder or vine cells using the shared Bedrock physics controller.',
     mode: 'bounded_agent', taskId: 'safe_exploration', requires: ['explore'] },
   { id: 'survival_patrol', progressionId: 'survival_safety', title: 'Survival patrol', family: 'survival',
     description: 'Observe threats and survival state, then use the existing bounded survival/navigation agent.',
@@ -42,7 +80,19 @@ const DEFINITIONS = Object.freeze([
     mode: 'manual_experimental', taskId: null, requires: ['craft'] },
   { id: 'place_single_block', progressionId: 'single_block_placement', title: 'Place one block', family: 'building',
     description: 'Experimental placement of one vanilla Bedrock block into an observed air cell within six blocks, using operator-only command execution and server block-update verification.',
-    mode: 'manual_experimental', taskId: null }
+    mode: 'manual_experimental', taskId: null },
+  { id: 'guardian_companion', progressionId: 'guardian_companion', title: 'Guardian companion mission', family: 'workflow',
+    description: 'Chain the existing survival patrol, selected-player escort and marked-home return tasks. Every hand-off requires a verified Bedrock outcome.',
+    mode: 'workflow', taskId: null, workflowId: 'guardian_companion' },
+  { id: 'scout_and_return', progressionId: 'scout_and_return', title: 'Safe scout and return', family: 'workflow',
+    description: 'Explore verified terrain within the existing movement budget, then autonomously return to the marked home.',
+    mode: 'workflow', taskId: null, workflowId: 'scout_and_return' },
+  { id: 'collect_and_return', progressionId: 'collect_and_return', title: 'Retrieve resource and return', family: 'workflow',
+    description: 'Retrieve an already-selected observed drop, verify the authoritative inventory delta, then return home.',
+    mode: 'workflow', taskId: null, workflowId: 'collect_and_return' },
+  { id: 'escort_and_return', progressionId: 'escort_and_return', title: 'Player escort and return', family: 'workflow',
+    description: 'Escort the already-selected visible player using bounded navigation, then return to the marked home.',
+    mode: 'workflow', taskId: null, workflowId: 'escort_and_return' }
 ]);
 
 const ROADMAP = Object.freeze([
@@ -66,10 +116,12 @@ function freshness(observedAt, now, ttl) {
     now - observedAt >= 0 && now - observedAt <= ttl;
 }
 
-function evaluateBedrockSkill(definition, world, manifest) {
+function evaluateBedrockSkill(definition, world, manifest, engine = null) {
   if (!world || world.closed || !manifest?.worldReady) {
     return { status: 'blocked', reason: 'authenticated_bedrock_world_required', canStart: false };
   }
+  if (definition.workflowId)
+    return evaluateBedrockSkillWorkflow(world, manifest, definition.workflowId, engine);
   if (definition.id === 'inspect_world') {
     return { status: 'ready', reason: 'authenticated_bedrock_world_snapshot_available', canStart: true };
   }
@@ -80,6 +132,31 @@ function evaluateBedrockSkill(definition, world, manifest) {
       return { status: 'blocked', reason: 'bedrock_operator_command_permission_required', canStart: false };
     return { status: 'manual_experimental', reason: 'single_block_keep_command_with_server_ack_and_block_update_verification',
       canStart: true, confirmationRequired: true };
+  }
+  if (definition.observationPrimitive === 'getRecipeGuide') {
+    return { status: 'ready', reason: 'curated_bedrock_recipe_guide_available', canStart: true, readOnly: true };
+  }
+  if (definition.observationPrimitive) {
+    const now = typeof world.clock === 'function' ? world.clock() : Date.now();
+    const positionFresh = world.spawned === true && world.position &&
+      world.dimension != null && world.receivedChunks?.size > 0 &&
+      (typeof world.positionUsable === 'function'
+        ? world.positionUsable() === true : freshness(world.lastServerPositionAt, now, 5000));
+    if (!positionFresh)
+      return { status: 'blocked', reason: 'fresh_position_and_chunk_observation_required', canStart: false };
+    if (['getLogsCount', 'getPlanksCount'].includes(definition.observationPrimitive)) {
+      const inventory = world.layerThree?.inventoryItems?.() ?? null;
+      if (!inventory?.known || !Number.isFinite(inventory.observedAt) ||
+          !inventory.counts || !freshness(inventory.observedAt, now, 10000))
+        return { status: 'blocked', reason: 'fresh_server_inventory_required', canStart: false };
+      return { status: 'ready', reason: 'fresh_server_inventory_observation', canStart: true,
+        readOnly: true, observationPrimitive: definition.observationPrimitive };
+    }
+    const terrain = world.terrain?.snapshot?.() ?? {};
+    if ((terrain.decodedSections ?? 0) < 1 || (terrain.registryEntries ?? 0) < 1)
+      return { status: 'blocked', reason: 'decoded_terrain_registry_unavailable', canStart: false };
+    return { status: 'ready', reason: 'decoded_bedrock_terrain_observation', canStart: true,
+      readOnly: true, observationPrimitive: definition.observationPrimitive };
   }
   if (definition.id === 'inspect_inventory') {
     const inventory = world.inventoryLedger?.playerInventory?.() ??
@@ -111,10 +188,10 @@ function evaluateBedrockSkill(definition, world, manifest) {
     canStart: true, confirmationRequired: true };
 }
 
-function bedrockNativeSkillCatalog(world, manifest) {
+function bedrockNativeSkillCatalog(world, manifest, engine = null) {
   const now = typeof world?.clock === 'function' ? world.clock() : Date.now();
   const skills = DEFINITIONS.map(definition => {
-    const evaluated = evaluateBedrockSkill(definition, world, manifest);
+    const evaluated = evaluateBedrockSkill(definition, world, manifest, engine);
     return { ...definition, ...evaluated, edition: 'bedrock', progression: getSkillProgression(definition.progressionId) };
   });
   const counts = { ready: 0, experimental: 0, manual_experimental: 0, blocked: 0 };
@@ -127,7 +204,10 @@ function bedrockNativeSkillCatalog(world, manifest) {
     executable: skills.filter(skill => skill.canStart && skill.mode !== 'read_only').length,
     readOnly: skills.filter(skill => skill.mode === 'read_only' && skill.canStart).length,
     counts,
-    progression: skillProgressionSnapshot(),
+    progression: skillProgressionSnapshot({
+      worldReady: manifest?.worldReady === true,
+      navigationReady: manifest?.localNavigationReady === true
+    }),
     skills,
     roadmap: ROADMAP.map(item => ({ ...item })),
     policy: {
@@ -141,15 +221,31 @@ function bedrockNativeSkillCatalog(world, manifest) {
   };
 }
 
+function executeBedrockNativeObservation(bridge, skillId, args = {}) {
+  const definition = DEFINITIONS.find(item => item.id === skillId);
+  if (!definition) return { status: 'rejected', reason: 'unknown_bedrock_native_skill', executable: false };
+  if (definition.mode !== 'read_only' || typeof definition.observationPrimitive !== 'string')
+    return { status: 'rejected', reason: 'skill_is_not_a_read_only_observation', executable: false };
+  if (definition.observationPrimitive === 'getRecipeGuide') {
+    const snapshot = bridge.recipeCatalog?.snapshot?.(64) ?? {};
+    return { status: 'ok', reason: 'bedrock_recipe_guide', readOnly: true, executed: false,
+      guide: snapshot.guide ?? [], serverRecipes: snapshot.recipes ?? [],
+      serverRecipeCount: snapshot.supported ?? 0 };
+  }
+  return executeBedrockObservation(bridge, definition.observationPrimitive, args);
+}
+
 function startBedrockNativeSkill(world, manifest, engine, skillId, options = {}) {
   const definition = DEFINITIONS.find(item => item.id === skillId);
   if (!definition) return { status: 'rejected', reason: 'unknown_bedrock_native_skill' };
   if (definition.mode === 'read_only')
     return { status: 'rejected', reason: 'read_only_skill_does_not_start_gameplay_task' };
-  const evaluated = evaluateBedrockSkill(definition, world, manifest);
+  const evaluated = evaluateBedrockSkill(definition, world, manifest, engine);
   if (!evaluated.canStart) return { status: 'rejected', reason: evaluated.reason };
   if (options.confirmed !== true)
     return { status: 'rejected', reason: 'confirmation_required' };
+  if (definition.workflowId)
+    return startBedrockSkillWorkflow(world, manifest, engine, definition.workflowId, options);
   if (definition.mode === 'manual_experimental')
     return { status: 'rejected', reason: 'manual_experimental_executor_requires_dedicated_action_path' };
   if (!engine || typeof engine.start !== 'function')
@@ -159,5 +255,5 @@ function startBedrockNativeSkill(world, manifest, engine, skillId, options = {})
 
 module.exports = {
   VERSION, DEFINITIONS, ROADMAP, bedrockNativeSkillCatalog,
-  evaluateBedrockSkill, startBedrockNativeSkill
+  evaluateBedrockSkill, executeBedrockNativeObservation, startBedrockNativeSkill
 };
