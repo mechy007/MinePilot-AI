@@ -143,7 +143,7 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
     const now = typeof world.clock === 'function' ? world.clock() : Date.now();
     return inventory?.known === true && inventory?.fresh === true && inventory?.fullSnapshotFresh === true &&
       inventory?.registryKnown === true && inventory?.unresolvedItemCount === 0 &&
-      freshness(inventory.observedAt, now, 10000)
+      Array.isArray(inventory?.items) && freshness(inventory.observedAt, now, 10000)
       ? { status: 'ready', reason: 'fresh_inventory_for_dependency_aware_progression_plan', canStart: true, readOnly: true }
       : { status: 'blocked', reason: 'fresh_resolved_server_inventory_required', canStart: false };
   }
