@@ -11,6 +11,7 @@ public final class SkillsScreen {
     public interface WorkflowActions {
         void onStartRequested(String skillId);
         void onStopRequested();
+        void onResourceGatherRequested(String skillId);
     }
     private SkillsScreen() {}
 
@@ -58,6 +59,26 @@ public final class SkillsScreen {
             stopParams.bottomMargin = dp(context, 8);
             body.addView(stop, stopParams);
         }
+        section(context, body, "Wood and stone gathering");
+        resourceSkill(context, body, actions, "wood_gathering", "Collect wood",
+                "Choose a nearby observed log, wood, stem or hyphae block by its integer coordinates. MinePilot breaks one block at a time and only reports collection after the inventory increases. An axe is recommended but not required.");
+        resourceSkill(context, body, actions, "stone_gathering", "Collect stone / cobblestone",
+                "Choose a nearby observed stone-family block. MinePilot requires a server-confirmed selected pickaxe, then verifies the block change and inventory increase. Ordinary stone normally drops cobblestone; Silk Touch may drop stone.");
+        section(context, body, "Wood and stone recipe guide");
+        skill(context, body, "Logs → 4 matching planks", "2×2 PLAYER GRID", MinePilotTheme.ACCENT,
+                "One log, stem or hyphae gives four planks of its matching wood family.");
+        skill(context, body, "2 planks → 4 sticks", "2×2 PLAYER GRID", MinePilotTheme.ACCENT,
+                "Place two planks vertically.");
+        skill(context, body, "4 planks → crafting table", "2×2 PLAYER GRID", MinePilotTheme.ACCENT,
+                "Fill all four slots; any plank types can be mixed.");
+        skill(context, body, "Wooden pickaxe", "3×3 CRAFTING TABLE", MinePilotTheme.ACCENT,
+                "Top row: 3 planks. Middle and bottom rows: one stick in the centre column.");
+        skill(context, body, "Stone pickaxe", "3×3 CRAFTING TABLE", MinePilotTheme.ACCENT,
+                "Top row: 3 cobblestone. Middle and bottom rows: one stick in the centre column.");
+        skill(context, body, "Furnace", "3×3 CRAFTING TABLE", MinePilotTheme.ACCENT,
+                "8 cobblestone in a ring, leaving the centre empty. Smelting automation is not yet enabled.");
+        skill(context, body, "Stone from cobblestone", "FURNACE · INFORMATION ONLY", MinePilotTheme.WARNING,
+                "Smelt cobblestone with fuel to get stone. MinePilot currently provides the recipe information but does not automate furnace transactions.");
         section(context, body, "Guarded experimental interactions");
         skill(context, body, "Inventory and observed resources", "LEVEL 2 · GATED", MinePilotTheme.WARNING,
                 "Requires fresh server inventory and entity observations. Drop retrieval is observation-led and only completes after an authoritative inventory change.");
@@ -89,6 +110,31 @@ public final class SkillsScreen {
         TextView heading = text(context, title, 16, MinePilotTheme.TEXT_PRIMARY, true);
         heading.setPadding(0, dp(context, 14), 0, dp(context, 8));
         body.addView(heading);
+    }
+
+    private static void resourceSkill(Context context, LinearLayout body, WorkflowActions actions,
+            String skillId, String name, String description) {
+        LinearLayout panel = new LinearLayout(context);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(context, 15), dp(context, 13), dp(context, 15), dp(context, 13));
+        panel.setBackground(MinePilotTheme.surface(context, MinePilotTheme.SURFACE, 14));
+        panel.addView(text(context, "LEVEL 2 · ONE BLOCK · SERVER-VERIFIED", 11, MinePilotTheme.WARNING, true));
+        TextView title = text(context, name, 18, MinePilotTheme.TEXT_PRIMARY, true);
+        title.setPadding(0, dp(context, 4), 0, dp(context, 4));
+        panel.addView(title);
+        panel.addView(text(context, description, 13, MinePilotTheme.TEXT_SECONDARY, false));
+        Button start = new Button(context);
+        start.setText("Choose block and gather");
+        start.setEnabled(actions != null);
+        start.setOnClickListener(view -> {
+            if (actions != null) actions.onResourceGatherRequested(skillId);
+        });
+        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(-1, -2);
+        buttonParams.topMargin = dp(context, 8);
+        panel.addView(start, buttonParams);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(context, 9);
+        body.addView(panel, params);
     }
 
     private static void workflowSkill(Context context, LinearLayout body, WorkflowActions actions,
