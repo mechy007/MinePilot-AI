@@ -306,7 +306,7 @@ with ZipFile(zip_path, "w", ZIP_DEFLATED) as archive:
         "bedrock-gameplay-bridge.cjs", "bedrock-movement-controller.cjs", "bedrock-movement-recovery.cjs", "bedrock-local-path.cjs", "bedrock-collision-data.cjs",
         "bedrock-terrain-cache.cjs", "bedrock-terrain-check.cjs", "bedrock-runtime-registry.cjs",
         "bedrock-vanilla-12660-states.json", "bedrock-vanilla-12660-hashed-states.json",
-        "bedrock-local-path.cjs", "bedrock-autonomy-runner.cjs",
+        "bedrock-autonomy-runner.cjs",
         "bedrock-block-break.cjs", "bedrock-life-senses.cjs", "bedrock-intelligence-core.cjs", "bedrock-gameplay-agent.cjs", "bedrock-skill-manifest.cjs", "bedrock-native-skill-system.cjs", "bedrock-skill-progression.cjs", "bedrock-block-placement.cjs", "bedrock-open-world-skills.cjs", "bedrock-skill-ecosystem.cjs", "bedrock-odyssey-skill-library.cjs", "bedrock-odyssey-bedrock-adapter.cjs", "bedrock-odyssey-skill-catalog.json", "bedrock-odyssey-observation-executor.cjs", "bedrock-stack-request-manager.cjs", "bedrock-inventory-ledger.cjs", "bedrock-recipe-catalog.cjs", "bedrock-first-person-scene.cjs",
         "prismarine-world-client.mjs", "bot-awareness.mjs",
     ):
