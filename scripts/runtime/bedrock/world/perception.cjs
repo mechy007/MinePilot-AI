@@ -56,12 +56,21 @@ function analyzeLayer(config,terrain,dimension,position,entities){
 }
 function createWorldPerception(store,options={}){
  const clock=options.clock??Date.now,maxAgeMs=Math.max(250,Math.min(30000,options.maxAgeMs??5000));
+ const maxEntityAgeMs=Math.max(1000,Math.min(60000,options.maxEntityAgeMs??15000));
  return {
   nearbyEntities(position,query={}){
    if(!store||typeof store.nearestEntities!=='function')return {status:'unavailable',entities:[],reason:'world_knowledge_store_unavailable'};
    if(!position||!['x','y','z'].every(k=>Number.isFinite(position[k])))return {status:'unavailable',entities:[],reason:'position_unavailable'};
+   const now=clock();
    const result=store.nearestEntities(position,{...query,limit:Math.min(32,query.limit??16)});
-   return {status:'ok',entities:result.map(e=>({...e,classification:classifyEntity(e),ageMs:Number.isFinite(e.ageMs)?e.ageMs:Math.max(0,clock()-e.seenAt),serverObserved:true})),observedOnly:true};
+   const entities=[];let staleExcluded=0;
+   for(const e of result){
+    if(!e?.position||!['x','y','z'].every(k=>Number.isFinite(e.position[k])))continue;
+    const ageMs=Number.isFinite(e.ageMs)?e.ageMs:(Number.isFinite(e.seenAt)?now-e.seenAt:null);
+    if(ageMs===null||ageMs<0||ageMs>maxEntityAgeMs){staleExcluded++;continue;}
+    entities.push({...e,distance:Math.hypot(e.position.x-position.x,e.position.y-position.y,e.position.z-position.z),classification:classifyEntity(e),ageMs,fresh:true,serverObserved:true});
+   }
+   return {status:'ok',entities,staleExcluded,observedCount:result.length,freshCount:entities.length,observedOnly:true};
   },
   blockObservation(dimension,x,y,z){
    const v=store?.getBlockUpdate?.(dimension,x,y,z);if(!v)return {status:'unknown',reason:'block_not_observed'};
@@ -79,7 +88,11 @@ function createWorldPerception(store,options={}){
      terrain:{status:'unknown',sampledCells:0,walkable:0,blocked:0,hazard:0,unknown:0},
      layers:Object.fromEntries(LAYERS.map(layer=>[layer.id,{id:layer.id,power:layer.power,status:'unavailable',reason:'world_position_or_dimension_unavailable'}]))};
    const radius=Math.max(1,Math.min(8,Number.isFinite(input.radius)?Math.floor(input.radius):4));
-   const entities=this.nearbyEntities(position,{dimension,radius:Math.min(64,radius*4),limit:32}).entities??[];
+   // One bounded entity read feeds the summary and every analysis layer.
+   const entitySnapshot=this.nearbyEntities(position,{dimension,radius:64,limit:32});
+   const allEntities=entitySnapshot.entities??[];
+   const summaryRadius=Math.min(64,radius*4);
+   const entities=allEntities.filter(entity=>entity.distance<=summaryRadius);
    const terrainSummary={status:'unknown',radius,sampledCells:0,walkable:0,blocked:0,hazard:0,unknown:0,levels:{}};
    if(terrain&&typeof terrain.tile==='function'){
     const baseY=Math.floor(position.y-1.62+0.01);
@@ -99,13 +112,14 @@ function createWorldPerception(store,options={}){
    // Sampling resolution and scope differ; no layer invents unseen terrain.
    const layers={};
    for(const config of LAYERS){
-    const nearby=this.nearbyEntities(position,{dimension,radius:config.entityRadius,limit:32}).entities??[];
+    const nearby=allEntities.filter(entity=>entity.distance<=config.entityRadius);
     layers[config.id]=analyzeLayer(config,terrain,dimension,position,nearby);
     layers[config.id].freshness={...freshness};
+    layers[config.id].entityObservation={fresh:nearby.length,staleExcluded:entitySnapshot.staleExcluded??0};
    }
    return {status:freshness.fresh?'observed':'stale',reason:freshness.fresh?'fresh_server_observations':'spatial_observation_stale',
     observedOnly:true,dimension,freshness,entityCount:entities.length,counts,entities,terrain:terrainSummary,layers,
-    analysis:{mode:'same_snapshot_multi_resolution',layers:['primary','secondary','tertiary'],unknownTerrainPolicy:'never_assume_safe'}};
+    analysis:{mode:'same_snapshot_multi_resolution',layers:['primary','secondary','tertiary'],entitySnapshotReads:1,staleEntitiesExcluded:entitySnapshot.staleExcluded??0,maxEntityAgeMs,unknownTerrainPolicy:'never_assume_safe'}};
   }
  };
 }

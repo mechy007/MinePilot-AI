@@ -22,6 +22,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
@@ -727,7 +728,112 @@ public final class DashboardActivity extends Activity {
     }
 
     private void showSkills() {
-        SkillsScreen.render(this, body);
+        SkillsScreen.render(this, body, new SkillsScreen.WorkflowActions() {
+            @Override public void onStartRequested(String skillId) {
+                showSkillWorkflowConfirmation(skillId);
+            }
+            @Override public void onStopRequested() {
+                requestGameplay("learning_stop", true, null, null, 0);
+            }
+            @Override public void onResourceGatherRequested(String skillId) {
+                showResourceGatherDialog(skillId);
+            }
+        });
+    }
+
+    private boolean restoreActiveWorldSession() {
+        if (!worldRuntimeAvailable) {
+            worldSessionId = "";
+            return false;
+        }
+        // The Skills tab can be reopened after the in-memory ID was cleared.
+        // Re-read the provider's current authenticated session before dispatch.
+        Bundle current = worldRequest("status", null);
+        String session = current == null ? "" : current.getString("session_id", "");
+        boolean active = current != null && "spawned".equals(current.getString("phase", ""))
+                && !session.isEmpty();
+        worldSessionId = active ? session : "";
+        return active;
+    }
+
+    private void showResourceGatherDialog(String skillId) {
+        if (!"wood_gathering".equals(skillId) && !"stone_gathering".equals(skillId)) return;
+        if (!restoreActiveWorldSession()) {
+            Toast.makeText(this, "Join your Bedrock world before gathering resources.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.widget.EditText coordinates = new android.widget.EditText(this);
+        coordinates.setSingleLine(true);
+        coordinates.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        coordinates.setHint("Block coordinates: x,y,z");
+        String resource = "wood_gathering".equals(skillId) ? "wood" : "stone / cobblestone";
+        String instructions = "Aim at a nearby block and enter its integer world coordinates (x,y,z). "
+                + "MinePilot only breaks one verified block within reach. It requires a fresh inventory baseline "
+                + "and reports collection only after a matching inventory increase. "
+                + ("stone_gathering".equals(skillId)
+                    ? "A pickaxe must already be selected and confirmed by the Bedrock server."
+                    : "An axe is recommended; hand-mining is allowed.");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Gather " + resource)
+                .setMessage(instructions)
+                .setView(coordinates)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Confirm and mine one block", (dialog, which) -> {
+                    String[] parts = coordinates.getText().toString().trim().split(",", -1);
+                    if (parts.length != 3) {
+                        Toast.makeText(this, "Enter coordinates as x,y,z.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    try {
+                        int x = Integer.parseInt(parts[0].trim());
+                        int y = Integer.parseInt(parts[1].trim());
+                        int z = Integer.parseInt(parts[2].trim());
+                        if (Math.abs((long) x) > 30000000 || Math.abs((long) z) > 30000000 ||
+                                y < -256 || y > 512) throw new NumberFormatException();
+                        requestGameplay("native_skill_start", true, x + "," + y + "," + z,
+                                null, 0, skillId);
+                    } catch (NumberFormatException invalid) {
+                        Toast.makeText(this, "Invalid block coordinates. Use integer x,y,z.", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .show();
+    }
+
+    private void showSkillWorkflowConfirmation(String skillId) {
+        if (worldSessionId.isEmpty()) {
+            Toast.makeText(this, "Join your Bedrock world before starting a mission.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String title;
+        String details;
+        switch (skillId) {
+            case "guardian_companion":
+                title = "Guardian companion mission";
+                details = "Runs the existing safety patrol, then escorts your already-selected player and returns to your marked home. Select the player and mark a home in this same dimension first. The mission stops if any stage is not server-verified.";
+                break;
+            case "scout_and_return":
+                title = "Safe scout and return";
+                details = "Explores only verified safe terrain within the existing movement budget, then returns to your marked home in the same dimension. Mark a home first. Unknown terrain remains blocked.";
+                break;
+            case "collect_and_return":
+                title = "Retrieve resource and return";
+                details = "Approaches only a previously selected, server-observed item drop. It must verify the inventory increase before starting the marked-home return. Select the drop and mark a home first.";
+                break;
+            case "escort_and_return":
+                title = "Player escort and return";
+                details = "Follows your already-selected visible player using bounded navigation, then returns to your marked home. Select the player and mark a home in this dimension first.";
+                break;
+            default:
+                Toast.makeText(this, "Unknown Bedrock mission.", Toast.LENGTH_SHORT).show();
+                return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(details + "\n\nOnly one gameplay task controls movement at a time. Manual movement keeps priority. A failed, interrupted or newly blocked stage stops the mission.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Start mission", (dialog, which) ->
+                        requestGameplay("native_skill_start", true, null, null, 0, skillId))
+                .show();
     }
 
 
@@ -1329,7 +1435,16 @@ public final class DashboardActivity extends Activity {
                         + " · Server block changed: " + current.getBoolean("block_break_changed", false)
                         + (current.getString("block_break_reason", "").isEmpty() ? ""
                             : "\nBlock action note: " + current.getString("block_break_reason"))
-                        + "\nNavigation owner: " + addonNavOwner + " · " + addonNavState
+                        + "\nResource gathering: " + current.getString("resource_gather_status", "idle")
+                         + " · " + current.getString("resource_gather_type", "")
+                         + " · " + current.getString("resource_gather_block", "")
+                         + " · Block changed: " + current.getBoolean("resource_gather_block_changed", false)
+                         + " · Inventory verified: " + current.getBoolean("resource_gather_inventory_verified", false)
+                         + (current.getString("resource_gather_reason", "").isEmpty() ? ""
+                             : "\nGather note: " + current.getString("resource_gather_reason"))
+                         + "\nCrafting guide: " + current.getInt("crafting_guide_count")
+                         + " recipes · Live server recipes: " + current.getInt("crafting_server_recipe_count")
+                         + "\nNavigation owner: " + addonNavOwner + " · " + addonNavState
                         + (addonNavReason.isEmpty() ? "" : "\nNavigation note: " + addonNavReason)
                         + "\nCompanion advisor: " + advisorModeText
                         + ("off".equals(advisorModeText) ? "" :
@@ -1665,7 +1780,7 @@ public final class DashboardActivity extends Activity {
         extras.putString("action", action);
         extras.putBoolean("confirmed", confirmed);
         if (playerName != null) {
-            if ("experimental_break".equals(action))
+            if ("experimental_break".equals(action) || "native_skill_start".equals(action))
                 extras.putString("block_position", playerName);
             else extras.putString("player_name", playerName);
         }
@@ -1673,7 +1788,10 @@ public final class DashboardActivity extends Activity {
             extras.putString("item_name", itemName);
             extras.putInt("item_count", itemCount);
         }
-        if (taskId != null) extras.putString("task_id", taskId);
+        if (taskId != null) {
+            if ("native_skill_start".equals(action)) extras.putString("skill_id", taskId);
+            else extras.putString("task_id", taskId);
+        }
         int generation = worldViewGeneration;
         worldReader.execute(() -> {
             org.json.JSONObject sent = new org.json.JSONObject();

@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.UUID;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -717,6 +718,22 @@ public final class WorldSessionProvider extends ContentProvider {
                     result.putInt("block_break_frames", breaker.optInt("frames", 0));
                     result.putBoolean("block_break_changed", breaker.optBoolean("serverChanged", false));
                 }
+                JSONObject resourceGathering = gameplay.optJSONObject("resourceGathering");
+                if (resourceGathering != null) {
+                    result.putString("resource_gather_status", resourceGathering.optString("status",
+                            resourceGathering.optString("state", "idle")));
+                    result.putString("resource_gather_type", resourceGathering.optString("resource", ""));
+                    result.putString("resource_gather_block", resourceGathering.optString("blockName", ""));
+                    result.putString("resource_gather_reason", resourceGathering.optString("reason", ""));
+                    result.putBoolean("resource_gather_block_changed", resourceGathering.optBoolean("blockChanged", false));
+                    result.putBoolean("resource_gather_inventory_verified", resourceGathering.optBoolean("inventoryVerified", false));
+                }
+                JSONObject recipes = gameplay.optJSONObject("craftingRecipes");
+                if (recipes != null) {
+                    JSONArray guide = recipes.optJSONArray("guide");
+                    result.putInt("crafting_guide_count", guide == null ? 0 : guide.length());
+                    result.putInt("crafting_server_recipe_count", Math.max(0, recipes.optInt("supported", 0)));
+                }
                 JSONObject autonomy = gameplay.optJSONObject("autonomy");
                 if (autonomy != null) {
                     result.putBoolean("autonomy_active", autonomy.optBoolean("active", false));
@@ -918,6 +935,21 @@ public final class WorldSessionProvider extends ContentProvider {
                 String skillId = extras.getString("skill_id", "");
                 if (!skillId.matches("[a-z][a-z0-9_]{2,47}")) return;
                 command.put("skillId", skillId).put("confirmed", true);
+                if ("wood_gathering".equals(skillId) || "stone_gathering".equals(skillId)) {
+                    String source = extras.getString("block_position", "").trim();
+                    String[] coordinates = source.split(",", -1);
+                    if (coordinates.length != 3) return;
+                    int x, y, z;
+                    try {
+                        x = Integer.parseInt(coordinates[0].trim());
+                        y = Integer.parseInt(coordinates[1].trim());
+                        z = Integer.parseInt(coordinates[2].trim());
+                    } catch (NumberFormatException invalid) { return; }
+                    if (Math.abs((long) x) > 30000000 || Math.abs((long) z) > 30000000 ||
+                            y < -256 || y > 512) return;
+                    command.put("args", new JSONObject().put("position",
+                            new JSONObject().put("x", x).put("y", y).put("z", z)));
+                }
             }
             if ("odyssey_observe".equals(action)) {
                 String primitive = extras.getString("primitive", "");

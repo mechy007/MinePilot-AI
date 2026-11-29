@@ -165,8 +165,9 @@ test('bounded autonomy stops when neither the server nor local physics shows pro
   });
   assert.equal(runner.enable(world,{confirmed:true}).status,'accepted');
   beat();movement.busy=false;now+=1300;beat();
-  assert.equal(runner.snapshot().active,false);
-  assert.equal(runner.snapshot().stopReason,'movement_prediction_no_progress');
+  assert.equal(runner.snapshot().active,true,'a failed step should trigger bounded replanning');
+  assert.equal(runner.snapshot().phase,'replanning');
+  assert.equal(runner.snapshot().movementRecovery.count,1);
   assert.equal(runner.snapshot().predictionSteps,0);
 });
 test('autonomy requires movement capability, verified route and safety hold',()=>{
@@ -282,7 +283,24 @@ test('continuous Follow enables sprint only for a long straight verified flat co
   routePlanner:()=>({status:'route_found',waypoint:path[1],path,jump:false,waypointMode:'walk'})};
  const runner=new VerifiedAutonomyRunner({clock:()=>1000,setInterval:fn=>{beat=fn;return 1;},clearInterval:()=>{}});
  assert.equal(runner.enable(world,{confirmed:true}).status,'accepted');beat();
- assert.deepEqual(received,{jump:false,sprint:true});
+ assert.deepEqual(received,{jump:false,sprint:true,routeVerified:true});
+ runner.stop('test_cleanup');
+});
+
+test('continuous Follow falls back to walking when the first waypoint exceeds the sprint distance bound',()=>{
+ let beat,received=null;const point={x:0,y:65.62,z:0};
+ const movement={capability:()=> 'ready',snapshot:()=>({active:false,predictedPosition:{...point}}),
+  runVerifiedStep(_w,_target,_ticks,options){received=options;return {status:'accepted'};},stop(){}};
+ const path=[{x:.5,y:65.62,z:.5},{x:1.5,y:65.62,z:.5},
+  {x:2.5,y:65.62,z:.5},{x:3.5,y:65.62,z:.5}];
+ const world={movement,terrain:terrain(),dimension:0,position:{...point},closed:false,spawned:true,
+  movementAuthority:1,lastServerPositionAt:1000,
+  layerTwo:{preview:()=>({goal:'follow',status:'route_unverified',nextPoint:{x:4.5,y:65.62,z:.5}})},
+  gameplayWorld:()=>({safetyHold:false}),
+  routePlanner:()=>({status:'route_found',waypoint:path[1],path,jump:false,sprint:true,waypointMode:'walk'})};
+ const runner=new VerifiedAutonomyRunner({clock:()=>1000,setInterval:fn=>{beat=fn;return 1;},clearInterval:()=>{}});
+ assert.equal(runner.enable(world,{confirmed:true}).status,'accepted');beat();
+ assert.deepEqual(received,{jump:false});
  runner.stop('test_cleanup');
 });
 
@@ -309,4 +327,35 @@ test('automatic sprint is disabled for turns, short paths, jumps and drops',()=>
   assert.equal(received[index].sprint,undefined);
   runner.stop('test_cleanup');
  }
+});
+
+
+test('manual movement preempts autonomy without autonomy cancelling the manual hold', () => {
+  let now=1000,beat,manualStopCalls=0,manualOverride=false;
+  const point={x:.5,y:65.62,z:.5};
+  const movement={capability:()=> 'ready',
+    snapshot:()=>({active:manualOverride,manualOverrideActive:manualOverride,predictedPosition:{...point}}),
+    runVerifiedStep(){throw new Error('autonomy must not issue a step during manual override');},
+    stop(){manualStopCalls++;}};
+  const world={movement,terrain:terrain(),dimension:0,position:{...point},closed:false,spawned:true,
+    movementAuthority:1,lastServerPositionAt:1000,
+    layerTwo:{preview:()=>({goal:'follow',status:'at_target',distance:2})},
+    gameplayWorld:()=>({safetyHold:false}),routePlanner:planLocalRoute};
+  const runner=new VerifiedAutonomyRunner({clock:()=>now,setInterval:fn=>{beat=fn;return 1;},clearInterval:()=>{}});
+  assert.equal(runner.enable(world,{confirmed:true}).status,'accepted');
+  manualOverride=true;now+=250;beat();
+  assert.equal(runner.snapshot().active,false);
+  assert.equal(runner.snapshot().stopReason,'manual_control_preempted');
+  assert.equal(manualStopCalls,0);
+});
+
+test('autonomy rejects stale authoritative position when freshness is available', () => {
+  const point={x:.5,y:65.62,z:.5};
+  const world={movement:{capability:()=> 'ready',snapshot:()=>({active:false})},
+    terrain:terrain(),dimension:0,position:{...point},closed:false,spawned:true,movementAuthority:1,
+    lastServerPositionAt:1000,positionUsable:()=>false,
+    layerTwo:{preview:()=>({goal:'follow',status:'at_target',distance:2})},
+    gameplayWorld:()=>({safetyHold:false}),routePlanner:planLocalRoute};
+  const runner=new VerifiedAutonomyRunner();
+  assert.equal(runner.enable(world,{confirmed:true}).reason,'server_position_stale');
 });

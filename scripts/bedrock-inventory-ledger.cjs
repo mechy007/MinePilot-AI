@@ -223,7 +223,7 @@ class BedrockInventoryLedger {
     const occupied = items.filter(item => !item.empty);
     const unresolvedItemCount = occupied.filter(item => item.itemName === null).length;
     return {
-      known: true, fresh, registryKnown: this.registry.size > 0, unresolvedItemCount,
+      known: true, fresh, fullSnapshotFresh: fresh, registryKnown: this.registry.size > 0, unresolvedItemCount,
       reason: fresh ? 'server_inventory_snapshot' : 'player_inventory_snapshot_stale',
       windowId: window.windowId, container: { ...window.container },
       observedAt: window.fullObservedAt, ageMs: age, slotCount: window.slotCount,

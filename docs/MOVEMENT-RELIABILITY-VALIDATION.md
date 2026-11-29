@@ -54,3 +54,19 @@ The debug friend-world service uses the Android `specialUse` foreground-service 
 - `correction_only_if_prediction_differs` describes the protocol behavior; it is not a positive acknowledgement.
 - Prediction-only autonomy progress is not server-verified progress.
 - No live Android device test has been recorded by CI. Do not mark joystick movement or background recovery fully verified until the acceptance test above has been run on-device.
+
+
+## Autonomous traversal engine follow-up
+
+The Bedrock movement planner now preserves the A* edge mode and can request:
+- verified walking, one-block step-up jumps and one-block step-downs;
+- short sprint pulses on decoded straight corridors, including sprint-jump only when the landing and continuation are verified;
+- swimming through exact registry-confirmed water cells with known player-body clearance;
+- ladder/vine attachment, climbing and detachment where the Bedrock physics registry identifies the supported climbable block;
+- temporary failed-waypoint avoidance after a server correction or confirmed no-progress outcome.
+
+All modes use the existing single PlayerAuthInput stream and movement-controller ownership rules. Special terrain edges require a verified route, exact movementCell observations, known feet/head cells and a hazard check. Unknown or partial blocks still fail closed. Downward swimming/dive navigation remains disabled until the Bedrock input semantics are live-tested.
+
+Regression coverage now includes A* edge-mode preservation, sprint-jump authorization, water/ladder route selection, special-mode input validation and dimension-scoped recovery memory.
+
+These automated tests do not replace the Android friend-world acceptance tests above. Swimming currents, ladder placement, sprint-jump timing, route recovery and server corrections still require validation in a real Bedrock 1.26.66.1 world before they can be called live-verified.
