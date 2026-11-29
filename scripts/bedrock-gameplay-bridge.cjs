@@ -14,7 +14,7 @@ const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
 const { BedrockRecipeCatalog, sumItem } = require('./bedrock-recipe-catalog.cjs');
 const { buildFirstPersonScene } = require('./bedrock-first-person-scene.cjs');
 const { BedrockTerrainCheck } = require('./bedrock-terrain-check.cjs');
-const { gameplaySkillManifest, tickLearningEngine, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, startBedrockNativeSkill, executeBedrockNativeObservation } = require('./bedrock-skill-manifest.cjs');
+const { gameplaySkillManifest, tickLearningEngine, tickBedrockSkillEcosystem, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, startBedrockNativeSkill, executeBedrockNativeObservation } = require('./bedrock-skill-manifest.cjs');
 const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skill-system.cjs');
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
 
@@ -2100,7 +2100,7 @@ class BedrockGameplayBridge {
     // One explicit owner advances the curriculum. Reads of snapshots/manifests
     // never mutate task state. Keep failures visible without crashing the SDK loop.
     try {
-      tickLearningEngine(this);
+      tickBedrockSkillEcosystem(this);
       this.learningTickStatus = { state: 'healthy', reason: 'runtime_tick_ok' };
     } catch {
       this.learningTickStatus = { state: 'error', reason: 'learning_tick_failed' };
