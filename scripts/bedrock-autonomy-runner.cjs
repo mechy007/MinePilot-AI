@@ -68,7 +68,8 @@ class VerifiedAutonomyRunner {
       segments.every(step=>step.x===segments[0].x&&step.z===segments[0].z);
     const sprint=nav.jump!==true && nav.waypointMode!=='fall' && flat && straight;
     return {status:'ready',waypoint:nav.waypoint,jump:nav.jump===true,
-      sprint,reason:nav.reason};
+      swim:nav.swim===true,climb:nav.climb===true,
+      sprint:nav.sprint===true||sprint,waypointMode:nav.waypointMode,reason:nav.reason};
   }
   safety(world) {
     if (!world || world.closed || !world.spawned || world.dimension==null ||
@@ -168,8 +169,9 @@ class VerifiedAutonomyRunner {
     if(route.status!=='ready'){this.stop(route.reason);return;}
     if(movement?.snapshot()?.active)return;
     const predictedBefore=movement?.snapshot?.()?.predictedPosition;
-    const movementOptions={jump:route.jump===true};
-    if(route.sprint===true) { movementOptions.sprint=true; movementOptions.routeVerified=true; }
+    const movementOptions={jump:route.jump===true,swim:route.swim===true,
+      climb:route.climb===true,routeVerified:true};
+    if(route.sprint===true) movementOptions.sprint=true;
     const result=movement?.runVerifiedStep(w,route.waypoint,8,movementOptions);
     if(result?.status!=='accepted'){
       this.stop(result?.reason??'movement_rejected');return;

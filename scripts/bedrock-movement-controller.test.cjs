@@ -326,3 +326,35 @@ test('manual movement ownership is reported and cleared on release', () => {
   assert.equal(controller.snapshot().manualOverrideActive,false);
   controller.stop('test_cleanup');
 });
+
+
+test('verified sprint-jump is accepted and emits both Bedrock input flags',()=>{
+ const {controller,world}=movementWorld();
+ assert.equal(controller.startPresence(world),true);
+ const result=controller.runVerifiedStep(world,{x:1,y:2.62,z:0.5},8,{jump:true,sprint:true,routeVerified:true});
+ assert.equal(result.status,'accepted');assert.equal(result.reason,'verified_sprint_jump_pulse');
+ assert.equal(controller.controls.jump,true);assert.equal(controller.controls.sprint,true);
+ const frame=controller.tick(101n);
+ assert.ok(frame.input_data.includes('jumping'));assert.ok(frame.input_data.includes('sprinting'));
+ controller.stop('test_cleanup');
+});
+
+test('verified vertical ladder movement holds jump without forward input',()=>{
+ const {controller,world,terrain}=movementWorld();
+ terrain.movementCell=(_d,x,y,z)=>x===0&&z===0&&(y===0||y===1)?'climbable':y<0?'solid':'air';
+ assert.equal(controller.startPresence(world),true);
+ const result=controller.runVerifiedStep(world,{x:0,y:2.62,z:0},6,{climb:true,routeVerified:true});
+ assert.equal(result.status,'accepted');assert.equal(result.reason,'verified_climb_step');
+ assert.deepEqual(controller.controls,{x:0,z:0,jump:true,sprint:false,sneak:false});
+ controller.stop('test_cleanup');
+});
+
+test('verified swimming step requires observed water and retains the shared movement stream',()=>{
+ const {controller,world,terrain}=movementWorld();
+ terrain.movementCell=(_d,x,y,z)=>y===0&&(x===0||x===1)?'water':y===1&&(x===0||x===1)?'air':y<0?'solid':'air';
+ assert.equal(controller.startPresence(world),true);
+ const result=controller.runVerifiedStep(world,{x:1,y:1.62,z:0},6,{swim:true,routeVerified:true});
+ assert.equal(result.status,'accepted');assert.equal(result.reason,'verified_swim_step');
+ assert.deepEqual(controller.controls,{x:0,z:1,jump:false,sprint:false,sneak:false});
+ controller.stop('test_cleanup');
+});
