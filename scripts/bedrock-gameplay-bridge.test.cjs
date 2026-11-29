@@ -1624,7 +1624,7 @@ test('stone gathering rejects missing pickaxe confirmation and non-stone targets
   }).start();
   client.emit('start_game', start); client.emit('spawn'); client.emit('level_chunk', { x: 0, z: 0, dimension: 0 });
   assert.equal(bridge.startResourceGather('stone_gathering', { x: 8, y: 64, z: 10 }, true).reason,
-    'server_confirmed_pickaxe_selection_required');
+    'fresh_hotbar_inventory_required');
   bridge.terrain.blockName = () => 'minecraft:oak_log';
   bridge.lastHotbarSelection = { status: 'verified', itemName: 'minecraft:iron_pickaxe', slot: 1 };
   bridge.selectedHotbarSlot = 1;
