@@ -10,7 +10,7 @@ MinePilot's Bedrock skills share one bounded coordination runtime instead of iss
 
 - A versioned blackboard. Every artifact carries a generation, Bedrock dimension, observation time, expiry and source.
 - Freshness and dimension checks on reads. Dimension changes invalidate artifacts and active action ownership.
-- A bounded, idempotent event stream for skill start/observation, workflow hand-offs, movement dispatch, preemption, verification and failure.
+- A bounded, idempotent event stream for skill start/observation, workflow hand-offs, movement dispatch, preemption, verification and failure. Skill consumers poll it through `readEvents({ afterSequence, types, limit })`; payloads are immutable.
 - One exclusive action lease per gameplay actor. Priorities are background, navigation, survival safety and manual control; higher-priority work can preempt lower-priority leases.
 - Bounded outcome counters for verified, failed and interrupted skill attempts.
 
