@@ -204,7 +204,10 @@ function bedrockNativeSkillCatalog(world, manifest, engine = null) {
     executable: skills.filter(skill => skill.canStart && skill.mode !== 'read_only').length,
     readOnly: skills.filter(skill => skill.mode === 'read_only' && skill.canStart).length,
     counts,
-    progression: skillProgressionSnapshot(),
+    progression: skillProgressionSnapshot({
+      worldReady: manifest?.worldReady === true,
+      navigationReady: manifest?.localNavigationReady === true
+    }),
     skills,
     roadmap: ROADMAP.map(item => ({ ...item })),
     policy: {
