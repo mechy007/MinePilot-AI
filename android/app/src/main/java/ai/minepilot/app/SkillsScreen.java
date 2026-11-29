@@ -11,7 +11,7 @@ public final class SkillsScreen {
 
     public static void render(Context context, LinearLayout body) {
         hero(context, body, "BOT SKILLS", "Capabilities",
-                "Foundational Level 1 observations and Level 2 capabilities. Live Android Bedrock verification is still required.");
+                "Connected Bedrock capabilities with shared observations, verified task hand-offs and four bounded autonomous missions. Live Android Bedrock verification is still required.");
         section(context, body, "Level 1 foundational observations");
         skill(context, body, "Inspect block above", "LEVEL 1 · READ-ONLY", MinePilotTheme.ACCENT,
                 "Reads the already-observed block directly above a supplied position. Unknown block states are rejected.");
@@ -36,6 +36,15 @@ public final class SkillsScreen {
                 "Uses short jump pulses for verified one-block climbs and sprint pulses only on sufficiently long, straight, flat, verified routes.");
         skill(context, body, "Manual movement priority", "LEVEL 2 · TEST REQUIRED", MinePilotTheme.WARNING,
                 "Manual input preempts autonomous movement. Autonomy relinquishes control without cancelling the user's manual hold.");
+        section(context, body, "Connected autonomous missions");
+        skill(context, body, "Guardian companion mission", "LEVEL 2 · CONFIRM BEFORE START", MinePilotTheme.WARNING,
+                "Runs the existing survival patrol, escorts the already-selected player, then returns to the marked home. Stops if any stage is not server-verified.");
+        skill(context, body, "Safe scout and return", "LEVEL 2 · CONFIRM BEFORE START", MinePilotTheme.WARNING,
+                "Explores known safe terrain within the current movement budget, then returns to the same-dimension marked home.");
+        skill(context, body, "Retrieve resource and return", "LEVEL 2 · CONFIRM BEFORE START", MinePilotTheme.WARNING,
+                "Retrieves an already-selected observed drop, requires an authoritative inventory increase, then returns home.");
+        skill(context, body, "Player escort and return", "LEVEL 2 · CONFIRM BEFORE START", MinePilotTheme.WARNING,
+                "Follows the already-selected visible player with bounded navigation, then returns home after verified escort completion.");
         section(context, body, "Guarded experimental interactions");
         skill(context, body, "Inventory and observed resources", "LEVEL 2 · GATED", MinePilotTheme.WARNING,
                 "Requires fresh server inventory and entity observations. Drop retrieval is observation-led and only completes after an authoritative inventory change.");
