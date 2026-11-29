@@ -311,14 +311,14 @@ class BedrockGameplayBridge {
     this.bind('correct_player_move_prediction', p => this.correction(p));
     this.bind('set_entity_motion', p => this.motion(p));
     this.bind('inventory_slot', p => {
-      this.inventoryLedger?.observeSlot(p);
+      this.inventoryLedger?.observeSlot?.(p);
       this.layerThree?.observeInventorySlot(p);
       // A slot delta may complete a pending gather only when the full-snapshot
       // freshness gate still passes inside checkPendingResourceGather().
       this.checkPendingResourceGather();
     });
     this.bind('inventory_content', p => {
-      this.inventoryLedger?.observeContent(p);
+      this.inventoryLedger?.observeContent?.(p);
       this.layerOne?.onInventory(p);
       this.layerThree?.observeInventory(p);
       this.layerFour?.observeInventory(this.layerThree?.inventoryItems() ?? { known: false, observedAt: null, counts: {} });
