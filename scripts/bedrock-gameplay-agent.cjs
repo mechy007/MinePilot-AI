@@ -143,7 +143,7 @@ class BedrockGameplayAgent {
       try { world.skillCoordinator=this.skillCoordinator; } catch {}
     }
     this.skillCoordinator.emit('skill.started',{skillId:'gameplay_agent',goal:opts.goal,
-      dimension:world.dimension},{id:'gameplay-start-'+this.clock()+'-'+this.dimension});
+      dimension:world.dimension});
     this.world=world;
     this.active=true;
     this.goal=opts.goal;
@@ -465,6 +465,11 @@ class BedrockGameplayAgent {
          'observed_inventory_increase') {
       if(movement.snapshot?.()?.active)
         movement.stop?.('inventory_pickup_confirmed');
+      for(const skillId of this.awaiting?.skills??[])
+        this.skillCoordinator.recordOutcome(skillId,'interrupted',{reason:'inventory_pickup_confirmed'});
+      if(this.actionLeaseToken) this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,'inventory_pickup_confirmed');
+      this.actionLeaseToken=null;
+      this.skillCoordinator.emit('movement.preempted',{reason:'inventory_pickup_confirmed',goal:this.goal});
       this.collected++;
       this.ignoreDrop(this.subgoal.item);
       world.layerThree?.cancel?.();
@@ -477,14 +482,20 @@ class BedrockGameplayAgent {
     }
     // Manual movement has the highest shared action priority. Never let a
     // manual position update accidentally verify an autonomous waypoint.
-    if(movement.snapshot?.()?.manualOverrideActive===true && this.awaiting) {
+    const sharedLease=this.skillCoordinator.snapshot().lease;
+    const preemptingOwner=sharedLease?.owner && sharedLease.owner!=='gameplay_agent'
+      ?sharedLease.owner:null;
+    if(this.awaiting && (preemptingOwner || movement.snapshot?.()?.manualOverrideActive===true)) {
+      const preemptionReason=preemptingOwner==='manual_control' ||
+        movement.snapshot?.()?.manualOverrideActive===true
+        ?'manual_override_preempted':'skill_action_preempted';
       for(const skillId of this.awaiting.skills??['pathfinding'])
-        this.skillCoordinator.recordOutcome(skillId,'interrupted',{reason:'manual_override_preempted'});
-      this.skillCoordinator.emit('movement.preempted',{reason:'manual_override_preempted',goal:this.goal});
-      if(this.actionLeaseToken) this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,'manual_override_preempted');
+        this.skillCoordinator.recordOutcome(skillId,'interrupted',{reason:preemptionReason,owner:preemptingOwner??'manual_control'});
+      this.skillCoordinator.emit('movement.preempted',{reason:preemptionReason,owner:preemptingOwner??'manual_control',goal:this.goal});
+      if(this.actionLeaseToken) this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,preemptionReason);
       this.actionLeaseToken=null;
       this.awaiting=null;
-      this.pause('manual_override_preempted');
+      this.pause(preemptionReason);
       return;
     }
     // A newly recognized hostile takes priority over a pending walking
@@ -492,6 +503,11 @@ class BedrockGameplayAgent {
     // The next pulse may select a collision-checked retreat instead.
     if(enemy && this.awaiting && this.awaiting.kind!=='retreat') {
       movement.stop?.('threat_preempted_movement');
+      for(const skillId of this.awaiting.skills??['pathfinding'])
+        this.skillCoordinator.recordOutcome(skillId,'interrupted',{reason:'threat_preempted_movement'});
+      if(this.actionLeaseToken) this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,'threat_preempted_movement');
+      this.actionLeaseToken=null;
+      this.skillCoordinator.emit('movement.preempted',{reason:'threat_preempted_movement',goal:this.goal});
       this.awaiting=null;
       this.phase='evading';
       this.reason='hostile_preempted_navigation';
