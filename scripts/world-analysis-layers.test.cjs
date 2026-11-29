@@ -51,7 +51,7 @@ it('preserves unknown terrain instead of promoting it to safe ground',()=>{
 });
 
 it('keeps hazards and blocked cells visible at each analysis depth',()=>{
- const {perception,terrain,position,dimension}=fixture((d,x,y,z)=>x===0&&z===0?'hazard':(Math.abs(x)<=1&&Math.abs(z)<=1?'blocked':'walkable'));
+ const {perception,terrain,position,dimension}=fixture((d,x,y,z)=>x===0&&z===0?'hazard':(x===z&&Math.abs(x)>0&&Math.abs(x)<=5?'blocked':'walkable'));
  const result=perception.snapshot({position,dimension,terrain});
  for(const id of ['primary','secondary','tertiary']){
   assert.ok(result.layers[id].hazard>0);
