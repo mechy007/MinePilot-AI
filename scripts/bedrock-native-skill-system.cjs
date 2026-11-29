@@ -9,7 +9,7 @@ const { getSkillProgression, skillProgressionSnapshot } = require('./bedrock-ski
 const { executeBedrockObservation } = require('./bedrock-odyssey-observation-executor.cjs');
 const { evaluateBedrockSkillWorkflow, startBedrockSkillWorkflow } = require('./bedrock-skill-ecosystem.cjs');
 
-const VERSION = 'minepilot.bedrock-skills.v4';
+const VERSION = 'minepilot.bedrock-skills.v5';
 
 const DEFINITIONS = Object.freeze([
   { id: 'inspect_world', progressionId: 'world_inspection', title: 'Inspect world', family: 'observation',
@@ -33,6 +33,15 @@ const DEFINITIONS = Object.freeze([
   { id: 'count_planks', progressionId: 'count_planks', title: 'Count planks in inventory', family: 'inventory',
     description: 'Count server-observed vanilla plank items from a fresh inventory snapshot.',
     mode: 'read_only', taskId: null, observationPrimitive: 'getPlanksCount' },
+  { id: 'recipe_guide', progressionId: 'recipe_knowledge', title: 'Wood and stone crafting recipes', family: 'crafting',
+    description: 'Read curated Bedrock recipe layouts and distinguish player-grid recipes, crafting-table recipes and unsupported smelting automation.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'getRecipeGuide' },
+  { id: 'wood_gathering', progressionId: 'wood_gathering', title: 'Gather wood', family: 'gathering',
+    description: 'Break one explicitly selected nearby log or stem and report collection only after a fresh server inventory increase.',
+    mode: 'manual_experimental', taskId: null, requires: ['mine'] },
+  { id: 'stone_gathering', progressionId: 'stone_gathering', title: 'Gather stone and cobblestone', family: 'gathering',
+    description: 'Break one explicitly selected stone-family block with a server-confirmed selected pickaxe; report collection only after a fresh inventory increase.',
+    mode: 'manual_experimental', taskId: null, requires: ['mine'] },
   { id: 'safe_exploration', progressionId: 'pathfinding', title: 'Explore safely', family: 'navigation',
     description: 'Explore only collision-classified terrain with bounded movement and fresh server-position verification.',
     mode: 'bounded_agent', taskId: 'safe_exploration', requires: ['explore'] },
@@ -112,7 +121,7 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
     return { status: 'manual_experimental', reason: 'single_block_keep_command_with_server_ack_and_block_update_verification',
       canStart: true, confirmationRequired: true };
   }
-  if (definition.observationPrimitive) {
+  if (definition.observationPrimitive === 'getRecipeGuide') {\n    return { status: 'ready', reason: 'curated_bedrock_recipe_guide_available', canStart: true, readOnly: true };\n  }\n  if (definition.observationPrimitive) {
     const now = typeof world.clock === 'function' ? world.clock() : Date.now();
     const positionFresh = world.spawned === true && world.position &&
       world.dimension != null && world.receivedChunks?.size > 0 &&
@@ -199,7 +208,7 @@ function executeBedrockNativeObservation(bridge, skillId, args = {}) {
   if (!definition) return { status: 'rejected', reason: 'unknown_bedrock_native_skill', executable: false };
   if (definition.mode !== 'read_only' || typeof definition.observationPrimitive !== 'string')
     return { status: 'rejected', reason: 'skill_is_not_a_read_only_observation', executable: false };
-  return executeBedrockObservation(bridge, definition.observationPrimitive, args);
+  if (definition.observationPrimitive === 'getRecipeGuide')\n    return { status: 'ok', reason: 'bedrock_recipe_guide', guide: bridge.recipeCatalog?.snapshot?.(0)?.guide ?? [] };\n  return executeBedrockObservation(bridge, definition.observationPrimitive, args);
 }
 
 function startBedrockNativeSkill(world, manifest, engine, skillId, options = {}) {
