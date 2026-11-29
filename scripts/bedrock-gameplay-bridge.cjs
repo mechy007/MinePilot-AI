@@ -333,7 +333,8 @@ class BedrockGameplayBridge {
     this.bind('set_time', p => this.layerFour?.observeTime(p?.time));
     this.bind('command_output', p => this.onCommandOutput(p));
     this.bind('update_block', p => {
-      this.blockBreaker?.observedBlock(p, this.dimension);\n      this.observePendingResourceBlock(p);
+      this.blockBreaker?.observedBlock(p, this.dimension);
+      this.observePendingResourceBlock(p);
       this.terrain?.updateBlock(p, this.dimension);
       this.observeBlockPlacement(p);
       this.layerThree?.observeBlock(p, this.dimension);
