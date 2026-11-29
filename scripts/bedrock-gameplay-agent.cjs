@@ -475,6 +475,18 @@ class BedrockGameplayAgent {
       this.nextActionAt=now+500;
       return;
     }
+    // Manual movement has the highest shared action priority. Never let a
+    // manual position update accidentally verify an autonomous waypoint.
+    if(movement.snapshot?.()?.manualOverrideActive===true && this.awaiting) {
+      for(const skillId of this.awaiting.skills??['pathfinding'])
+        this.skillCoordinator.recordOutcome(skillId,'interrupted',{reason:'manual_override_preempted'});
+      this.skillCoordinator.emit('movement.preempted',{reason:'manual_override_preempted',goal:this.goal});
+      if(this.actionLeaseToken) this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,'manual_override_preempted');
+      this.actionLeaseToken=null;
+      this.awaiting=null;
+      this.pause('manual_override_preempted');
+      return;
+    }
     // A newly recognized hostile takes priority over a pending walking
     // request. Stop that request; do NOT count it as confirmed or failed.
     // The next pulse may select a collision-checked retreat instead.
@@ -617,6 +629,7 @@ class BedrockGameplayAgent {
       lastPlan:this.lastPlan?{target:{...this.lastPlan.target},kind:this.lastPlan.kind}:null,
       execution:this.active?'physics_verified_movement':'inactive',
       movementRecovery:this.movementRecovery.snapshot(),
+      coordination:this.skillCoordinator.snapshot(),
       collectedDrops:this.collected,
       currentSubgoal:this.subgoal?{kind:this.subgoal.kind,item:this.subgoal.item}:null,
       targetPosition:this.targetPosition?{...this.targetPosition}:null,
