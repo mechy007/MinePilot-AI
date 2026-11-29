@@ -24,6 +24,18 @@ test('event IDs are idempotent and event storage remains bounded', () => {
   assert.equal(coordinator.snapshot().pendingEvents, 96);
 });
 
+test('skill consumers can poll immutable events by sequence and type', () => {
+  const coordinator = new BedrockSkillCoordinator();
+  coordinator.emit('world.observed', { dimension: 0 });
+  const first = coordinator.readEvents({ limit: 1 })[0];
+  coordinator.emit('movement.verified', { skillId: 'automated_jump' });
+  const events = coordinator.readEvents({ afterSequence: first.sequence, types: ['movement.verified'] });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'movement.verified');
+  assert.equal(Object.isFrozen(events[0].payload), true);
+  assert.throws(() => { events[0].payload.skillId = 'changed'; }, TypeError);
+});
+
 test('one action lease is exclusive; safety and manual priorities preempt lower priority work', () => {
   const coordinator = new BedrockSkillCoordinator();
   const navigation = coordinator.acquireActionLease('navigation', { priority: 'navigation', actionId: 'walk' });
