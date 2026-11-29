@@ -1592,7 +1592,7 @@ test('wood gathering accepts only observed log-family blocks and verifies block 
     items: [{ itemName: 'minecraft:oak_log', count: 0, empty: false }] };
   const blockBreaker = { start: () => ({ status: 'accepted' }),
     snapshot: () => ({ status: 'observed', serverChanged: true }), abort() {} };
-  const terrain = { reset() {}, snapshot: () => ({ decodedSections: 0 }), blockName: () => 'minecraft:oak_log' };
+  const terrain = { reset() {}, levelChunk() {}, snapshot: () => ({ decodedSections: 0 }), blockName: () => 'minecraft:oak_log' };
   const bridge = new BedrockGameplayBridge(client, {
     clock: () => now, terrain, blockBreaker,
     inventoryLedger: { reset() {}, playerInventory: () => inventory },
@@ -1616,7 +1616,7 @@ test('stone gathering rejects missing pickaxe confirmation and non-stone targets
   const inventory = { known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
     unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: Date.now(),
     items: [{ itemName: 'minecraft:cobblestone', count: 0, empty: false }] };
-  const terrain = { reset() {}, snapshot: () => ({ decodedSections: 0 }), blockName: () => 'minecraft:stone' };
+  const terrain = { reset() {}, levelChunk() {}, snapshot: () => ({ decodedSections: 0 }), blockName: () => 'minecraft:stone' };
   const bridge = new BedrockGameplayBridge(client, {
     terrain, inventoryLedger: { reset() {}, playerInventory: () => inventory },
     blockBreaker: { start: () => ({ status: 'accepted' }), snapshot: () => ({}), abort() {} },
