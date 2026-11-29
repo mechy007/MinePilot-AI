@@ -119,7 +119,7 @@ function createWorldPerception(store,options={}){
    }
    return {status:freshness.fresh?'observed':'stale',reason:freshness.fresh?'fresh_server_observations':'spatial_observation_stale',
     observedOnly:true,dimension,freshness,entityCount:entities.length,counts,entities,terrain:terrainSummary,layers,
-    analysis:{mode:'same_snapshot_multi_resolution',layers:['primary','secondary','tertiary'],entitySnapshotReads:1,staleEntitiesExcluded:entitySnapshot.staleExcluded??0,entityMaxAgeMs,unknownTerrainPolicy:'never_assume_safe'}};
+    analysis:{mode:'same_snapshot_multi_resolution',layers:['primary','secondary','tertiary'],entitySnapshotReads:1,staleEntitiesExcluded:entitySnapshot.staleExcluded??0,maxEntityAgeMs,unknownTerrainPolicy:'never_assume_safe'}};
   }
  };
 }
