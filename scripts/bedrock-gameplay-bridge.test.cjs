@@ -1582,3 +1582,53 @@ test('gameplay command exceptions are retained in diagnostic history before prop
   assert.equal(last.errorName, 'TypeError');
   bridge.stop();
 });
+
+
+test('wood gathering accepts only observed log-family blocks and verifies block plus inventory delta', () => {
+  let now = 1000;
+  const client = new Client();
+  let inventory = { known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now,
+    items: [{ itemName: 'minecraft:oak_log', count: 0, empty: false }] };
+  const blockBreaker = { start: () => ({ status: 'accepted' }),
+    snapshot: () => ({ status: 'observed', serverChanged: true }), abort() {} };
+  const terrain = { blockName: () => 'minecraft:oak_log' };
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now, terrain, blockBreaker,
+    inventoryLedger: { playerInventory: () => inventory },
+    movement: { stop() {}, stopPresence() {}, snapshot() { return { active: false, presenceActive: true }; } }
+  }).start();
+  client.emit('start_game', start); client.emit('spawn');
+  assert.equal(bridge.startResourceGather('wood_gathering', { x: 8, y: 64, z: 10 }, true).status, 'accepted');
+  assert.equal(bridge.snapshot().resourceGathering.inventoryVerified, false);
+  bridge.observePendingResourceBlock({ position: { x: 8, y: 64, z: 10 } });
+  assert.equal(bridge.snapshot().resourceGathering.status, 'awaiting_server_confirmation');
+  inventory = { ...inventory, revision: 2, observedAt: ++now,
+    items: [{ itemName: 'minecraft:oak_log', count: 1, empty: false }] };
+  bridge.checkPendingResourceGather();
+  assert.equal(bridge.snapshot().resourceGathering.status, 'collected');
+  assert.equal(bridge.snapshot().resourceGathering.inventoryVerified, true);
+  bridge.stop();
+});
+
+test('stone gathering rejects missing pickaxe confirmation and non-stone targets', () => {
+  const client = new Client();
+  const inventory = { known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: Date.now(),
+    items: [{ itemName: 'minecraft:cobblestone', count: 0, empty: false }] };
+  const terrain = { blockName: () => 'minecraft:stone' };
+  const bridge = new BedrockGameplayBridge(client, {
+    terrain, inventoryLedger: { playerInventory: () => inventory },
+    blockBreaker: { start: () => ({ status: 'accepted' }), snapshot: () => ({}), abort() {} },
+    movement: { stop() {}, stopPresence() {}, snapshot() { return { active: false, presenceActive: true }; } }
+  }).start();
+  client.emit('start_game', start); client.emit('spawn');
+  assert.equal(bridge.startResourceGather('stone_gathering', { x: 8, y: 64, z: 10 }, true).reason,
+    'server_confirmed_pickaxe_selection_required');
+  bridge.terrain.blockName = () => 'minecraft:oak_log';
+  bridge.lastHotbarSelection = { status: 'verified', itemName: 'minecraft:iron_pickaxe', slot: 1 };
+  bridge.selectedHotbarSlot = 1;
+  assert.equal(bridge.startResourceGather('stone_gathering', { x: 8, y: 64, z: 10 }, true).reason,
+    'selected_block_is_not_a_supported_resource_target');
+  bridge.stop();
+});
