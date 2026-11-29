@@ -15,8 +15,8 @@ function classifyEntity(entity){
 }
 const LAYERS=[
  {id:'primary',power:'maximum',role:'immediate_safety_and_footing',radius:3,stride:1,verticalOffsets:[0,1,-1],entityRadius:8},
- {id:'secondary',power:'high',role:'tactical_surroundings_and_route_shape',radius:7,stride:2,verticalOffsets:[0,1,-1],entityRadius:28},
- {id:'tertiary',power:'strategic',role:'wide_area_patterns_and_exploration_context',radius:15,stride:4,verticalOffsets:[0],entityRadius:64}
+ {id:'secondary',power:'high',role:'tactical_surroundings_and_route_shape',radius:7,stride:3,verticalOffsets:[0,1,-1],entityRadius:28},
+ {id:'tertiary',power:'strategic',role:'wide_area_patterns_and_exploration_context',radius:15,stride:5,verticalOffsets:[0],entityRadius:64}
 ];
 function countEntities(entities){
  const counts={players:0,hostiles:0,passive:0,neutral:0,drops:0,unknown:0};
@@ -42,8 +42,11 @@ function analyzeLayer(config,terrain,dimension,position,entities){
   }
   result.levels[String(offset)]=level;
  }
+ const surface=result.levels['0'];
  const known=result.walkable+result.blocked+result.hazard;
- result.coverage=result.sampledCells?Number((known/result.sampledCells).toFixed(3)):0;
+ const surfaceSamples=surface?surface.walkable+surface.blocked+surface.hazard+surface.unknown:0;
+ result.surfaceSampledCells=surfaceSamples;
+ result.coverage=surfaceSamples?Number((known/surfaceSamples).toFixed(3)):0;
  result.status=result.unknown===0?'observed':known>0?'partial':'unknown';
  result.risk={hazards:result.hazard,obstructions:result.blocked,unknown:result.unknown,
   immediateThreats:result.entities.hostiles+result.entities.players};
