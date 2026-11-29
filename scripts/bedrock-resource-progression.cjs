@@ -85,21 +85,26 @@ function planBedrockResourceProgression(bridge, goalId, options = {}) {
     const requiredLogs = Math.ceil(plankDeficit / 4);
     if (logs < requiredLogs) steps.push(step('gather_wood', 'requires_target',
       { requiredLogs: requiredLogs - logs, reason: 'logs_can_be_broken_by_hand', targetSource: 'fresh_decoded_terrain' }));
+    const projected = { ...counts };
     if (plankDeficit > 0) {
       const catalog = bridge.recipeCatalog?.snapshot?.(256);
       const plankRecipe = (catalog?.recipes ?? []).find(r => r?.supported === true && PLANKS.test(r.resultItem) &&
         (r.ingredients ?? []).every(i => (counts[i.name] ?? 0) >= i.count));
+      const crafts = plankRecipe ? Math.ceil(plankDeficit / plankRecipe.resultCount) : 0;
       steps.push(step('craft_planks', plankRecipe ? 'preview_ready' : 'blocked',
         { reason: plankRecipe ? 'server_recipe_available' : 'matching_plank_recipe_or_inventory_missing',
-          requiredPlanks: plankRequirement, availablePlanks: planks, recipeId: plankRecipe?.id ?? null }));
+          requiredPlanks: plankRequirement, availablePlanks: planks, crafts,
+          recipeId: plankRecipe?.id ?? null }));
+      if (plankRecipe) projected[plankRecipe.resultItem] = (projected[plankRecipe.resultItem] ?? 0) + crafts * plankRecipe.resultCount;
     }
     if (sticks < 2) {
-      const recipe = recipeFor(bridge.recipeCatalog?.snapshot?.(256), 'minecraft:stick', counts, now, maxAgeMs);
+      const recipe = recipeFor(bridge.recipeCatalog?.snapshot?.(256), 'minecraft:stick', projected, now, maxAgeMs);
       steps.push(step('craft_sticks', recipe ? 'preview_ready' : 'blocked',
         { requiredSticks: 2, availableSticks: sticks, recipeId: recipe?.recipe?.id ?? null }));
+      if (recipe) projected['minecraft:stick'] = (projected['minecraft:stick'] ?? 0) + recipe.recipe.resultCount;
     }
     if (tables < 1) {
-      const recipe = recipeFor(bridge.recipeCatalog?.snapshot?.(256), 'minecraft:crafting_table', counts, now, maxAgeMs);
+      const recipe = recipeFor(bridge.recipeCatalog?.snapshot?.(256), 'minecraft:crafting_table', projected, now, maxAgeMs);
       steps.push(step('craft_crafting_table', recipe ? 'preview_ready' : 'blocked',
         { requiredPlanks: 4, availablePlanks: planks, recipeId: recipe?.recipe?.id ?? null }));
     }
