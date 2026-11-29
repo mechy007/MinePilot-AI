@@ -5,40 +5,42 @@
 // execution assumptions. A skill is startable only when its Bedrock runtime
 // prerequisites are currently observable and its existing actor can execute it.
 
-const VERSION = 'minepilot.bedrock-skills.v1';
+const { getSkillProgression, skillProgressionSnapshot } = require('./bedrock-skill-progression.cjs');
+
+const VERSION = 'minepilot.bedrock-skills.v2';
 
 const DEFINITIONS = Object.freeze([
-  { id: 'inspect_world', title: 'Inspect world', family: 'observation',
+  { id: 'inspect_world', progressionId: 'world_inspection', title: 'Inspect world', family: 'observation',
     description: 'Read the authenticated Bedrock session, player position, dimension and decoded nearby terrain.',
     mode: 'read_only', taskId: null },
-  { id: 'inspect_inventory', title: 'Inspect inventory', family: 'observation',
+  { id: 'inspect_inventory', progressionId: 'inventory_observation', title: 'Inspect inventory', family: 'observation',
     description: 'Read the latest server-observed Bedrock inventory and hotbar snapshot.',
     mode: 'read_only', taskId: null },
-  { id: 'safe_exploration', title: 'Explore safely', family: 'navigation',
+  { id: 'safe_exploration', progressionId: 'pathfinding', title: 'Explore safely', family: 'navigation',
     description: 'Explore only collision-classified terrain with bounded movement and fresh server-position verification.',
     mode: 'bounded_agent', taskId: 'safe_exploration', requires: ['explore'] },
-  { id: 'survival_patrol', title: 'Survival patrol', family: 'survival',
+  { id: 'survival_patrol', progressionId: 'survival_safety', title: 'Survival patrol', family: 'survival',
     description: 'Observe threats and survival state, then use the existing bounded survival/navigation agent.',
     mode: 'bounded_agent', taskId: 'survival_patrol', requires: ['explore'] },
-  { id: 'follow_player', title: 'Follow selected player', family: 'navigation',
+  { id: 'follow_player', progressionId: 'player_follow', title: 'Follow selected player', family: 'navigation',
     description: 'Follow a player already selected in the Bedrock player-observation layer.',
     mode: 'bounded_agent', taskId: 'escort_selected_player', requires: ['follow_player'] },
-  { id: 'return_home', title: 'Return home', family: 'navigation',
+  { id: 'return_home', progressionId: 'return_home', title: 'Return home', family: 'navigation',
     description: 'Return to a marked home in the same Bedrock dimension using verified terrain.',
     mode: 'bounded_agent', taskId: 'return_home', requires: ['return_home'] },
-  { id: 'retrieve_observed_drop', title: 'Retrieve observed drop', family: 'gathering',
+  { id: 'retrieve_observed_drop', progressionId: 'observed_drop_retrieval', title: 'Retrieve observed drop', family: 'gathering',
     description: 'Approach a server-observed item drop and require a server-confirmed inventory increase.',
     mode: 'bounded_agent', taskId: 'retrieve_selected_drop', requires: ['collect_observed_drops'] },
-  { id: 'select_hotbar_tool', title: 'Select hotbar tool', family: 'inventory',
+  { id: 'select_hotbar_tool', progressionId: 'inventory_observation', title: 'Select hotbar tool', family: 'inventory',
     description: 'Select an already-observed tool from the Bedrock hotbar and wait for server equipment confirmation.',
     mode: 'manual_experimental', taskId: null, requires: ['hotbar_selection'] },
-  { id: 'mine_single_block', title: 'Mine one block', family: 'gathering',
+  { id: 'mine_single_block', progressionId: 'single_block_mining', title: 'Mine one block', family: 'gathering',
     description: 'Experimental single-block break only; requires explicit user confirmation and server-side block-change evidence.',
     mode: 'manual_experimental', taskId: null, requires: ['mine'] },
-  { id: 'craft_recipe', title: 'Craft one recipe', family: 'crafting',
+  { id: 'craft_recipe', progressionId: 'single_recipe_crafting', title: 'Craft one recipe', family: 'crafting',
     description: 'Experimental single craft through the Bedrock server recipe ID and item-stack transaction; only exact vanilla ingredients fitting the player 2x2 grid are allowed, with fresh inventory evidence required before and after.',
     mode: 'manual_experimental', taskId: null, requires: ['craft'] },
-  { id: 'place_single_block', title: 'Place one block', family: 'building',
+  { id: 'place_single_block', progressionId: 'single_block_placement', title: 'Place one block', family: 'building',
     description: 'Experimental placement of one vanilla Bedrock block into an observed air cell within six blocks, using operator-only command execution and server block-update verification.',
     mode: 'manual_experimental', taskId: null }
 ]);
@@ -113,7 +115,7 @@ function bedrockNativeSkillCatalog(world, manifest) {
   const now = typeof world?.clock === 'function' ? world.clock() : Date.now();
   const skills = DEFINITIONS.map(definition => {
     const evaluated = evaluateBedrockSkill(definition, world, manifest);
-    return { ...definition, ...evaluated, edition: 'bedrock' };
+    return { ...definition, ...evaluated, edition: 'bedrock', progression: getSkillProgression(definition.progressionId) };
   });
   const counts = { ready: 0, experimental: 0, manual_experimental: 0, blocked: 0 };
   for (const skill of skills) counts[skill.status] = (counts[skill.status] ?? 0) + 1;
@@ -125,6 +127,7 @@ function bedrockNativeSkillCatalog(world, manifest) {
     executable: skills.filter(skill => skill.canStart && skill.mode !== 'read_only').length,
     readOnly: skills.filter(skill => skill.mode === 'read_only' && skill.canStart).length,
     counts,
+    progression: skillProgressionSnapshot(),
     skills,
     roadmap: ROADMAP.map(item => ({ ...item })),
     policy: {
