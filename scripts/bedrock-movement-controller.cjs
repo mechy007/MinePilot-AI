@@ -360,10 +360,10 @@ class BedrockMovementController {
     if (horizontalDistance > 2.1 || Math.abs(dy) > 1.1) return { status:'rejected',reason:'waypoint_outside_single_step_bounds' };
     const climb = options?.climb === true, swim = options?.swim === true;
     if (options?.jump === true && dy < 0.5 && !swim && !climb) return {status:'rejected',reason:'jump_requires_verified_step_up'};
-    if (options?.sprint === true && (options?.routeVerified !== true || horizontalDistance > 1.5 || (Math.abs(dy) > 0.15 && !options?.jump)))
-      return {status:'rejected',reason:'sprint_requires_verified_flat_route_segment'};
     if (options?.sprint === true && options?.jump === true && options?.sprintJump !== true)
       return {status:'rejected',reason:'sprint_jump_requires_verified_landing'};
+    if (options?.sprint === true && (options?.routeVerified !== true || horizontalDistance > 1.5 || (Math.abs(dy) > 0.15 && !options?.jump)))
+      return {status:'rejected',reason:'sprint_requires_verified_flat_route_segment'};
     const sourceCell={x:Math.floor(world.position.x),y:Math.floor(world.position.y-EYE_HEIGHT+0.01),z:Math.floor(world.position.z)};
     const targetCell={x:Math.floor(target.x),y:Math.floor(target.y-EYE_HEIGHT+0.01),z:Math.floor(target.z)};
     const movementCell=(x,y,z)=>typeof world.terrain?.movementCell==='function'?world.terrain.movementCell(world.dimension,x,y,z):null;
