@@ -7,8 +7,9 @@
 
 const { getSkillProgression, skillProgressionSnapshot } = require('./bedrock-skill-progression.cjs');
 const { executeBedrockObservation } = require('./bedrock-odyssey-observation-executor.cjs');
+const { evaluateBedrockSkillWorkflow, startBedrockSkillWorkflow } = require('./bedrock-skill-ecosystem.cjs');
 
-const VERSION = 'minepilot.bedrock-skills.v3';
+const VERSION = 'minepilot.bedrock-skills.v4';
 
 const DEFINITIONS = Object.freeze([
   { id: 'inspect_world', progressionId: 'world_inspection', title: 'Inspect world', family: 'observation',
@@ -58,7 +59,19 @@ const DEFINITIONS = Object.freeze([
     mode: 'manual_experimental', taskId: null, requires: ['craft'] },
   { id: 'place_single_block', progressionId: 'single_block_placement', title: 'Place one block', family: 'building',
     description: 'Experimental placement of one vanilla Bedrock block into an observed air cell within six blocks, using operator-only command execution and server block-update verification.',
-    mode: 'manual_experimental', taskId: null }
+    mode: 'manual_experimental', taskId: null },
+  { id: 'guardian_companion', progressionId: 'guardian_companion', title: 'Guardian companion mission', family: 'workflow',
+    description: 'Chain the existing survival patrol, selected-player escort and marked-home return tasks. Every hand-off requires a verified Bedrock outcome.',
+    mode: 'workflow', taskId: null, workflowId: 'guardian_companion' },
+  { id: 'scout_and_return', progressionId: 'scout_and_return', title: 'Safe scout and return', family: 'workflow',
+    description: 'Explore verified terrain within the existing movement budget, then autonomously return to the marked home.',
+    mode: 'workflow', taskId: null, workflowId: 'scout_and_return' },
+  { id: 'collect_and_return', progressionId: 'collect_and_return', title: 'Retrieve resource and return', family: 'workflow',
+    description: 'Retrieve an already-selected observed drop, verify the authoritative inventory delta, then return home.',
+    mode: 'workflow', taskId: null, workflowId: 'collect_and_return' },
+  { id: 'escort_and_return', progressionId: 'escort_and_return', title: 'Player escort and return', family: 'workflow',
+    description: 'Escort the already-selected visible player using bounded navigation, then return to the marked home.',
+    mode: 'workflow', taskId: null, workflowId: 'escort_and_return' }
 ]);
 
 const ROADMAP = Object.freeze([
@@ -82,10 +95,12 @@ function freshness(observedAt, now, ttl) {
     now - observedAt >= 0 && now - observedAt <= ttl;
 }
 
-function evaluateBedrockSkill(definition, world, manifest) {
+function evaluateBedrockSkill(definition, world, manifest, engine = null) {
   if (!world || world.closed || !manifest?.worldReady) {
     return { status: 'blocked', reason: 'authenticated_bedrock_world_required', canStart: false };
   }
+  if (definition.workflowId)
+    return evaluateBedrockSkillWorkflow(world, manifest, definition.workflowId, engine);
   if (definition.id === 'inspect_world') {
     return { status: 'ready', reason: 'authenticated_bedrock_world_snapshot_available', canStart: true };
   }
@@ -149,10 +164,10 @@ function evaluateBedrockSkill(definition, world, manifest) {
     canStart: true, confirmationRequired: true };
 }
 
-function bedrockNativeSkillCatalog(world, manifest) {
+function bedrockNativeSkillCatalog(world, manifest, engine = null) {
   const now = typeof world?.clock === 'function' ? world.clock() : Date.now();
   const skills = DEFINITIONS.map(definition => {
-    const evaluated = evaluateBedrockSkill(definition, world, manifest);
+    const evaluated = evaluateBedrockSkill(definition, world, manifest, engine);
     return { ...definition, ...evaluated, edition: 'bedrock', progression: getSkillProgression(definition.progressionId) };
   });
   const counts = { ready: 0, experimental: 0, manual_experimental: 0, blocked: 0 };
@@ -192,10 +207,12 @@ function startBedrockNativeSkill(world, manifest, engine, skillId, options = {})
   if (!definition) return { status: 'rejected', reason: 'unknown_bedrock_native_skill' };
   if (definition.mode === 'read_only')
     return { status: 'rejected', reason: 'read_only_skill_does_not_start_gameplay_task' };
-  const evaluated = evaluateBedrockSkill(definition, world, manifest);
+  const evaluated = evaluateBedrockSkill(definition, world, manifest, engine);
   if (!evaluated.canStart) return { status: 'rejected', reason: evaluated.reason };
   if (options.confirmed !== true)
     return { status: 'rejected', reason: 'confirmation_required' };
+  if (definition.workflowId)
+    return startBedrockSkillWorkflow(world, manifest, engine, definition.workflowId, options);
   if (definition.mode === 'manual_experimental')
     return { status: 'rejected', reason: 'manual_experimental_executor_requires_dedicated_action_path' };
   if (!engine || typeof engine.start !== 'function')
