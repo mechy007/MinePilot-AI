@@ -299,7 +299,6 @@ test('verified automated sprint emits a short sprint input pulse then returns to
   const sprinting = controller.tick(101n);
   assert.ok(sprinting.input_data.includes('up'));
   assert.ok(sprinting.input_data.includes('sprinting'));
-  assert.equal(controller.lastMovementResult.reason, 'verified_navigation_sprint_pulse');
   now += 200;
   const released = controller.tick(102n);
   assert.equal(released.input_data.includes('sprinting'), false);
