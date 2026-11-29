@@ -282,7 +282,7 @@ test('continuous Follow enables sprint only for a long straight verified flat co
   routePlanner:()=>({status:'route_found',waypoint:path[1],path,jump:false,waypointMode:'walk'})};
  const runner=new VerifiedAutonomyRunner({clock:()=>1000,setInterval:fn=>{beat=fn;return 1;},clearInterval:()=>{}});
  assert.equal(runner.enable(world,{confirmed:true}).status,'accepted');beat();
- assert.deepEqual(received,{jump:false,sprint:true});
+ assert.deepEqual(received,{jump:false,sprint:true,routeVerified:true});
  runner.stop('test_cleanup');
 });
 
