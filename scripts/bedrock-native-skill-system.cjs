@@ -8,6 +8,7 @@
 const { getSkillProgression, skillProgressionSnapshot } = require('./bedrock-skill-progression.cjs');
 const { executeBedrockObservation } = require('./bedrock-odyssey-observation-executor.cjs');
 const { evaluateBedrockSkillWorkflow, startBedrockSkillWorkflow } = require('./bedrock-skill-ecosystem.cjs');
+const { getBedrockSkillCoordinator } = require('./bedrock-skill-coordinator.cjs');
 
 const VERSION = 'minepilot.bedrock-skills.v5';
 
@@ -226,13 +227,18 @@ function executeBedrockNativeObservation(bridge, skillId, args = {}) {
   if (!definition) return { status: 'rejected', reason: 'unknown_bedrock_native_skill', executable: false };
   if (definition.mode !== 'read_only' || typeof definition.observationPrimitive !== 'string')
     return { status: 'rejected', reason: 'skill_is_not_a_read_only_observation', executable: false };
+  let result;
   if (definition.observationPrimitive === 'getRecipeGuide') {
     const snapshot = bridge.recipeCatalog?.snapshot?.(64) ?? {};
-    return { status: 'ok', reason: 'bedrock_recipe_guide', readOnly: true, executed: false,
+    result = { status: 'ok', reason: 'bedrock_recipe_guide', readOnly: true, executed: false,
       guide: snapshot.guide ?? [], serverRecipes: snapshot.recipes ?? [],
       serverRecipeCount: snapshot.supported ?? 0 };
+  } else {
+    result = executeBedrockObservation(bridge, definition.observationPrimitive, args);
   }
-  return executeBedrockObservation(bridge, definition.observationPrimitive, args);
+  getBedrockSkillCoordinator(bridge).emit('skill.observed',{skillId, status:result?.status??'unknown',
+    reason:result?.reason??'observation_completed'});
+  return result;
 }
 
 function startBedrockNativeSkill(world, manifest, engine, skillId, options = {}) {
@@ -250,7 +256,14 @@ function startBedrockNativeSkill(world, manifest, engine, skillId, options = {})
     return { status: 'rejected', reason: 'manual_experimental_executor_requires_dedicated_action_path' };
   if (!engine || typeof engine.start !== 'function')
     return { status: 'rejected', reason: 'bedrock_learning_engine_unavailable' };
-  return engine.start(world, manifest, definition.taskId, { confirmed: true });
+  const started = engine.start(world, manifest, definition.taskId, { confirmed: true });
+  if (started?.status === 'accepted') {
+    const coordinator = getBedrockSkillCoordinator(world);
+    coordinator.publish('skill.active',{skillId,taskId:definition.taskId,status:'running'},
+      {dimension:world.dimension,ttlMs:120000,source:'bedrock_native_skill'});
+    coordinator.emit('skill.started',{skillId,taskId:definition.taskId,mode:definition.mode});
+  }
+  return started;
 }
 
 module.exports = {
