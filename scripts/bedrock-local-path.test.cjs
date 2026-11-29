@@ -8,7 +8,7 @@ function world({walkable=null,blocked=new Set(),unknown=new Set(),hazard=new Set
 }
 const pos=(x,z,y=65.62)=>({x:x+0.5,y,z:z+0.5}),cell=(x,y,z)=>key(x,y,z);
 test('voxel A* returns bounded cardinal paths and does not cut diagonally',()=>{
- const r=planLocalRoute(world(),0,pos(0,0),pos(3,3));assert.equal(r.status,'route_found');assert.equal(r.path.length,7);
+ const r=planLocalRoute(world(),0,pos(0,0),pos(3,3));assert.equal(r.status,'route_found',r.reason);assert.equal(r.path.length,7);
  for(let i=1;i<r.path.length;i++)assert.equal(Math.abs(Math.floor(r.path[i-1].x)-Math.floor(r.path[i].x))+
   Math.abs(Math.floor(r.path[i-1].z)-Math.floor(r.path[i].z)),1);
  assert.equal(r.executed,false);assert.equal(r.jump,false);assert.equal(r.cost,6);
