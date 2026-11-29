@@ -11,18 +11,25 @@ public final class SkillsScreen {
 
     public static void render(Context context, LinearLayout body) {
         hero(context, body, "BOT SKILLS", "Capabilities",
-                "See what the bot can observe, plan and safely execute.");
-        skill(context, body, "Vitals awareness", "Available", MinePilotTheme.ACCENT,
-                "Reads the bot's health and hunger while connected and flags low vitals.");
-        section(context, body, "Experimental and planned");
-        skill(context, body, "Follow a player", "Planning only", MinePilotTheme.WARNING,
-                "Tracks a selected, observed player and prepares a bounded follow plan. Live autonomous following is not yet verified.");
-        skill(context, body, "Resource observations", "Experimental", MinePilotTheme.WARNING,
-                "Reads item registry, nearby drops and block updates; automatic gathering is not yet available.");
-        skill(context, body, "Survival priorities", "Experimental", MinePilotTheme.WARNING,
-                "Prioritizes health and hunger observations and can pause plans; it does not automatically eat or fight.");
-        skill(context, body, "Craft and shelter plans", "Preview only", MinePilotTheme.WARNING,
-                "Estimates materials and previews construction steps; crafting and block placement are not enabled.");
+                "Level 2 implementation profiles are in place. Live Android Bedrock verification is still required.");
+        section(context, body, "Level 2 implementation");
+        skill(context, body, "Vitals and survival safety", "LEVEL 2 · TEST REQUIRED", MinePilotTheme.WARNING,
+                "Tracks survival signals and applies safety holds before autonomous movement. Automatic eating and combat remain unavailable.");
+        skill(context, body, "Player following and Return Home", "LEVEL 2 · TEST REQUIRED", MinePilotTheme.WARNING,
+                "Continuously reevaluates the selected player or home route, holds safely when observations are stale, and replans from verified surroundings.");
+        skill(context, body, "World and entity awareness", "LEVEL 2 · TEST REQUIRED", MinePilotTheme.WARNING,
+                "Uses primary, secondary and tertiary analysis from a shared entity snapshot, excludes stale observations, and keeps unknown terrain unknown.");
+        skill(context, body, "Terrain and 3D navigation", "LEVEL 2 · TEST REQUIRED", MinePilotTheme.WARNING,
+                "Uses bounded 3D pathfinding, route continuity checks and a wider hazard buffer. Complex parkour and multi-block jumps are not supported.");
+        skill(context, body, "Automated jump and sprint", "LEVEL 2 · TEST REQUIRED", MinePilotTheme.WARNING,
+                "Uses short jump pulses for verified one-block climbs and sprint pulses only on sufficiently long, straight, flat, verified routes.");
+        skill(context, body, "Manual movement priority", "LEVEL 2 · TEST REQUIRED", MinePilotTheme.WARNING,
+                "Manual input preempts autonomous movement. Autonomy relinquishes control without cancelling the user's manual hold.");
+        section(context, body, "Guarded experimental interactions");
+        skill(context, body, "Inventory and observed resources", "LEVEL 2 · GATED", MinePilotTheme.WARNING,
+                "Requires fresh server inventory and entity observations. Drop retrieval is observation-led and only completes after an authoritative inventory change.");
+        skill(context, body, "Mining, crafting and block placement", "LEVEL 2 · GATED", MinePilotTheme.WARNING,
+                "Single-target transactions remain experimental: confirmation, permissions, bounded actions and server-confirmed postconditions are required. Bulk building and farming remain unavailable.");
     }
 
     private static void hero(Context context, LinearLayout body, String eyebrow, String title, String detail) {
