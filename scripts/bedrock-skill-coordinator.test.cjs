@@ -72,3 +72,33 @@ test('evidence rejects unsafe objects and outcome records remain measurable', ()
   assert.equal(coordinator.recordOutcome('automated_jump', 'failed', { reason: 'no_progress' }).outcome.attempts, 2);
   assert.equal(coordinator.snapshot().outcomes.automated_jump.verified, 1);
 });
+
+test('generated event IDs participate in duplicate detection and avoid retained explicit IDs', () => {
+  const coordinator = new BedrockSkillCoordinator();
+  const generated = coordinator.emit('skill.started', {});
+  assert.equal(generated.event.id, 'event-1');
+  assert.equal(coordinator.emit('skill.replayed', {}, { id: 'event-1' }).status, 'duplicate');
+
+  const other = new BedrockSkillCoordinator();
+  assert.equal(other.emit('skill.started', {}, { id: 'event-2' }).status, 'emitted');
+  assert.equal(other.emit('skill.progress', {}).event.id, 'event-3');
+});
+
+test('event polling returns earliest unread events and eviction releases duplicate IDs', () => {
+  const coordinator = new BedrockSkillCoordinator();
+  for (let i = 0; i < 40; i++) coordinator.emit('skill.progress', { step: i });
+  const firstBatch = coordinator.readEvents({ limit: 32 });
+  assert.equal(firstBatch.length, 32);
+  assert.equal(firstBatch[0].payload.step, 0);
+  assert.equal(firstBatch[31].payload.step, 31);
+  const secondBatch = coordinator.readEvents({ afterSequence: firstBatch.at(-1).sequence, limit: 32 });
+  assert.deepEqual(secondBatch.map(event => event.payload.step), Array.from({ length: 8 }, (_, i) => i + 32));
+
+  const bounded = new BedrockSkillCoordinator();
+  bounded.maxEvents = 2;
+  bounded.emit('skill.progress', {}, { id: 'retained-a' });
+  bounded.emit('skill.progress', {}, { id: 'retained-b' });
+  bounded.emit('skill.progress', {}, { id: 'retained-c' });
+  assert.equal(bounded.eventIds.has('retained-a'), false);
+  assert.equal(bounded.emit('skill.progress', {}, { id: 'retained-a' }).status, 'emitted');
+});
