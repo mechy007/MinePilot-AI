@@ -187,3 +187,30 @@ test('Level 1 observation skills execute only their existing read-only Bedrock p
   assert.equal(executeBedrockNativeObservation(world, 'safe_exploration').reason,
     'skill_is_not_a_read_only_observation');
 });
+
+
+test('recipe guide is a read-only Bedrock skill and returns curated recipe information', () => {
+  const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS.find(item => item.id === 'recipe_guide');
+  const { world } = fixture();
+  assert.equal(evaluateBedrockSkill(definition, world, { worldReady: true }).status, 'ready');
+  const result = executeBedrockNativeObservation({
+    recipeCatalog: { snapshot: () => ({ guide: [
+      { id: 'stone_pickaxe', result: 'stone pickaxe', layout: ['CCC', '.S.', '.S.'] }
+    ] }) }
+  }, 'recipe_guide');
+  assert.equal(result.status, 'ok');
+  assert.equal(result.readOnly, undefined);
+  assert.equal(result.guide[0].id, 'stone_pickaxe');
+});
+
+test('wood and stone gathering skills require explicit confirmation and remain bounded', () => {
+  const { world, manifest } = fixture();
+  const defs = require('./bedrock-native-skill-system.cjs').DEFINITIONS;
+  for (const id of ['wood_gathering', 'stone_gathering']) {
+    const definition = defs.find(item => item.id === id);
+    assert.equal(definition.mode, 'manual_experimental');
+    assert.equal(evaluateBedrockSkill(definition, world, manifest).status, 'manual_experimental');
+    assert.equal(startBedrockNativeSkill(world, manifest, null, id, { confirmed: false }).reason,
+      'confirmation_required');
+  }
+});
