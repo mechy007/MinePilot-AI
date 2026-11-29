@@ -735,7 +735,53 @@ public final class DashboardActivity extends Activity {
             @Override public void onStopRequested() {
                 requestGameplay("learning_stop", true, null, null, 0);
             }
+            @Override public void onResourceGatherRequested(String skillId) {
+                showResourceGatherDialog(skillId);
+            }
         });
+    }
+
+    private void showResourceGatherDialog(String skillId) {
+        if (!"wood_gathering".equals(skillId) && !"stone_gathering".equals(skillId)) return;
+        if (worldSessionId.isEmpty()) {
+            Toast.makeText(this, "Join your Bedrock world before gathering resources.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.widget.EditText coordinates = new android.widget.EditText(this);
+        coordinates.setSingleLine(true);
+        coordinates.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        coordinates.setHint("Block coordinates: x,y,z");
+        String resource = "wood_gathering".equals(skillId) ? "wood" : "stone / cobblestone";
+        String instructions = "Aim at a nearby block and enter its integer world coordinates (x,y,z). "
+                + "MinePilot only breaks one verified block within reach. It requires a fresh inventory baseline "
+                + "and reports collection only after a matching inventory increase. "
+                + ("stone_gathering".equals(skillId)
+                    ? "A pickaxe must already be selected and confirmed by the Bedrock server."
+                    : "An axe is recommended; hand-mining is allowed.");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Gather " + resource)
+                .setMessage(instructions)
+                .setView(coordinates)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Confirm and mine one block", (dialog, which) -> {
+                    String[] parts = coordinates.getText().toString().trim().split(",", -1);
+                    if (parts.length != 3) {
+                        Toast.makeText(this, "Enter coordinates as x,y,z.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    try {
+                        int x = Integer.parseInt(parts[0].trim());
+                        int y = Integer.parseInt(parts[1].trim());
+                        int z = Integer.parseInt(parts[2].trim());
+                        if (Math.abs((long) x) > 30000000 || Math.abs((long) z) > 30000000 ||
+                                y < -256 || y > 512) throw new NumberFormatException();
+                        requestGameplay("native_skill_start", true, x + "," + y + "," + z,
+                                null, 0, skillId);
+                    } catch (NumberFormatException invalid) {
+                        Toast.makeText(this, "Invalid block coordinates. Use integer x,y,z.", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .show();
     }
 
     private void showSkillWorkflowConfirmation(String skillId) {
@@ -1710,7 +1756,7 @@ public final class DashboardActivity extends Activity {
         extras.putString("action", action);
         extras.putBoolean("confirmed", confirmed);
         if (playerName != null) {
-            if ("experimental_break".equals(action))
+            if ("experimental_break".equals(action) || "native_skill_start".equals(action))
                 extras.putString("block_position", playerName);
             else extras.putString("player_name", playerName);
         }
