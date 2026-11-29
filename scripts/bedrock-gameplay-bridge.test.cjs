@@ -1595,7 +1595,7 @@ test('wood gathering accepts only observed log-family blocks and verifies block 
   const terrain = { reset() {}, blockName: () => 'minecraft:oak_log' };
   const bridge = new BedrockGameplayBridge(client, {
     clock: () => now, terrain, blockBreaker,
-    inventoryLedger: { playerInventory: () => inventory },
+    inventoryLedger: { reset() {}, playerInventory: () => inventory },
     movement: { stop() {}, stopPresence() {}, snapshot() { return { active: false, presenceActive: true }; } }
   }).start();
   client.emit('start_game', start); client.emit('spawn'); client.emit('level_chunk', { x: 0, z: 0, dimension: 0 });
@@ -1618,7 +1618,7 @@ test('stone gathering rejects missing pickaxe confirmation and non-stone targets
     items: [{ itemName: 'minecraft:cobblestone', count: 0, empty: false }] };
   const terrain = { reset() {}, blockName: () => 'minecraft:stone' };
   const bridge = new BedrockGameplayBridge(client, {
-    terrain, inventoryLedger: { playerInventory: () => inventory },
+    terrain, inventoryLedger: { reset() {}, playerInventory: () => inventory },
     blockBreaker: { start: () => ({ status: 'accepted' }), snapshot: () => ({}), abort() {} },
     movement: { stop() {}, stopPresence() {}, snapshot() { return { active: false, presenceActive: true }; } }
   }).start();
