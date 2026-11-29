@@ -527,7 +527,7 @@ class BedrockGameplayAgent {
     const samePlannedMode=!movementIntent.waypointMode||movementIntent.waypointMode===path.waypointMode;
     const result=movement.runVerifiedStep?.(world,path.waypoint,8,{
       jump:path.jump===true,swim:path.swim===true,climb:path.climb===true,
-      sprint:movementIntent.sprint===true&&samePlannedMode,sprintJump:path.sprintJump===true&&samePlannedMode,routeVerified:true
+      sprint:movementIntent.sprint===true&&samePlannedMode,sprintJump:movementIntent.sprintJump===true&&samePlannedMode&&path.jump===true,routeVerified:true
     });
     if(result?.status!=='accepted') {
       this.noteFailure(result?.reason??'movement_input_rejected');return;
