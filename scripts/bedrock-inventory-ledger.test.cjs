@@ -49,6 +49,7 @@ test('full inventory snapshot distinguishes known empty slots from unknown inven
   const inventory = ledger.playerInventory();
   assert.equal(inventory.known, true);
   assert.equal(inventory.fresh, true);
+  assert.equal(inventory.fullSnapshotFresh, true);
   assert.equal(inventory.slotCount, 36);
   assert.equal(inventory.occupied, 2);
   assert.equal(inventory.items[0].itemName, 'minecraft:oak_log');
@@ -76,6 +77,7 @@ test('incremental slot updates preserve full-snapshot freshness and stack identi
   const stale = ledger.playerInventory();
   assert.equal(stale.known, true);
   assert.equal(stale.fresh, false, 'slot delta must not renew the full inventory snapshot');
+  assert.equal(stale.fullSnapshotFresh, false);
   assert.equal(ledger.getSlot({ window_id: 0, container, slot: 2 }).fresh, true,
     'the changed slot has its own freshness timestamp');
 });
