@@ -9,6 +9,7 @@ const { getSkillProgression, skillProgressionSnapshot } = require('./bedrock-ski
 const { executeBedrockObservation } = require('./bedrock-odyssey-observation-executor.cjs');
 const { evaluateBedrockSkillWorkflow, startBedrockSkillWorkflow } = require('./bedrock-skill-ecosystem.cjs');
 const { getBedrockSkillCoordinator } = require('./bedrock-skill-coordinator.cjs');
+const { planBedrockResourceProgression } = require('./bedrock-resource-progression.cjs');
 
 const VERSION = 'minepilot.bedrock-skills.v5';
 
@@ -37,6 +38,9 @@ const DEFINITIONS = Object.freeze([
   { id: 'recipe_guide', progressionId: 'recipe_knowledge', title: 'Wood and stone crafting recipes', family: 'crafting',
     description: 'Read curated Bedrock recipe layouts and distinguish player-grid recipes, crafting-table recipes and unsupported smelting automation.',
     mode: 'read_only', taskId: null, observationPrimitive: 'getRecipeGuide' },
+  { id: 'plan_resource_progression', progressionId: 'inventory_observation', title: 'Plan resource progression', family: 'workflow',
+    description: 'Build one dependency-aware Bedrock plan linking wood gathering, planks, sticks, crafting-table prerequisites, pickaxe selection, mining targets and verified inventory deltas.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'planResourceProgression' },
   { id: 'wood_gathering', progressionId: 'wood_gathering', title: 'Gather wood', family: 'gathering',
     description: 'Break one explicitly selected nearby log or stem and report collection only after a fresh server inventory increase.',
     mode: 'manual_experimental', taskId: null, requires: ['mine'] },
@@ -134,6 +138,15 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
     return { status: 'manual_experimental', reason: 'single_block_keep_command_with_server_ack_and_block_update_verification',
       canStart: true, confirmationRequired: true };
   }
+  if (definition.id === 'plan_resource_progression') {
+    const inventory = world.inventoryLedger?.playerInventory?.() ?? null;
+    const now = typeof world.clock === 'function' ? world.clock() : Date.now();
+    return inventory?.known === true && inventory?.fresh === true && inventory?.fullSnapshotFresh === true &&
+      inventory?.registryKnown === true && inventory?.unresolvedItemCount === 0 &&
+      freshness(inventory.observedAt, now, 10000)
+      ? { status: 'ready', reason: 'fresh_inventory_for_dependency_aware_progression_plan', canStart: true, readOnly: true }
+      : { status: 'blocked', reason: 'fresh_resolved_server_inventory_required', canStart: false };
+  }
   if (definition.observationPrimitive === 'getRecipeGuide') {
     return { status: 'ready', reason: 'curated_bedrock_recipe_guide_available', canStart: true, readOnly: true };
   }
@@ -228,7 +241,9 @@ function executeBedrockNativeObservation(bridge, skillId, args = {}) {
   if (definition.mode !== 'read_only' || typeof definition.observationPrimitive !== 'string')
     return { status: 'rejected', reason: 'skill_is_not_a_read_only_observation', executable: false };
   let result;
-  if (definition.observationPrimitive === 'getRecipeGuide') {
+  if (definition.observationPrimitive === 'planResourceProgression') {
+    result = planBedrockResourceProgression(bridge, args.goalId ?? args.goal, args);
+  } else if (definition.observationPrimitive === 'getRecipeGuide') {
     const snapshot = bridge.recipeCatalog?.snapshot?.(64) ?? {};
     result = { status: 'ok', reason: 'bedrock_recipe_guide', readOnly: true, executed: false,
       guide: snapshot.guide ?? [], serverRecipes: snapshot.recipes ?? [],
