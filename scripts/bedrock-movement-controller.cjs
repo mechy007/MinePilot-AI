@@ -339,9 +339,9 @@ class BedrockMovementController {
       if (this.state) this.state.pitch = clamp(this.state.pitch +
         direction * (5 * Math.PI / 180), -Math.PI / 2, Math.PI / 2);
     }
-    this.manualOverrideActive = true;
     this.manualHoldActive = Math.hypot(vector.x, vector.z) > 0 || options.jump === true ||
       options.sprint === true || options.sneak === true;
+    this.manualOverrideActive = this.manualHoldActive;
     this.manualHoldDeadline = this.clock() + 1100;
     this.lastMovementResult = { status: 'accepted', reason: 'movement_controls_applied' };
     return this.lastMovementResult;
