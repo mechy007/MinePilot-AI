@@ -1,7 +1,7 @@
 'use strict';
 
 // Level is an implementation tier, not a claim of live-world mastery.
-const VERSION = 'minepilot.bedrock-skill-progression.v1';
+const VERSION = 'minepilot.bedrock-skill-progression.v2';
 const SKILLS = Object.freeze([
 {id:'world_inspection',family:'observation',title:'World inspection',upgrades:['Dimension and world readiness gates','Shared observation-generation provenance'],evidence:['fresh authenticated Bedrock world snapshot','decoded terrain registry']},
 {id:'inventory_observation',family:'inventory',title:'Inventory observation',upgrades:['Freshness and item-registry validation','Unresolved item identifiers cannot be treated as known inventory'],evidence:['newer full server inventory snapshot','resolved item registry']},
@@ -21,9 +21,14 @@ const SKILLS = Object.freeze([
 {id:'observed_drop_retrieval',family:'gathering',title:'Observed drop retrieval',upgrades:['Observation-led target selection','Completion requires server-confirmed inventory increase'],evidence:['fresh observed drop','authoritative inventory delta']},
 {id:'single_block_mining',family:'gathering',title:'Single-block mining',upgrades:['Single target, explicit confirmation and bounded duration','No success without matching server block update'],evidence:['confirmed target block','server block-change observation']},
 {id:'single_recipe_crafting',family:'crafting',title:'Single-recipe crafting',upgrades:['Resolved vanilla 2x2 recipes only','Stack response and newer inventory delta both required'],evidence:['server recipe ID','stack response','authoritative inventory delta']},
-{id:'single_block_placement',family:'building',title:'Single-block placement',upgrades:['Operator-only keep placement','Observed air target plus command acknowledgement and block update'],evidence:['operator permission','observed air cell','command ack and block update']}
+{id:'single_block_placement',family:'building',title:'Single-block placement',upgrades:['Operator-only keep placement','Observed air target plus command acknowledgement and block update'],evidence:['operator permission','observed air cell','command ack and block update']},
+{id:'inspect_block_above',level:1,family:'observation',title:'Inspect block above',evidence:['fresh player position','decoded block state and registry']},
+{id:'inspect_blocks_around',level:1,family:'observation',title:'Inspect nearby blocks',evidence:['fresh player position','bounded server-observed terrain cells']},
+{id:'find_safe_position',level:1,family:'navigation',title:'Find a safe standing position',evidence:['decoded collision registry','known walkable candidate']},
+{id:'count_logs',level:1,family:'inventory',title:'Count logs in inventory',evidence:['fresh server inventory observation','resolved inventory item names']},
+{id:'count_planks',level:1,family:'inventory',title:'Count planks in inventory',evidence:['fresh server inventory observation','resolved inventory item names']}
 ]);
 const INDEX=new Map(SKILLS.map(skill=>[skill.id,skill]));
-function getSkillProgression(id){const skill=INDEX.get(id);return skill?{id:skill.id,family:skill.family,title:skill.title,level:2,previousLevel:1,tier:'level_2',upgrades:[...skill.upgrades],requiredEvidence:[...skill.evidence],liveValidation:'required'}:null;}
-function skillProgressionSnapshot(context={}){return{version:VERSION,currentLevel:2,previousLevel:1,skillCount:SKILLS.length,implementationTier:'level_2',liveWorldValidationRequired:true,liveWorldConnected:context.worldReady===true,navigationReady:context.navigationReady===true,skills:SKILLS.map(skill=>getSkillProgression(skill.id)),policy:{levelMeansImplementationTier:true,ciAloneProvesLiveGameplay:false,unsupportedCapabilitiesRemainBlocked:true,requireFreshBedrockEvidence:true}};}
+function getSkillProgression(id){const skill=INDEX.get(id);if(!skill)return null;const level=skill.level??2;return{id:skill.id,family:skill.family,title:skill.title,level,previousLevel:level-1,tier:`level_${level}`,foundation:level===1,upgrades:[...(skill.upgrades??[])],requiredEvidence:[...(skill.evidence??[])],liveValidation:'required'};}
+function skillProgressionSnapshot(context={}){const level1Count=SKILLS.filter(skill=>(skill.level??2)===1).length;const level2Count=SKILLS.length-level1Count;return{version:VERSION,currentLevel:2,previousLevel:1,skillCount:SKILLS.length,levelCounts:{level1:level1Count,level2:level2Count},implementationTier:'level_2',liveWorldValidationRequired:true,liveWorldConnected:context.worldReady===true,navigationReady:context.navigationReady===true,skills:SKILLS.map(skill=>getSkillProgression(skill.id)),policy:{levelMeansImplementationTier:true,ciAloneProvesLiveGameplay:false,unsupportedCapabilitiesRemainBlocked:true,requireFreshBedrockEvidence:true}};}
 module.exports={VERSION,SKILLS,getSkillProgression,skillProgressionSnapshot};
