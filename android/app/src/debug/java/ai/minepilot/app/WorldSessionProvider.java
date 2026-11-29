@@ -918,6 +918,21 @@ public final class WorldSessionProvider extends ContentProvider {
                 String skillId = extras.getString("skill_id", "");
                 if (!skillId.matches("[a-z][a-z0-9_]{2,47}")) return;
                 command.put("skillId", skillId).put("confirmed", true);
+                if ("wood_gathering".equals(skillId) || "stone_gathering".equals(skillId)) {
+                    String source = extras.getString("block_position", "").trim();
+                    String[] coordinates = source.split(",", -1);
+                    if (coordinates.length != 3) return;
+                    int x, y, z;
+                    try {
+                        x = Integer.parseInt(coordinates[0].trim());
+                        y = Integer.parseInt(coordinates[1].trim());
+                        z = Integer.parseInt(coordinates[2].trim());
+                    } catch (NumberFormatException invalid) { return; }
+                    if (Math.abs((long) x) > 30000000 || Math.abs((long) z) > 30000000 ||
+                            y < -256 || y > 512) return;
+                    command.put("args", new JSONObject().put("position",
+                            new JSONObject().put("x", x).put("y", y).put("z", z)));
+                }
             }
             if ("odyssey_observe".equals(action)) {
                 String primitive = extras.getString("primitive", "");
