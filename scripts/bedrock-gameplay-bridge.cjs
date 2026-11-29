@@ -311,11 +311,14 @@ class BedrockGameplayBridge {
     this.bind('correct_player_move_prediction', p => this.correction(p));
     this.bind('set_entity_motion', p => this.motion(p));
     this.bind('inventory_slot', p => {
-      this.inventoryLedger?.observeSlot(p);
+      this.inventoryLedger?.observeSlot?.(p);
       this.layerThree?.observeInventorySlot(p);
+      // A slot delta may complete a pending gather only when the full-snapshot
+      // freshness gate still passes inside checkPendingResourceGather().
+      this.checkPendingResourceGather();
     });
     this.bind('inventory_content', p => {
-      this.inventoryLedger?.observeContent(p);
+      this.inventoryLedger?.observeContent?.(p);
       this.layerOne?.onInventory(p);
       this.layerThree?.observeInventory(p);
       this.layerFour?.observeInventory(this.layerThree?.inventoryItems() ?? { known: false, observedAt: null, counts: {} });
@@ -1465,7 +1468,8 @@ class BedrockGameplayBridge {
       crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe.id,
         resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
       resourceGathering: this.pendingResourceGather ? {
-        state: 'awaiting_server_confirmation', resource: this.pendingResourceGather.resource,
+        state: 'awaiting_server_confirmation', status: 'awaiting_server_confirmation',
+        resource: this.pendingResourceGather.resource,
         blockName: this.pendingResourceGather.blockName, position: { ...this.pendingResourceGather.position },
         blockChanged: this.pendingResourceGather.blockChanged
       } : this.lastResourceGather ? { ...this.lastResourceGather } : { state: 'idle' },
@@ -2045,9 +2049,20 @@ class BedrockGameplayBridge {
         inventory.fullSnapshotFresh !== true || inventory.registryKnown !== true ||
         inventory.unresolvedItemCount !== 0 || !Number.isInteger(inventory.revision))
       return { status: 'rejected', reason: 'fresh_resolved_inventory_baseline_required' };
-    if (resource === 'stone' && (this.lastHotbarSelection?.status !== 'verified' ||
-        !this.lastHotbarSelection.itemName?.endsWith('_pickaxe') ||
-        this.selectedHotbarSlot !== this.lastHotbarSelection.slot)) {
+    const hotbar = this.layerThree?.hotbarItems?.();
+    const hotbarObservedAt = hotbar?.observedAt;
+    const hotbarAge = this.clock() - hotbarObservedAt;
+    const selectedHotbarItem = hotbar?.known === true &&
+      Number.isFinite(hotbarObservedAt) && hotbarAge >= 0 && hotbarAge <= 10000 &&
+      Array.isArray(hotbar.slots)
+      ? hotbar.slots.find(item => item?.slot === this.selectedHotbarSlot) : null;
+    const heldPickaxeVerified = selectedHotbarItem?.count > 0 &&
+      selectedHotbarItem.itemName?.endsWith('_pickaxe') &&
+      this.lastHotbarSelection?.status === 'verified' &&
+      this.lastHotbarSelection.itemName === selectedHotbarItem.itemName &&
+      Number(this.lastHotbarSelection.networkId) === Number(selectedHotbarItem.networkId) &&
+      this.selectedHotbarSlot === this.lastHotbarSelection.slot;
+    if (resource === 'stone' && !heldPickaxeVerified) {
       const selection = this.selectHotbarTool('equipPickaxe');
       return { status: 'blocked',
         reason: selection.status === 'accepted'
@@ -2099,8 +2114,16 @@ class BedrockGameplayBridge {
     if (!inventory || inventory.known !== true || inventory.fresh !== true ||
         inventory.fullSnapshotFresh !== true || inventory.registryKnown !== true ||
         inventory.unresolvedItemCount !== 0 || inventory.generation !== pending.inventoryGeneration ||
-        !Number.isInteger(inventory.revision) || inventory.revision <= pending.inventoryRevision ||
-        !Number.isFinite(inventory.observedAt) || inventory.observedAt <= pending.startedAt) return false;
+        !Number.isInteger(inventory.revision) || inventory.revision <= pending.inventoryRevision) return false;
+    // A fresh full snapshot taken after the break is sufficient. Otherwise,
+    // an authoritative incremental slot update may prove the post-start delta,
+    // but only while the full baseline snapshot remains fresh.
+    const fullSnapshotAfterStart = Number.isFinite(inventory.observedAt) &&
+      inventory.observedAt > pending.startedAt;
+    const incrementalItemAfterStart = Array.isArray(inventory.items) && inventory.items.some(item =>
+      pending.candidates.includes(item?.itemName) && item.source === 'incremental' &&
+      Number.isFinite(item.observedAt) && item.observedAt > pending.startedAt);
+    if (!fullSnapshotAfterStart && !incrementalItemAfterStart) return false;
     const increases = pending.candidates.map(name => ({
       itemName: name, before: pending.baseline[name] ?? 0, after: sumItem(inventory, name)
     })).filter(item => item.after > item.before);

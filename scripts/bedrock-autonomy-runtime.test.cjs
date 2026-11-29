@@ -165,8 +165,9 @@ test('bounded autonomy stops when neither the server nor local physics shows pro
   });
   assert.equal(runner.enable(world,{confirmed:true}).status,'accepted');
   beat();movement.busy=false;now+=1300;beat();
-  assert.equal(runner.snapshot().active,false);
-  assert.equal(runner.snapshot().stopReason,'movement_prediction_no_progress');
+  assert.equal(runner.snapshot().active,true,'a failed step should trigger bounded replanning');
+  assert.equal(runner.snapshot().phase,'replanning');
+  assert.equal(runner.snapshot().movementRecovery.count,1);
   assert.equal(runner.snapshot().predictionSteps,0);
 });
 test('autonomy requires movement capability, verified route and safety hold',()=>{

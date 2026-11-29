@@ -242,6 +242,17 @@ class BedrockTerrainCache {
     if(id===null)return null;
     return this.registry?.get(id)?.name??null;
   }
+  // Exact registry-backed movement modes; legacy tile() remains walk-only.
+  movementCell(dim,x,y,z) {
+    const id=this.blockId(dim,x,y,z),entry=id===null?null:this.registry?.get(id),name=entry?.name;
+    if(!name)return null;
+    if(['minecraft:air','minecraft:cave_air','minecraft:void_air'].includes(name))return 'air';
+    if(['minecraft:water','minecraft:flowing_water'].includes(name))return 'water';
+    if(/^minecraft:(?:ladder|vine|twisting_vines|weeping_vines|cave_vines)$/.test(name))return 'climbable';
+    if(/^(minecraft:(?:lava|flowing_lava|fire|soul_fire|cactus))$/.test(name))return 'hazard';
+    return this.kind(dim,x,y,z);
+  }
+
   // Returns null for any unknown or ambiguous partial block.
   kind(dim,x,y,z) {
     const id=this.blockId(dim,x,y,z);
