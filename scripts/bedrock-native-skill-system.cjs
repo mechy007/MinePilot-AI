@@ -6,8 +6,9 @@
 // prerequisites are currently observable and its existing actor can execute it.
 
 const { getSkillProgression, skillProgressionSnapshot } = require('./bedrock-skill-progression.cjs');
+const { executeBedrockObservation } = require('./bedrock-odyssey-observation-executor.cjs');
 
-const VERSION = 'minepilot.bedrock-skills.v2';
+const VERSION = 'minepilot.bedrock-skills.v3';
 
 const DEFINITIONS = Object.freeze([
   { id: 'inspect_world', progressionId: 'world_inspection', title: 'Inspect world', family: 'observation',
@@ -16,6 +17,21 @@ const DEFINITIONS = Object.freeze([
   { id: 'inspect_inventory', progressionId: 'inventory_observation', title: 'Inspect inventory', family: 'observation',
     description: 'Read the latest server-observed Bedrock inventory and hotbar snapshot.',
     mode: 'read_only', taskId: null },
+  { id: 'inspect_block_above', progressionId: 'inspect_block_above', title: 'Inspect block above', family: 'observation',
+    description: 'Read the block state directly above a supplied observed block position. Read-only; unknown cells are rejected.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'checkBlockAbove' },
+  { id: 'inspect_blocks_around', progressionId: 'inspect_blocks_around', title: 'Inspect nearby blocks', family: 'observation',
+    description: 'Read a bounded set of already-observed blocks around the player or supplied position. Unknown cells are omitted, never guessed.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'checkBlocksAround' },
+  { id: 'find_safe_position', progressionId: 'find_safe_position', title: 'Find a safe standing position', family: 'navigation',
+    description: 'Search decoded terrain for the nearest known walkable standing candidate. This observes a candidate; it does not move the bot.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'findSuitablePosition' },
+  { id: 'count_logs', progressionId: 'count_logs', title: 'Count logs in inventory', family: 'inventory',
+    description: 'Count server-observed vanilla log, wood, stem and hyphae items from a fresh inventory snapshot.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'getLogsCount' },
+  { id: 'count_planks', progressionId: 'count_planks', title: 'Count planks in inventory', family: 'inventory',
+    description: 'Count server-observed vanilla plank items from a fresh inventory snapshot.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'getPlanksCount' },
   { id: 'safe_exploration', progressionId: 'pathfinding', title: 'Explore safely', family: 'navigation',
     description: 'Explore only collision-classified terrain with bounded movement and fresh server-position verification.',
     mode: 'bounded_agent', taskId: 'safe_exploration', requires: ['explore'] },
@@ -81,6 +97,28 @@ function evaluateBedrockSkill(definition, world, manifest) {
     return { status: 'manual_experimental', reason: 'single_block_keep_command_with_server_ack_and_block_update_verification',
       canStart: true, confirmationRequired: true };
   }
+  if (definition.observationPrimitive) {
+    const now = typeof world.clock === 'function' ? world.clock() : Date.now();
+    const positionFresh = world.spawned === true && world.position &&
+      world.dimension != null && world.receivedChunks?.size > 0 &&
+      (typeof world.positionUsable === 'function'
+        ? world.positionUsable() === true : freshness(world.lastServerPositionAt, now, 5000));
+    if (!positionFresh)
+      return { status: 'blocked', reason: 'fresh_position_and_chunk_observation_required', canStart: false };
+    if (['getLogsCount', 'getPlanksCount'].includes(definition.observationPrimitive)) {
+      const inventory = world.layerThree?.inventoryItems?.() ?? null;
+      if (!inventory?.known || !Number.isFinite(inventory.observedAt) ||
+          !inventory.counts || !freshness(inventory.observedAt, now, 10000))
+        return { status: 'blocked', reason: 'fresh_server_inventory_required', canStart: false };
+      return { status: 'ready', reason: 'fresh_server_inventory_observation', canStart: true,
+        readOnly: true, observationPrimitive: definition.observationPrimitive };
+    }
+    const terrain = world.terrain?.snapshot?.() ?? {};
+    if ((terrain.decodedSections ?? 0) < 1 || (terrain.registryEntries ?? 0) < 1)
+      return { status: 'blocked', reason: 'decoded_terrain_registry_unavailable', canStart: false };
+    return { status: 'ready', reason: 'decoded_bedrock_terrain_observation', canStart: true,
+      readOnly: true, observationPrimitive: definition.observationPrimitive };
+  }
   if (definition.id === 'inspect_inventory') {
     const inventory = world.inventoryLedger?.playerInventory?.() ??
       world.layerThree?.inventoryItems?.() ?? null;
@@ -141,6 +179,14 @@ function bedrockNativeSkillCatalog(world, manifest) {
   };
 }
 
+function executeBedrockNativeObservation(bridge, skillId, args = {}) {
+  const definition = DEFINITIONS.find(item => item.id === skillId);
+  if (!definition) return { status: 'rejected', reason: 'unknown_bedrock_native_skill', executable: false };
+  if (definition.mode !== 'read_only' || typeof definition.observationPrimitive !== 'string')
+    return { status: 'rejected', reason: 'skill_is_not_a_read_only_observation', executable: false };
+  return executeBedrockObservation(bridge, definition.observationPrimitive, args);
+}
+
 function startBedrockNativeSkill(world, manifest, engine, skillId, options = {}) {
   const definition = DEFINITIONS.find(item => item.id === skillId);
   if (!definition) return { status: 'rejected', reason: 'unknown_bedrock_native_skill' };
@@ -159,5 +205,5 @@ function startBedrockNativeSkill(world, manifest, engine, skillId, options = {})
 
 module.exports = {
   VERSION, DEFINITIONS, ROADMAP, bedrockNativeSkillCatalog,
-  evaluateBedrockSkill, startBedrockNativeSkill
+  evaluateBedrockSkill, executeBedrockNativeObservation, startBedrockNativeSkill
 };
