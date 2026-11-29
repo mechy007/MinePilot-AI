@@ -130,9 +130,14 @@ class BedrockSkillCoordinator {
   emit(type, payload = {}, options = {}) {
     if (typeof type !== 'string' || !KEY.test(type))
       return { status: 'rejected', reason: 'event_type_invalid' };
-    const id = typeof options.id === 'string' && options.id.length <= 128
+    let id = typeof options.id === 'string' && options.id.length <= 128
       ? options.id : null;
     if (id && this.eventIds.has(id)) return { status: 'duplicate', reason: 'event_already_seen' };
+    if (!id) {
+      let candidateSequence = this.sequence + 1;
+      id = 'event-' + candidateSequence;
+      while (this.eventIds.has(id)) id = 'event-' + (++candidateSequence);
+    }
     let data;
     try { data = cloneEvidence(payload); }
     catch (error) { return { status: 'rejected', reason: error.message }; }
@@ -141,7 +146,7 @@ class BedrockSkillCoordinator {
       sequence: ++this.sequence, generation: this.generation, at: this.clock()
     });
     this.events.push(event);
-    if (id) this.eventIds.add(id);
+    this.eventIds.add(event.id);
     while (this.events.length > this.maxEvents) {
       const removed = this.events.shift();
       if (removed?.id) this.eventIds.delete(removed.id);
@@ -158,7 +163,7 @@ class BedrockSkillCoordinator {
     const limit = Number.isFinite(options.limit)
       ? Math.max(1, Math.min(this.maxEvents, Math.round(options.limit))) : 32;
     return this.events.filter(event => event.sequence > afterSequence &&
-      (!allowedTypes || allowedTypes.has(event.type))).slice(-limit);
+      (!allowedTypes || allowedTypes.has(event.type))).slice(0, limit);
   }
 
   acquireActionLease(owner, options = {}) {
