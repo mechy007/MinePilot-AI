@@ -1218,6 +1218,59 @@ test('Bedrock crafting dispatch requires exact server recipe, stack response and
   bridge.stop();
 });
 
+test('Bedrock crafting completes when the server confirms output through slot deltas only', async () => {
+  let now = 1000;
+  let currentInventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 10, generation: 1, observedAt: now,
+    items: [
+      { slot: 0, itemName: 'minecraft:oak_log', count: 1, empty: false },
+      { slot: 1, itemName: 'minecraft:oak_planks', count: 0, empty: true }
+    ]
+  };
+  const inventoryLedger = {
+    reset() {}, observeItemRegistry() {}, observeContent() {}, observeSlot() {},
+    playerInventory() { return currentInventory; },
+    snapshot() { return { player: currentInventory, windows: [] }; }
+  };
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client, { clock: () => now, inventoryLedger }).start();
+  client.emit('start_game', { ...start, enable_item_stack_net_manager: true });
+  client.emit('spawn');
+  client.emit('level_chunk', { x: 0, z: 0, dimension: 0 });
+  client.emit('item_registry', { itemstates: [
+    { runtime_id: 1, name: 'minecraft:oak_log' },
+    { runtime_id: 2, name: 'minecraft:oak_planks' }
+  ] });
+  client.emit('crafting_data', { clear_recipes: true, shaped_recipes: [], shapeless_recipes: [{
+    recipe_id: 'minecraft:oak_planks', network_id: 42,
+    input: [{ type: 1, descriptor_type: 'name', name: 'minecraft:oak_log', metadata: 0, count: 1 }],
+    output: [{ network_id: 2, count: 4, metadata: 0 }], block: 'crafting_table'
+  }] });
+  const result = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'craft-slot-delta',
+    action: 'odyssey_execute', primitive: 'craftRecipe', confirmed: true,
+    args: { resultItem: 'minecraft:oak_planks' }
+  });
+  assert.equal(result.status, 'accepted');
+  client.emit('item_stack_response', { responses: [{ request_id: -1, status: 'ok' }] });
+  await Promise.resolve();
+  now = 1010;
+  currentInventory = {
+    ...currentInventory, revision: 11, observedAt: now,
+    items: [
+      { slot: 0, itemName: 'minecraft:oak_log', count: 0, empty: true },
+      { slot: 1, itemName: 'minecraft:oak_planks', count: 4, empty: false }
+    ]
+  };
+  client.emit('inventory_slot', { window_id: 0, slot: 0,
+    item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false } });
+  assert.equal(bridge.snapshot().crafting.status, 'ok');
+  assert.equal(bridge.snapshot().crafting.inventoryVerified, true);
+  assert.equal(bridge.snapshot().crafting.reason, 'craft_response_and_inventory_verified');
+  bridge.stop();
+});
+
 test('Bedrock crafting rejects unsupported recipe, stale inventory and unnegotiated stack transactions', () => {
   const client = new Client();
   let currentInventory = {
