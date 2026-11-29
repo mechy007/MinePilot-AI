@@ -50,6 +50,11 @@ test('catalog is explicitly Bedrock-native and never advertises Java runtime exe
   assert.ok(catalog.skills.length >= 10);
   assert.equal(catalog.skills.find(skill => skill.id === 'place_single_block').status, 'manual_experimental');
   assert.ok(catalog.skills.every(skill => skill.edition === 'bedrock'));
+  assert.equal(catalog.progression.liveWorldConnected, true);
+  assert.equal(catalog.progression.navigationReady, true);
+  const disconnected = bedrockNativeSkillCatalog(world, { ...manifest, worldReady: false, localNavigationReady: false });
+  assert.equal(disconnected.progression.liveWorldConnected, false);
+  assert.equal(disconnected.progression.navigationReady, false);
   assert.equal(catalog.roadmap.find(skill => skill.id === 'craft_items').status, 'partial');
   assert.ok(catalog.roadmap.filter(skill => skill.id !== 'craft_items').every(skill => skill.status === 'unsupported'));
 });
