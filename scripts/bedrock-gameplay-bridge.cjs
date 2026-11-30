@@ -8,6 +8,9 @@
 const { readFileSync, writeFileSync, renameSync, unlinkSync, statSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { executeBedrockObservation } = require('./bedrock-odyssey-observation-executor.cjs');
+const { startBedrockOdysseyCraftWorkflow, tickBedrockOdysseyCraftWorkflow,
+  cancelBedrockOdysseyCraftWorkflow, snapshotBedrockOdysseyCraftWorkflow } =
+  require('./bedrock-odyssey-craft-workflow.cjs');
 const { normalizeBedrockBlockId, validateBedrockBlockPosition, isBedrockAirBlock, buildBedrockSetBlockCommand } = require('./bedrock-block-placement.cjs');
 const { BedrockStackRequestManager } = require('./bedrock-stack-request-manager.cjs');
 const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
@@ -1531,7 +1534,9 @@ class BedrockGameplayBridge {
       ...(terrainCheck ? { terrainCheck } : {}),
       craftingRecipes: this.recipeCatalog?.snapshot?.(64) ?? null,
       crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe.id,
-        resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
+        resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted,
+        requestId: this.pendingCraft.requestId } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
+      odysseyWorkflow: snapshotBedrockOdysseyCraftWorkflow(this),
       resourceGathering: this.pendingResourceGather ? {
         state: 'awaiting_server_confirmation', status: 'awaiting_server_confirmation',
         resource: this.pendingResourceGather.resource,
@@ -1755,10 +1760,18 @@ class BedrockGameplayBridge {
         return executeBedrockNativeObservation(this, raw.skillId, raw.args ?? {});
       if (raw.skillId === 'wood_gathering' || raw.skillId === 'stone_gathering')
         return this.startResourceGather(raw.skillId, raw.args?.position, raw.confirmed === true);
-      // ODYSSEY cards are native registry entries, but this command is a
-      // readiness/plan preview only. Composite execution stays closed until
-      // every required Bedrock executor and authoritative postcondition exists.
+      // Skill taps remain read-only previews unless the Android UI explicitly
+      // sends execute=true. The first composite runner is deliberately limited
+      // to craft/make workflows backed by exact server recipe data and the
+      // existing acknowledged inventory transaction executor.
       if (typeof raw.skillId === 'string' && raw.skillId.startsWith('odyssey_')) {
+        const args = raw.args && typeof raw.args === 'object' && !Array.isArray(raw.args)
+          ? raw.args : {};
+        if (raw.execute === true || args.execute === true) {
+          return startBedrockOdysseyCraftWorkflow(this, raw.skillId, args, {
+            confirmed: raw.confirmed === true
+          });
+        }
         const skillId = raw.skillId.slice('odyssey_'.length);
         const manifest = evaluateCapabilities(this);
         return planBedrockNativeOdysseySkill(skillId, odysseyCapabilityStates(this, manifest));
@@ -1767,6 +1780,7 @@ class BedrockGameplayBridge {
         raw.skillId, { confirmed: raw.confirmed });
     }
     if (raw.action === 'learning_stop') {
+      cancelBedrockOdysseyCraftWorkflow(this, 'learning_user_stopped');
       return stopLearningTask(this, 'learning_user_stopped');
     }
     if (raw.action === 'learning_autopilot_start') {
@@ -2308,6 +2322,7 @@ class BedrockGameplayBridge {
     };
     this.pendingCraft = pending;
     this.lastCraft = {
+      requestId: pending.requestId,
       status: 'awaiting_server_confirmation', reason: 'craft_recipe_request_sent',
       recipeId: pending.recipe.id, resultItem, timesCrafted: pending.timesCrafted,
       outputExpected: pending.outputExpected, serverAcknowledged: false, inventoryVerified: false
@@ -2366,6 +2381,7 @@ class BedrockGameplayBridge {
     this.pendingCraft = null;
     if (pending.timer) clearTimeout(pending.timer);
     const detail = {
+      requestId: pending.requestId,
       status, reason, recipeId: pending.recipe.id, resultItem: pending.resultItem,
       timesCrafted: pending.timesCrafted, outputExpected: pending.outputExpected,
       serverAcknowledged: pending.acknowledged === true,
@@ -2390,10 +2406,12 @@ class BedrockGameplayBridge {
   }
 
   tickLearning() {
-    // One explicit owner advances the curriculum. Reads of snapshots/manifests
-    // never mutate task state. Keep failures visible without crashing the SDK loop.
+    // One explicit owner advances the curriculum and serial ODYSSEY crafting
+    // transactions. Each crafting step waits for its own server ack plus a
+    // fresh inventory postcondition before the next step can be dispatched.
     try {
       tickBedrockSkillEcosystem(this);
+      tickBedrockOdysseyCraftWorkflow(this);
       this.learningTickStatus = { state: 'healthy', reason: 'runtime_tick_ok' };
     } catch {
       this.learningTickStatus = { state: 'error', reason: 'learning_tick_failed' };
@@ -2607,6 +2625,7 @@ class BedrockGameplayBridge {
       this.manualActionLeaseToken = null;
     }
     this.cancelPendingBlockPlacement('session_closed');
+    cancelBedrockOdysseyCraftWorkflow(this, 'session_closed');
     this.cancelPendingCraft('session_closed');
     this.cancelResourceGather('session_closed');
     this.gameplayTransactions?.close?.('session_closed');
