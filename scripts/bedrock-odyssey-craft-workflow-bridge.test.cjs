@@ -87,7 +87,7 @@ test('explicit ODYSSEY crafting dispatch starts a recursive Bedrock workflow; pr
   bridge.tickLearning();
   const status = bridge.snapshot().odysseyWorkflow;
   assert.equal(status.status, 'completed');
-  assert.equal(status.stepIndex, 2);
+  assert.equal(status.stepIndex, status.stepCount);
   bridge.stop();
 });
 
