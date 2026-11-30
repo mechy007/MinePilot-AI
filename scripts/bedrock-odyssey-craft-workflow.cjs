@@ -103,14 +103,14 @@ function buildCraftPlan(skillId, world, args = {}) {
       const stem = ingredient.name.slice('minecraft:'.length, -'_planks'.length);
       const rawNames = ['_log', '_wood', '_stem', '_hyphae'].map(suffix =>
         'minecraft:' + stem + suffix);
-      return rawNames.some(name => (available.get(name) ?? 0) >= Math.ceil(missing / 4));
+      return have > 0 || rawNames.some(name => (available.get(name) ?? 0) > 0);
     }
     if (ingredient.name === 'minecraft:stick') {
       const plankCount = [...available.entries()].reduce((sum, [name, count]) =>
         sum + (/^minecraft:[a-z0-9_]+_planks$/.test(name) ? count : 0), 0);
       const rawCount = [...available.entries()].reduce((sum, [name, count]) =>
         sum + (/^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(name) ? count * 2 : 0), 0);
-      return plankCount + rawCount >= missing * 2;
+      return plankCount > 0 || rawCount > 0;
     }
     return false;
   };
