@@ -319,7 +319,7 @@ with ZipFile(zip_path, "w", ZIP_DEFLATED) as archive:
         "bedrock-terrain-cache.cjs", "bedrock-terrain-check.cjs", "bedrock-runtime-registry.cjs",
         "bedrock-vanilla-12660-states.json", "bedrock-vanilla-12660-hashed-states.json",
         "bedrock-autonomy-runner.cjs",
-        "bedrock-block-break.cjs", "bedrock-life-senses.cjs", "bedrock-intelligence-core.cjs", "bedrock-gameplay-agent.cjs", "bedrock-skill-manifest.cjs", "bedrock-native-skill-system.cjs", "bedrock-resource-progression.cjs", "bedrock-skill-progression.cjs", "bedrock-skill-coordinator.cjs", "bedrock-block-placement.cjs", "bedrock-open-world-skills.cjs", "bedrock-skill-ecosystem.cjs", "bedrock-odyssey-skill-library.cjs", "bedrock-odyssey-bedrock-adapter.cjs", "bedrock-odyssey-skill-catalog.json", "bedrock-odyssey-observation-executor.cjs", "bedrock-odyssey-craft-workflow.cjs", "bedrock-odyssey-native-integration.cjs", "bedrock-odyssey-craft-workflow.cjs", "bedrock-stack-request-manager.cjs", "bedrock-inventory-ledger.cjs", "bedrock-gameplay-transaction-suite.cjs", "bedrock-container-sessions.cjs", "bedrock-container-open.cjs", "bedrock-survival-placement.cjs", "bedrock-recipe-catalog.cjs", "bedrock-first-person-scene.cjs",
+        "bedrock-block-break.cjs", "bedrock-life-senses.cjs", "bedrock-intelligence-core.cjs", "bedrock-gameplay-agent.cjs", "bedrock-skill-manifest.cjs", "bedrock-native-skill-system.cjs", "bedrock-resource-progression.cjs", "bedrock-skill-progression.cjs", "bedrock-skill-coordinator.cjs", "bedrock-block-placement.cjs", "bedrock-open-world-skills.cjs", "bedrock-skill-ecosystem.cjs", "bedrock-odyssey-skill-library.cjs", "bedrock-odyssey-bedrock-adapter.cjs", "bedrock-odyssey-skill-catalog.json", "bedrock-odyssey-observation-executor.cjs", "bedrock-odyssey-craft-workflow.cjs", "bedrock-odyssey-native-integration.cjs", "bedrock-stack-request-manager.cjs", "bedrock-inventory-ledger.cjs", "bedrock-gameplay-transaction-suite.cjs", "bedrock-container-sessions.cjs", "bedrock-container-open.cjs", "bedrock-survival-placement.cjs", "bedrock-recipe-catalog.cjs", "bedrock-first-person-scene.cjs",
         "prismarine-world-client.mjs", "bot-awareness.mjs",
     ):
         archive.write(runtime / entrypoint, entrypoint)
@@ -347,7 +347,7 @@ with ZipFile(zip_path, "w", ZIP_DEFLATED) as archive:
 with ZipFile(zip_path) as archive:
     required = {
         "android-xbox-auth-probe.cjs", "android-friend-world-join.cjs", "bedrock-gameplay-bridge.cjs", "bedrock-terrain-check.cjs",
-        "bedrock-skill-progression.cjs", "bedrock-skill-ecosystem.cjs", "bedrock-skill-coordinator.cjs", "bedrock-resource-progression.cjs", "bedrock-gameplay-transaction-suite.cjs", "bedrock-container-sessions.cjs", "bedrock-container-open.cjs", "bedrock-survival-placement.cjs", "bedrock-odyssey-native-integration.cjs", "bedrock-movement-recovery.cjs", "bedrock-local-path.cjs",
+        "bedrock-skill-progression.cjs", "bedrock-skill-ecosystem.cjs", "bedrock-skill-coordinator.cjs", "bedrock-resource-progression.cjs", "bedrock-gameplay-transaction-suite.cjs", "bedrock-container-sessions.cjs", "bedrock-container-open.cjs", "bedrock-survival-placement.cjs", "bedrock-odyssey-native-integration.cjs", "bedrock-odyssey-craft-workflow.cjs", "bedrock-movement-recovery.cjs", "bedrock-local-path.cjs",
         "runtime/bedrock/index.cjs",
         "runtime/bedrock/events/event-bus.cjs",
         "runtime/bedrock/adapters/packet-normalizer.cjs",
