@@ -23,6 +23,8 @@ MinePilot uses a shared action-time manager for basic gameplay actions. The defa
 
 The time manager retains bounded recent history and per-action count, within-target rate, average, p95 and acknowledgement averages. It does not shorten protocol safety windows or bypass inventory, reach, terrain, or server-confirmation checks.
 
+Manual movement receipts distinguish dispatch from verified movement. A dispatched joystick command includes the movement controller snapshot (input frame count, latest input, prediction state, and last authoritative position acknowledgement). The bridge upgrades the receipt to `server_confirmed` only when a normal authoritative Bedrock position update changes the player's position after dispatch. Rotation-only updates and reset/teleport re-anchors are not treated as movement success. If no authoritative position change is observed within five seconds, the receipt becomes `unconfirmed`; this does not automatically resend movement input.
+
 ## Acceptance target
 
 At least 95% of basic actions should finish within their target in controlled stable-network tests. Report local dispatch and server acknowledgement distributions separately. Multi-step goals are not constrained to three seconds total; each constituent basic action is.
