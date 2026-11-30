@@ -2931,6 +2931,7 @@ class BedrockGameplayBridge {
           (command.execute === true || command.args?.execute === true) ? {
         odysseyWorkflow: {
           status: typeof result.status === 'string' ? result.status : 'failed',
+          verified: result.status === 'completed' && result.verified === true,
           workflowId: typeof result.workflowId === 'string' ? result.workflowId : null,
           skillId: typeof result.skillId === 'string' ? result.skillId : command.skillId,
           resultItem: typeof result.resultItem === 'string' ? result.resultItem : null,
