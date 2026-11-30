@@ -149,6 +149,9 @@ public final class WorldSessionProvider extends ContentProvider {
                         result.putString("odyssey_workflow_status", workflowStatus);
                     if (workflowSkill.matches("[a-z][a-z0-9_]{2,47}"))
                         result.putString("odyssey_workflow_skill", workflowSkill);
+                    String workflowPhase = odysseyWorkflow.optString("phase", "crafting");
+                    if (workflowPhase.matches("[a-z_]{2,24}"))
+                        result.putString("odyssey_workflow_phase", workflowPhase);
                     if (workflowReason.matches("[a-z_]{1,96}"))
                         result.putString("odyssey_workflow_reason", workflowReason);
                     result.putInt("odyssey_workflow_step",
