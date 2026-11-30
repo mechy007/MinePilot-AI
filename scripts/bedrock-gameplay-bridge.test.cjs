@@ -75,6 +75,28 @@ test('manual move commands reach the active controller and release through the s
   bridge.stop();
 });
 
+test('nearby wood target discovery uses only fresh decoded log observations within reach', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client).start();
+  initialized(client, bridge);
+  bridge.terrain = {
+    blockObservation(dimension, x, y, z, maxAgeMs) {
+      assert.equal(dimension, 0);
+      assert.equal(maxAgeMs, 5000);
+      if (x === 9 && y === 64 && z === 10)
+        return { fresh: true, name: 'minecraft:oak_log' };
+      if (x === 8 && y === 64 && z === 10)
+        return { fresh: false, name: 'minecraft:birch_log' };
+      return { fresh: true, name: 'minecraft:stone' };
+    }
+  };
+  assert.deepEqual(bridge.findNearbyResourceTarget('wood'), { x: 9, y: 64, z: 10 });
+  assert.equal(bridge.findNearbyResourceTarget('stone'), null);
+  bridge.position = null;
+  assert.equal(bridge.findNearbyResourceTarget('wood'), null);
+  bridge.stop();
+});
+
 test('ODYSSEY native skill requests return a Bedrock compatibility preview without dispatching gameplay', () => {
   const client = new Client();
   const bridge = new BedrockGameplayBridge(client).start();
