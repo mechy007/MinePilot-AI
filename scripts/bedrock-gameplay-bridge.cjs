@@ -2367,7 +2367,9 @@ class BedrockGameplayBridge {
       return { status: 'rejected', reason: 'fresh_hotbar_inventory_required' };
     if (this.pendingHotbarSelection && this.clock() - this.pendingHotbarSelection.requestedAt <= 5000)
       return { status: 'rejected', reason: 'hotbar_selection_pending' };
-    const candidate = inventory.slots.find(item => item?.itemName === itemName && item.count > 0);
+    const candidate = inventory.slots.find(item => item?.itemName === itemName && item.count > 0 &&
+      Number.isInteger(item.networkId) && item.networkId > 0 &&
+      Number.isInteger(item.slot) && item.slot >= 0 && item.slot <= 8);
     if (!candidate) return { status: 'rejected', reason: 'requested_item_not_in_hotbar' };
     if (this.selectedHotbarSlot === candidate.slot && this.lastEquipmentNetworkId === candidate.networkId &&
         Number.isFinite(this.lastEquipmentAt) && this.clock() - this.lastEquipmentAt <= 10000)
