@@ -332,6 +332,20 @@ function planBedrockOdysseyDependencyWorkflow(world, skillId, args = {}) {
       goalCanComplete: true, reason: 'repeatable_root_executor_is_ready'
     };
   }
+  if (first.root && id === 'craft_wooden_pickaxe' &&
+      (inventoryCounts(inventory).get('minecraft:crafting_table') ?? 0) > 0 &&
+      world.hasOpenCraftingTable?.() !== true &&
+      typeof world.startCraftingTableSetup === 'function') {
+    return {
+      status: 'ready', canStart: true, strategy: 'dependency_graph',
+      dependencyAware: true, skillId: id, rootPlan,
+      steps: steps.map(step => ({ skillId: step.skillId, requiredCount: step.requiredCount,
+        status: step.status === 'satisfied' ? 'satisfied' : 'ready' })),
+      firstStep: { skillId: 'prepare_crafting_table_session', requiredCount: 1 },
+      goalCanComplete: false, goalBlocker: 'crafting_table_session_not_open',
+      reason: 'crafted_table_available_for_verified_placement_and_opening'
+    };
+  }
   if (first.root) return {
     status: 'blocked', canStart: false, strategy: 'dependency_graph',
     dependencyAware: true, skillId: id, rootPlan,
