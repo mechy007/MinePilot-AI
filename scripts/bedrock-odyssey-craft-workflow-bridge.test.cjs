@@ -73,7 +73,9 @@ test('explicit ODYSSEY crafting dispatch starts a recursive Bedrock workflow; pr
     serverAcknowledged: true, inventoryVerified: true
   };
   bridge.tickLearning();
-  assert.equal(calls.length, 2);
+  const afterFirstAck = bridge.snapshot();
+  assert.equal(calls.length, 2, JSON.stringify({ workflow: afterFirstAck.odysseyWorkflow,
+    crafting: afterFirstAck.crafting, learningRuntime: afterFirstAck.learningRuntime }));
   assert.equal(calls[1].args.resultItem, 'minecraft:crafting_table');
 
   bridge.pendingCraft = null;
