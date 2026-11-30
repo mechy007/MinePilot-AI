@@ -136,6 +136,57 @@ test('wood resource gather completes only after block change and authoritative i
   bridge.stop();
 });
 
+test('resource gather timeout and cancellation abort the server-side block-break intent', () => {
+  function fixture() {
+    let now = 1000;
+    let active = false;
+    const aborts = [];
+    const blockBreaker = {
+      start() { active = true; return { status: 'accepted' }; },
+      snapshot() { return { status: active ? 'in_progress' : 'idle', active }; },
+      abort(reason, options) {
+        aborts.push({ reason, options });
+        active = false;
+        return true;
+      }
+    };
+    const terrain = {
+      reset() {},
+      blockName() { return 'minecraft:oak_log'; },
+      kind() { return 'solid'; },
+      blockId() { return 7; }
+    };
+    const inventory = {
+      known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+      unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now, items: []
+    };
+    const bridge = new BedrockGameplayBridge(new Client(), {
+      clock: () => now, terrain, blockBreaker,
+      inventoryLedger: { playerInventory: () => inventory }
+    });
+    bridge.spawned = true;
+    bridge.position = { x: 8.5, y: 64, z: 8.5 };
+    bridge.dimension = 0;
+    bridge.positionUsable = () => true;
+    bridge.movement = { snapshot: () => ({ presenceActive: true, active: false }) };
+    const started = bridge.startResourceGather('wood_gathering', { x: 8, y: 64, z: 8 }, true);
+    assert.equal(started.status, 'accepted');
+    return { bridge, aborts, isBreakerActive: () => active };
+  }
+
+  const timedOut = fixture();
+  assert.equal(timedOut.bridge.finishResourceGather('incomplete', 'server_block_change_not_observed'), true);
+  assert.deepEqual(timedOut.aborts, [{ reason: 'server_block_change_not_observed', options: undefined }]);
+  assert.equal(timedOut.isBreakerActive(), false);
+  assert.equal(timedOut.bridge.lastResourceGather.status, 'incomplete');
+
+  const cancelled = fixture();
+  assert.equal(cancelled.bridge.cancelResourceGather('user_stop'), true);
+  assert.deepEqual(cancelled.aborts, [{ reason: 'user_stop', options: undefined }]);
+  assert.equal(cancelled.isBreakerActive(), false);
+  assert.equal(cancelled.bridge.lastResourceGather.status, 'stopped');
+});
+
 test('bridge installs its bounded block-break executor into the movement tick controller', () => {
   const client = new Client();
   let installed = null;
