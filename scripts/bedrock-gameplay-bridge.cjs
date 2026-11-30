@@ -1782,8 +1782,11 @@ class BedrockGameplayBridge {
         raw.skillId, { confirmed: raw.confirmed });
     }
     if (raw.action === 'learning_stop') {
-      cancelBedrockOdysseyCraftWorkflow(this, 'learning_user_stopped');
-      return stopLearningTask(this, 'learning_user_stopped');
+      const workflowStopped = cancelBedrockOdysseyCraftWorkflow(this, 'learning_user_stopped');
+      const learningResult = stopLearningTask(this, 'learning_user_stopped');
+      return workflowStopped
+        ? { status: 'accepted', reason: 'odyssey_crafting_workflow_cancelled' }
+        : learningResult;
     }
     if (raw.action === 'learning_autopilot_start') {
       return startLocalAutopilot(this, { confirmed: raw.confirmed });
