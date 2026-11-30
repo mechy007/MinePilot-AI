@@ -40,13 +40,19 @@ test('manual move commands reach the active controller and release through the s
   const client = new Client();
   let received = null;
   let releases = 0;
+  const placementCancels = [];
+  const survivalPlacement = {
+    cancel(reason) { placementCancels.push(reason); return true; },
+    close() {}
+  };
   const movement = {
     capability() { return 'unavailable'; },
     runManualHold(world, options) { received = { world, options }; return { status: 'accepted', reason: 'movement_controls_applied' }; },
     releaseManual() { releases++; return true; },
     stop() {}, stopPresence() {}, snapshot() { return { capability: 'ready' }; }
   };
-  const bridge = new BedrockGameplayBridge(client, { movement }).start();
+  const bridge = new BedrockGameplayBridge(client, { movement, survivalPlacement }).start();
+  bridge.runtimeExtensions = null;
   client.emit('start_game', start);
   client.emit('spawn');
   const result = bridge.execute({
@@ -58,11 +64,14 @@ test('manual move commands reach the active controller and release through the s
   assert.equal(received.world, bridge);
   assert.deepEqual(received.options, { mode: 'vector', ticks: 8, vector: { x: 0.4, y: 0.7 },
     jump: true, sprint: true, sneak: false });
+  assert.deepEqual(placementCancels, ['new_world_session', 'manual_control_preempted']);
+  assert.equal(bridge.skillCoordinator.snapshot().lease.owner, 'manual_control');
   const stopped = bridge.execute({
     version: 'minepilot.gameplay.v1', requestId: 'manual-release', action: 'manual_stop'
   });
   assert.equal(stopped.status, 'ok');
   assert.equal(releases, 1);
+  assert.equal(bridge.skillCoordinator.snapshot().lease, null);
   bridge.stop();
 });
 
@@ -83,6 +92,82 @@ test('ODYSSEY native skill requests return a Bedrock compatibility preview witho
   assert.equal(result.dispatchAllowed, false);
   assert.equal(client.sent.length, beforePackets, 'preview must not send Minecraft gameplay packets');
   bridge.stop();
+});
+
+test('Bedrock gameplay bridge routes confirmed food and container transaction primitives to the verifier', () => {
+  const client = new Client();
+  const calls = [];
+  const gameplayTransactions = {
+    startTransfer(...args) {
+      calls.push({ kind: 'transfer', args });
+      return { status: 'accepted', reason: 'transfer_queued', requestId: args[0] };
+    },
+    startConsumeFood(...args) {
+      calls.push({ kind: 'consume', args });
+      return { status: 'accepted', reason: 'consume_queued', requestId: args[0] };
+    },
+    observeInventory() { return false; },
+    observeVitals() { return false; },
+    snapshot() { return { pending: null, last: { status: 'idle' } }; },
+    close() {}
+  };
+  const bridge = new BedrockGameplayBridge(client, { gameplayTransactions }).start();
+  const transfer = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'container-transfer', action: 'odyssey_execute',
+    primitive: 'transferItems', confirmed: true,
+    args: { sourceAddress: { window_id: 0, container: { container_id: 'hotbar_and_inventory' }, slot: 9 },
+      destinationAddress: { window_id: 2, container: { container_id: 'container', dynamic_container_id: 7 }, slot: 3 },
+      count: 4 }
+  });
+  const eat = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'consume-food', action: 'odyssey_execute',
+    primitive: 'consumeFood', confirmed: true,
+    args: { sourceAddress: { window_id: 0, container: { container_id: 'hotbar_and_inventory' }, slot: 0 } }
+  });
+  assert.equal(transfer.status, 'accepted');
+  assert.equal(eat.status, 'accepted');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].kind, 'transfer');
+  assert.equal(calls[0].args[0], 'container-transfer');
+  assert.deepEqual(calls[0].args[2], {
+    window_id: 2, container: { container_id: 'container', dynamic_container_id: 7 }, slot: 3
+  });
+  assert.equal(calls[0].args[3], 4);
+  assert.equal(calls[0].args[4], true);
+  assert.equal(calls[1].kind, 'consume');
+  assert.equal(calls[1].args[0], 'consume-food');
+  assert.equal(calls[1].args[2], true);
+  const unconfirmed = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'no-confirm', action: 'odyssey_execute',
+    primitive: 'consumeFood', confirmed: false, args: {}
+  });
+  assert.equal(unconfirmed.reason, 'confirmation_required');
+  assert.equal(calls.length, 2);
+  bridge.stop();
+});
+
+test('Bedrock bridge trusts server container open/close events and clears them on dimension change', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client).start();
+  initialized(client, bridge);
+  const chest = { window_id: 2, container: { container_id: 'container' }, slot: 0 };
+  assert.equal(bridge.containerSessions.isAddressOpen(chest, { dimension: 0 }), false);
+  client.emit('container_open', {
+    window_id: 2, window_type: 0, position: { x: 12, y: 64, z: 12 }, target_entity_id: 0n
+  });
+  assert.equal(bridge.snapshot().containerSessions.openCount, 1);
+  assert.equal(bridge.containerSessions.isAddressOpen(chest, { dimension: 0 }), true);
+  client.emit('container_close', { window_id: 2, window_type: 0, server_initiated_close: true });
+  assert.equal(bridge.containerSessions.isAddressOpen(chest, { dimension: 0 }), false);
+  client.emit('container_open', {
+    window_id: 3, window_type: 0, position: { x: 12, y: 64, z: 12 }, target_entity_id: 0n
+  });
+  client.emit('change_dimension', { dimension: 1 });
+  assert.equal(bridge.snapshot().containerSessions.dimension, 1);
+  assert.equal(bridge.snapshot().containerSessions.openCount, 0);
+  bridge.stop();
+  assert.equal(client.listenerCount('container_open'), 0);
+  assert.equal(client.listenerCount('container_close'), 0);
 });
 
 test('rotation-only MovePlayer packets never rewrite position or clear movement prediction', () => {

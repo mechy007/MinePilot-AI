@@ -127,8 +127,8 @@ const FAMILY_CONTRACTS = Object.freeze({
 });
 
 const HARD_BLOCKED_CAPABILITIES = new Set([
-  'block_placement', 'breed_animals', 'bucket_use', 'collect_resources', 'combat',
-  'container_transfer', 'cook', 'craft', 'equip_items', 'farming', 'fishing',
+  'breed_animals', 'bucket_use', 'collect_resources', 'combat',
+  'cook', 'craft', 'equip_items', 'farming', 'fishing',
   'shear_animals', 'smelt', 'vehicle_control'
 ]);
 

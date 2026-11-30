@@ -90,8 +90,16 @@ public final class SkillsScreen {
         section(context, body, "Guarded experimental interactions");
         skill(context, body, "Inventory and observed resources", "LEVEL 2 · GATED", MinePilotTheme.WARNING,
                 "Requires fresh server inventory and entity observations. Drop retrieval is observation-led and only completes after an authoritative inventory change.");
-        skill(context, body, "Mining, crafting and block placement", "LEVEL 2 · GATED", MinePilotTheme.WARNING,
-                "Single-target transactions remain experimental: confirmation, permissions, bounded actions and server-confirmed postconditions are required. Bulk building and farming remain unavailable.");
+        skill(context, body, "Mining and crafting", "LEVEL 2 · GATED", MinePilotTheme.WARNING,
+                "Mining and the existing 2×2 recipe path are experimental. Crafting-table 3×3, furnace and multi-step workflows still require dedicated executors.");
+        workflowSkill(context, body, actions, "open_container", "Open a chest or furnace",
+                "Uses Bedrock block-use on a known nearby container block and waits for the authenticated server ContainerOpen event before allowing inventory transfers.");
+        workflowSkill(context, body, actions, "transfer_container_items", "Transfer items to or from an open container",
+                "Requires a server-open window, fresh full container and player inventory snapshots, server stack IDs, an acknowledged Bedrock stack request, and newer source and destination slot revisions.");
+        workflowSkill(context, body, actions, "survival_place_block", "Place one block in survival",
+                "Uses the Bedrock item-use transaction. Requires a known air target, a full solid support block, the held block in a fresh server inventory snapshot, and verifies both the placed block and item decrement.");
+        workflowSkill(context, body, actions, "eat_food", "Eat one food item",
+                "Consumes one allowlisted food from a chosen player inventory slot only when server hunger is below full. Requires a matching stack response, inventory decrement and fresh hunger increase.");
         renderOdysseySkills(context, body, actions);
     }
 

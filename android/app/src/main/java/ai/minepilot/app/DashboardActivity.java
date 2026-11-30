@@ -799,12 +799,275 @@ public final class DashboardActivity extends Activity {
                 .show();
     }
 
+    private void showContainerTransferDialog() {
+        if (!restoreActiveWorldSession()) {
+            Toast.makeText(this, "Join your Bedrock world before transferring items.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.widget.EditText window = new android.widget.EditText(this);
+        window.setSingleLine(true);
+        window.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        window.setHint("Server-open window ID (1–127)");
+        android.widget.Spinner containerType = new android.widget.Spinner(this);
+        String[] containerTypes = new String[]{"container", "barrel", "shulker",
+                "furnace_ingredient", "furnace_fuel", "furnace_output"};
+        containerType.setAdapter(new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, containerTypes));
+        android.widget.EditText containerSlot = new android.widget.EditText(this);
+        containerSlot.setSingleLine(true);
+        containerSlot.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        containerSlot.setHint("Container slot (0–255)");
+        android.widget.EditText playerSlot = new android.widget.EditText(this);
+        playerSlot.setSingleLine(true);
+        playerSlot.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        playerSlot.setHint("Player inventory slot (0–35)");
+        android.widget.EditText count = new android.widget.EditText(this);
+        count.setSingleLine(true);
+        count.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        count.setText("1");
+        count.setHint("Count (1–255)");
+        android.widget.Spinner direction = new android.widget.Spinner(this);
+        String[] directions = new String[]{"Container → Player", "Player → Container"};
+        direction.setAdapter(new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, directions));
+        android.widget.LinearLayout panel = new android.widget.LinearLayout(this);
+        panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = Math.round(14 * getResources().getDisplayMetrics().density);
+        panel.setPadding(pad, pad, pad, pad);
+        panel.addView(window);
+        panel.addView(containerType);
+        panel.addView(containerSlot);
+        panel.addView(playerSlot);
+        panel.addView(count);
+        panel.addView(direction);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Transfer items")
+                .setMessage("First open the chest or furnace from Skills and use the window ID shown in World Status. Transfers are allowed only through a server-open window and complete only after the server acknowledges the request and both source and destination slots update.")
+                .setView(panel)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Confirm transfer", (dialog, which) -> {
+                    try {
+                        int windowId = Integer.parseInt(window.getText().toString().trim());
+                        int remoteSlot = Integer.parseInt(containerSlot.getText().toString().trim());
+                        int inventorySlot = Integer.parseInt(playerSlot.getText().toString().trim());
+                        int transferCount = Integer.parseInt(count.getText().toString().trim());
+                        if (windowId < 1 || windowId > 127 || remoteSlot < 0 || remoteSlot > 255 ||
+                                inventorySlot < 0 || inventorySlot > 35 || transferCount < 1 ||
+                                transferCount > 255) throw new NumberFormatException();
+                        String remoteContainer = containerTypes[containerType.getSelectedItemPosition()];
+                        boolean toPlayer = direction.getSelectedItemPosition() == 0;
+                        Bundle args = new Bundle();
+                        args.putString("source_container", toPlayer ? remoteContainer : "hotbar_and_inventory");
+                        args.putInt("source_window", toPlayer ? windowId : 0);
+                        args.putInt("source_slot", toPlayer ? remoteSlot : inventorySlot);
+                        args.putInt("destination_window", toPlayer ? 0 : windowId);
+                        args.putString("destination_container", toPlayer ? "hotbar_and_inventory" : remoteContainer);
+                        args.putInt("destination_slot", toPlayer ? inventorySlot : remoteSlot);
+                        args.putInt("transfer_count", transferCount);
+                        requestOdysseyPrimitive("transferItems", args);
+                    } catch (NumberFormatException invalid) {
+                        showStatus("Check window ID, slots and count. Use an open window and valid slot numbers.");
+                    }
+                })
+                .show();
+    }
+
+    private void showOpenContainerDialog() {
+        if (!restoreActiveWorldSession()) {
+            Toast.makeText(this, "Join your Bedrock world before opening a container.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.widget.EditText coordinates = new android.widget.EditText(this);
+        coordinates.setSingleLine(true);
+        coordinates.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        coordinates.setHint("Container block coordinates: x,y,z");
+        android.widget.Spinner face = new android.widget.Spinner(this);
+        String[] faces = new String[]{"Down", "Up", "North", "South", "West", "East"};
+        face.setAdapter(new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, faces));
+        face.setSelection(1);
+        android.widget.LinearLayout panel = new android.widget.LinearLayout(this);
+        panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = Math.round(14 * getResources().getDisplayMetrics().density);
+        panel.setPadding(pad, pad, pad, pad);
+        panel.addView(coordinates);
+        panel.addView(face);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Open chest, barrel or furnace")
+                .setMessage("Enter the coordinates of a nearby, already observed container block. MinePilot sends one Bedrock block-use transaction and waits for the server to open that exact container before allowing transfers.")
+                .setView(panel)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Open container", (dialog, which) -> {
+                    String[] parts = coordinates.getText().toString().trim().split(",", -1);
+                    if (parts.length != 3) {
+                        showStatus("Enter coordinates as x,y,z.");
+                        return;
+                    }
+                    try {
+                        int x = Integer.parseInt(parts[0].trim());
+                        int y = Integer.parseInt(parts[1].trim());
+                        int z = Integer.parseInt(parts[2].trim());
+                        if (Math.abs((long)x) > 30000000 || Math.abs((long)z) > 30000000 ||
+                                y < -64 || y > 319) throw new NumberFormatException();
+                        Bundle args = new Bundle();
+                        args.putString("block_position", x + "," + y + "," + z);
+                        args.putInt("face", face.getSelectedItemPosition());
+                        requestOdysseyPrimitive("openContainer", args);
+                    } catch (NumberFormatException invalid) {
+                        showStatus("Coordinates are outside valid Bedrock build bounds.");
+                    }
+                })
+                .show();
+    }
+
+    private void showSurvivalPlacementDialog() {
+        if (!restoreActiveWorldSession()) {
+            Toast.makeText(this, "Join your Bedrock world before placing blocks.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.widget.EditText support = new android.widget.EditText(this);
+        support.setSingleLine(true);
+        support.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        support.setHint("Support block coordinates: x,y,z");
+        android.widget.Spinner face = new android.widget.Spinner(this);
+        String[] faces = new String[]{"Down", "Up", "North", "South", "West", "East"};
+        face.setAdapter(new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, faces));
+        face.setSelection(1);
+        android.widget.LinearLayout panel = new android.widget.LinearLayout(this);
+        panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = Math.round(14 * getResources().getDisplayMetrics().density);
+        panel.setPadding(pad, pad, pad, pad);
+        panel.addView(support);
+        panel.addView(face);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Place one block in survival")
+                .setMessage("Enter a nearby, already observed solid support block. The selected face determines the adjacent air cell. MinePilot will use your server-confirmed held block and stop unless the server confirms both the block change and inventory decrease.")
+                .setView(panel)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Place one block", (dialog, which) -> {
+                    String[] parts = support.getText().toString().trim().split(",", -1);
+                    if (parts.length != 3) {
+                        showStatus("Enter coordinates as x,y,z.");
+                        return;
+                    }
+                    try {
+                        int x = Integer.parseInt(parts[0].trim());
+                        int y = Integer.parseInt(parts[1].trim());
+                        int z = Integer.parseInt(parts[2].trim());
+                        if (Math.abs((long)x) > 30000000 || Math.abs((long)z) > 30000000 ||
+                                y < -64 || y > 319) throw new NumberFormatException();
+                        Bundle args = new Bundle();
+                        args.putString("support_position", x + "," + y + "," + z);
+                        args.putInt("face", face.getSelectedItemPosition());
+                        requestOdysseyPrimitive("placeBlockSurvival", args);
+                    } catch (NumberFormatException invalid) {
+                        showStatus("Coordinates are outside valid Bedrock build bounds.");
+                    }
+                })
+                .show();
+    }
+
+    private void showEatFoodDialog() {
+        if (!restoreActiveWorldSession()) {
+            Toast.makeText(this, "Join your Bedrock world before using food.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.widget.EditText slot = new android.widget.EditText(this);
+        slot.setSingleLine(true);
+        slot.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        slot.setHint("Player inventory slot (0–35)");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Eat one food item")
+                .setMessage("Enter the inventory slot containing food. MinePilot checks the item against a safe food list, requires fresh server hunger below full, consumes exactly one, and verifies the inventory and hunger change.")
+                .setView(slot)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Eat one", (dialog, which) -> {
+                    try {
+                        int index = Integer.parseInt(slot.getText().toString().trim());
+                        if (index < 0 || index > 35) throw new NumberFormatException();
+                        Bundle args = new Bundle();
+                        args.putString("source_container", "hotbar_and_inventory");
+                        args.putInt("source_window", 0);
+                        args.putInt("source_slot", index);
+                        requestOdysseyPrimitive("consumeFood", args);
+                    } catch (NumberFormatException invalid) {
+                        showStatus("Enter a player inventory slot from 0 to 35.");
+                    }
+                })
+                .show();
+    }
+
+    private void requestOdysseyPrimitive(String primitive, Bundle arguments) {
+        String session = worldSessionId;
+        if (session.isEmpty()) {
+            showStatus("Join your Bedrock world before sending gameplay actions.");
+            return;
+        }
+        Bundle extras = new Bundle();
+        extras.putString("action", "odyssey_execute");
+        extras.putString("primitive", primitive);
+        extras.putBoolean("confirmed", true);
+        if (arguments != null) extras.putAll(arguments);
+        int generation = worldViewGeneration;
+        worldReader.execute(() -> {
+            org.json.JSONObject sent = new org.json.JSONObject();
+            try {
+                sent.put("action", "odyssey_execute").put("primitive", primitive)
+                        .put("confirmed", true);
+                if (arguments != null) {
+                    for (String key : arguments.keySet()) {
+                        Object value = arguments.get(key);
+                        sent.put(key, value == null ? org.json.JSONObject.NULL : value);
+                    }
+                }
+            } catch (org.json.JSONException ignored) {}
+            RuntimeLog.record(this, "app_command_sent", sent);
+            Bundle receipt = worldRequest("gameplay", session, extras);
+            boolean accepted = receipt != null && receipt.getBoolean("accepted");
+            org.json.JSONObject outcome = new org.json.JSONObject();
+            try {
+                outcome.put("action", "odyssey_execute").put("primitive", primitive)
+                        .put("status", accepted ? "accepted" : "rejected")
+                        .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
+                                : receipt.getString("reason", "unspecified"));
+            } catch (org.json.JSONException ignored) {}
+            RuntimeLog.record(this, accepted ? "app_command_accepted" : "app_command_rejected", outcome);
+            runOnUiThread(() -> {
+                if (generation != worldViewGeneration || !dashboardVisible) return;
+                showStatus(accepted
+                        ? "Bedrock action queued. Completion requires server-confirmed results."
+                        : "Bedrock action could not be queued for this session.");
+            });
+        });
+    }
+
     private void showSkillWorkflowConfirmation(String skillId) {
-        if (worldSessionId.isEmpty()) {
+        if (worldSessionId.isEmpty() && !restoreActiveWorldSession()) {
             Toast.makeText(this, "Join your Bedrock world before starting a mission.", Toast.LENGTH_LONG).show();
             return;
         }
+        if ("open_container".equals(skillId)) {
+            showOpenContainerDialog();
+            return;
+        }
+        if ("transfer_container_items".equals(skillId)) {
+            showContainerTransferDialog();
+            return;
+        }
+        if ("survival_place_block".equals(skillId)) {
+            showSurvivalPlacementDialog();
+            return;
+        }
+        if ("eat_food".equals(skillId)) {
+            showEatFoodDialog();
+            return;
+        }
         if (skillId.startsWith("odyssey_")) {
+            if (!restoreActiveWorldSession()) {
+                Toast.makeText(this, "Join your Bedrock world before previewing skills.", Toast.LENGTH_LONG).show();
+                return;
+            }
             String displayName = skillId.substring("odyssey_".length()).replace('_', ' ');
             new android.app.AlertDialog.Builder(this)
                     .setTitle("Bedrock compatibility · " + displayName)
@@ -1348,6 +1611,7 @@ public final class DashboardActivity extends Activity {
         String odysseyPreviewStatus = current.getString("last_odyssey_preview_status", "");
         String odysseyPreviewBand = current.getString("last_odyssey_preview_band", "");
         String odysseyPreviewGaps = current.getString("last_odyssey_preview_gaps", "");
+        String[] openContainerDescriptions = current.getStringArray("container_open_descriptions");
         String task = current.getString("gameplay_task", "");
         String taskState = current.getString("gameplay_task_state", "");
         String movementOwner = current.getString("movement_owner", "");
@@ -1514,7 +1778,12 @@ public final class DashboardActivity extends Activity {
                             + " · Runtime: " + current.getString("last_command_execution_stage", "awaiting receipt").replace('_', ' ')
                             + " · Dispatch accepted: " + current.getBoolean("last_command_dispatch_accepted", false)
                             + (current.getString("last_command_server_confirmation", "").isEmpty() ? "" :
-                                " · Server: " + current.getString("last_command_server_confirmation").replace('_', ' ')))
+                                " · Server: " + current.getString("last_command_server_confirmation").replace('_', ' '))
+                            + (current.getBoolean("last_command_postcondition_verified", false)
+                                ? " · Postcondition: verified" : ""))
+                        + (openContainerDescriptions == null || openContainerDescriptions.length == 0
+                            ? "\nServer-open containers: none"
+                            : "\nServer-open containers: " + String.join(" · ", openContainerDescriptions))
                         + (odysseyPreviewSkill.isEmpty() ? "" : "\nODYSSEY preview: "
                             + odysseyPreviewSkill.replace("odyssey_", "").replace('_', ' ')
                             + " · " + odysseyPreviewStatus.replace('_', ' ')

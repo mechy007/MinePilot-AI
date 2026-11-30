@@ -140,6 +140,34 @@ public final class WorldSessionProvider extends ContentProvider {
                         gameplay.optBoolean("blockNetworkIdsAreHashes", false));
                 result.putInt("server_custom_block_properties",
                         Math.max(0, Math.min(1024, gameplay.optInt("serverCustomBlockPropertiesCount", 0))));
+                JSONObject containerSessions = gameplay.optJSONObject("containerSessions");
+                if (containerSessions != null) {
+                    result.putInt("container_open_count",
+                            Math.max(0, Math.min(16, containerSessions.optInt("openCount", 0))));
+                    org.json.JSONArray openContainers = containerSessions.optJSONArray("open");
+                    if (openContainers != null) {
+                        java.util.ArrayList<String> windows = new java.util.ArrayList<>();
+                        java.util.ArrayList<String> descriptions = new java.util.ArrayList<>();
+                        for (int i = 0; i < Math.min(8, openContainers.length()); i++) {
+                            JSONObject container = openContainers.optJSONObject(i);
+                            if (container == null) continue;
+                            int windowId = container.optInt("windowId", -1);
+                            int type = container.optInt("type", -1);
+                            JSONObject position = container.optJSONObject("position");
+                            if (windowId < 1 || windowId > 127 || type < 0 || type > 38 ||
+                                    position == null) continue;
+                            int x = position.optInt("x", Integer.MIN_VALUE);
+                            int y = position.optInt("y", Integer.MIN_VALUE);
+                            int z = position.optInt("z", Integer.MIN_VALUE);
+                            if (Math.abs((long)x) > 30000000 || Math.abs((long)z) > 30000000 ||
+                                    y < -256 || y > 512) continue;
+                            windows.add(Integer.toString(windowId));
+                            descriptions.add(windowId + ":" + type + ":" + x + "," + y + "," + z);
+                        }
+                        result.putStringArray("container_open_windows", windows.toArray(new String[0]));
+                        result.putStringArray("container_open_descriptions", descriptions.toArray(new String[0]));
+                    }
+                }
                 JSONObject agent = gameplay.optJSONObject("gameplayAgent");
                 if (agent != null) {
                     result.putBoolean("agent_active", agent.optBoolean("active",false));
@@ -806,7 +834,7 @@ public final class WorldSessionProvider extends ContentProvider {
                         result.putString("last_command_result", observedText);
                         result.putBoolean("last_command_read_only", command.optBoolean("readOnly", false));
                     }
-                    if (primitive.matches("goto|exploreUntil|mineBlock|equipAxe|equipHoe|equipPickaxe|equipSword|craftRecipe")) {
+                    if (primitive.matches("goto|exploreUntil|mineBlock|equipAxe|equipHoe|equipPickaxe|equipSword|craftRecipe|openContainer|transferItems|consumeFood|placeBlockSurvival")) {
                         result.putString("last_command_primitive", primitive);
                         result.putBoolean("last_command_dispatch_accepted", command.optBoolean("dispatchAccepted", false));
                         result.putBoolean("last_command_awaiting_server_confirmation",
@@ -822,6 +850,18 @@ public final class WorldSessionProvider extends ContentProvider {
                         int selectedSlot = command.optInt("selectedSlot", -1);
                         if (selectedSlot >= 0 && selectedSlot <= 8)
                             result.putInt("last_command_selected_slot", selectedSlot);
+                    }
+                    JSONObject gameplayPostcondition = command.optJSONObject("gameplayPostcondition");
+                    if (gameplayPostcondition != null) {
+                        result.putBoolean("last_command_postcondition_verified",
+                                gameplayPostcondition.optBoolean("postconditionVerified", false));
+                        String kind = gameplayPostcondition.optString("kind", "");
+                        if (kind.matches("[a-z_]{1,32}"))
+                            result.putString("last_command_gameplay_kind", kind);
+                        if (gameplayPostcondition.optBoolean("serverBlockVerified", false))
+                            result.putBoolean("last_command_block_verified", true);
+                        if (gameplayPostcondition.optBoolean("serverInventoryVerified", false))
+                            result.putBoolean("last_command_inventory_verified", true);
                     }
                     JSONObject odysseyPreview = command.optJSONObject("odysseyPreview");
                     if (odysseyPreview != null) {
@@ -1042,6 +1082,79 @@ public final class WorldSessionProvider extends ContentProvider {
                         if (!recipeId.matches("[a-zA-Z0-9_.:/-]{1,128}")) return;
                         args.put("recipeId", recipeId);
                     }
+                } else if ("openContainer".equals(primitive)) {
+                    String source = extras.getString("block_position", "").trim();
+                    String[] coordinates = source.split(",", -1);
+                    if (coordinates.length != 3) return;
+                    int x, y, z;
+                    try {
+                        x = Integer.parseInt(coordinates[0].trim());
+                        y = Integer.parseInt(coordinates[1].trim());
+                        z = Integer.parseInt(coordinates[2].trim());
+                    } catch (NumberFormatException invalid) { return; }
+                    if (Math.abs((long) x) > 30000000 || Math.abs((long) z) > 30000000 ||
+                            y < -64 || y > 319) return;
+                    int face = extras.getInt("face", 1);
+                    if (face < 0 || face > 5) return;
+                    args.put("position", new JSONObject().put("x", x).put("y", y).put("z", z))
+                            .put("face", face);
+                } else if ("transferItems".equals(primitive)) {
+                    String[] containerFields = new String[]{"source_container", "destination_container"};
+                    String[] windowFields = new String[]{"source_window", "destination_window"};
+                    String[] dynamicFields = new String[]{"source_dynamic_container", "destination_dynamic_container"};
+                    String[] slotFields = new String[]{"source_slot", "destination_slot"};
+                    JSONObject[] addresses = new JSONObject[2];
+                    java.util.Set<String> allowedContainers = new java.util.HashSet<>(java.util.Arrays.asList(
+                            "hotbar_and_inventory", "inventory", "container", "barrel", "shulker",
+                            "furnace_ingredient", "furnace_fuel", "furnace_output",
+                            "blast_furnace_ingredient", "smoker_ingredient", "armor", "offhand"));
+                    for (int i = 0; i < 2; i++) {
+                        String containerId = extras.getString(containerFields[i], "").trim();
+                        int windowId = extras.getInt(windowFields[i], i == 0 ? 0 : 1);
+                        int dynamicId = extras.getInt(dynamicFields[i], -1);
+                        int slot = extras.getInt(slotFields[i], -1);
+                        boolean playerContainer = "hotbar_and_inventory".equals(containerId) ||
+                                "inventory".equals(containerId) || "armor".equals(containerId) ||
+                                "offhand".equals(containerId);
+                        if (!allowedContainers.contains(containerId) ||
+                                windowId < 0 || windowId > 127 || slot < 0 || slot > 255 ||
+                                (windowId == 0 && !playerContainer) ||
+                                (windowId > 0 && playerContainer) ||
+                                (dynamicId != -1 && (dynamicId < 0 || dynamicId > 255))) return;
+                        JSONObject container = new JSONObject().put("container_id", containerId);
+                        if (dynamicId >= 0) container.put("dynamic_container_id", dynamicId);
+                        addresses[i] = new JSONObject().put("window_id", windowId)
+                                .put("container", container).put("slot", slot);
+                    }
+                    int count = extras.getInt("transfer_count", 1);
+                    if (count < 1 || count > 255) return;
+                    args.put("sourceAddress", addresses[0])
+                            .put("destinationAddress", addresses[1]).put("count", count);
+                } else if ("consumeFood".equals(primitive)) {
+                    String containerId = extras.getString("source_container", "hotbar_and_inventory").trim();
+                    int windowId = extras.getInt("source_window", 0);
+                    int slot = extras.getInt("source_slot", -1);
+                    if (!("hotbar_and_inventory".equals(containerId) || "inventory".equals(containerId)) ||
+                            windowId != 0 || slot < 0 || slot > 35) return;
+                    args.put("sourceAddress", new JSONObject().put("window_id", windowId)
+                            .put("container", new JSONObject().put("container_id", containerId))
+                            .put("slot", slot));
+                } else if ("placeBlockSurvival".equals(primitive) || "placeItem".equals(primitive)) {
+                    String source = extras.getString("support_position", "").trim();
+                    String[] coordinates = source.split(",", -1);
+                    if (coordinates.length != 3) return;
+                    int x, y, z;
+                    try {
+                        x = Integer.parseInt(coordinates[0].trim());
+                        y = Integer.parseInt(coordinates[1].trim());
+                        z = Integer.parseInt(coordinates[2].trim());
+                    } catch (NumberFormatException invalid) { return; }
+                    if (Math.abs((long) x) > 30000000 || Math.abs((long) z) > 30000000 ||
+                            y < -64 || y > 319) return;
+                    int face = extras.getInt("face", -1);
+                    if (face < 0 || face > 5) return;
+                    args.put("supportPosition", new JSONObject().put("x", x).put("y", y).put("z", z))
+                            .put("face", face);
                 } else if ("placeBlock".equals(primitive)) {
                     String source = extras.getString("block_position", "").trim();
                     String[] coordinates = source.split(",", -1);
@@ -1061,7 +1174,9 @@ public final class WorldSessionProvider extends ContentProvider {
                 } else if (!"exploreUntil".equals(primitive) && !"equipAxe".equals(primitive) &&
                         !"equipHoe".equals(primitive) && !"equipPickaxe".equals(primitive) &&
                         !"equipSword".equals(primitive) && !"mineBlock".equals(primitive) &&
-                        !"placeBlock".equals(primitive) && !"craftRecipe".equals(primitive)) {
+                        !"placeBlock".equals(primitive) && !"placeBlockSurvival".equals(primitive) && !"placeItem".equals(primitive) &&
+                        !"craftRecipe".equals(primitive) && !"transferItems".equals(primitive) &&
+                        !"consumeFood".equals(primitive) && !"openContainer".equals(primitive)) {
                     return;
                 }
                 command.put("primitive", primitive).put("args", args).put("confirmed", true);

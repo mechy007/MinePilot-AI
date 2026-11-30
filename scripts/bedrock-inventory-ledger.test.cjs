@@ -90,6 +90,14 @@ test('container snapshots are isolated by window and dynamic container ID', () =
   assert.equal(ledger.observeContent(full([item(8, 4, 11)], 1, otherChest)), true);
   assert.equal(ledger.getSlot({ window_id: 1, container: chest, slot: 0 }).item.networkId, 5);
   assert.equal(ledger.getSlot({ window_id: 1, container: otherChest, slot: 0 }).item.networkId, 8);
+  const snapshot = ledger.containerSnapshot({ window_id: 1, container: chest });
+  assert.equal(snapshot.known, true);
+  assert.equal(snapshot.fresh, true);
+  assert.equal(snapshot.slotCount, 1);
+  assert.equal(snapshot.slots[0].itemName, null);
+  assert.equal(snapshot.slots[0].stackId, 10);
+  assert.equal(ledger.containerSnapshot({ window_id: 1,
+    container: { container_id: 'container', dynamic_container_id: 99 } }).known, false);
   assert.equal(ledger.observeSlot({ window_id: 1, slot: 0, item: item(9, 1, 12) }), false,
     'container-less slot delta is rejected when its window is ambiguous');
   assert.equal(ledger.observeSlot({ window_id: 1, container: chest, slot: 0, item: item(9, 1, 12) }), true);

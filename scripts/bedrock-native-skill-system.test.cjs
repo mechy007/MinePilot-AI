@@ -10,6 +10,8 @@ function fixture() {
   const world = {
     closed: false, spawned: true, position: { x: 8.5, y: 64, z: 10.5 }, dimension: 0,
     positionUsable: () => true, commandsEnabled: true, permissionLevel: 'operator',
+    playerGameMode: 'survival', itemStackNetManager: true,
+    survivalPlacement: { start() { return { status: 'accepted' }; } },
     lastServerPositionAt: 1000, receivedChunks: new Map([['0:0:0', 1000]]),
     terrain: {
       snapshot: () => ({ decodedSections: 1, registryEntries: 3 }),
@@ -63,7 +65,11 @@ test('catalog is explicitly Bedrock-native and never advertises Java runtime exe
   assert.equal(disconnected.progression.liveWorldConnected, false);
   assert.equal(disconnected.progression.navigationReady, false);
   assert.equal(catalog.roadmap.find(skill => skill.id === 'craft_items').status, 'partial');
-  assert.ok(catalog.roadmap.filter(skill => skill.id !== 'craft_items').every(skill => skill.status === 'unsupported'));
+  const partialRoadmap = new Set(['container_open', 'container_transfer', 'eat_food', 'place_blocks', 'smelt_cook']);
+  assert.ok(catalog.roadmap.filter(skill => partialRoadmap.has(skill.id))
+    .every(skill => skill.status === 'partial'));
+  assert.ok(catalog.roadmap.filter(skill => skill.id !== 'craft_items' && !partialRoadmap.has(skill.id))
+    .every(skill => skill.status === 'unsupported'));
 });
 
 test('world and inventory inspection require live Bedrock evidence', () => {
@@ -124,18 +130,29 @@ test('read-only and experimental skills cannot be routed through composite task 
 });
 
 
-test('single-block placement is visible only with fresh world and Bedrock operator command permission', () => {
+test('single-block placement uses the dedicated Bedrock survival ItemUse executor', () => {
   const { world, manifest } = fixture();
   const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS
     .find(item => item.id === 'place_single_block');
+  world.playerGameMode = 'survival';
+  world.itemStackNetManager = true;
+  world.survivalPlacement = { start() { return { status: 'accepted' }; } };
   assert.equal(evaluateBedrockSkill(definition, world, manifest).status, 'manual_experimental');
   world.permissionLevel = 'member';
-  assert.equal(evaluateBedrockSkill(definition, world, manifest).reason,
-    'bedrock_operator_command_permission_required');
-  world.permissionLevel = 'operator';
   world.commandsEnabled = false;
-  assert.equal(evaluateBedrockSkill(definition, world, manifest).status, 'blocked');
-  world.commandsEnabled = true;
+  assert.equal(evaluateBedrockSkill(definition, world, manifest).status, 'manual_experimental',
+    'survival item-use placement must not depend on operator commands');
+  world.playerGameMode = 'creative';
+  assert.equal(evaluateBedrockSkill(definition, world, manifest).reason, 'survival_game_mode_required');
+  world.playerGameMode = 'survival';
+  world.itemStackNetManager = false;
+  assert.equal(evaluateBedrockSkill(definition, world, manifest).reason,
+    'server_authoritative_inventory_not_negotiated');
+  world.itemStackNetManager = true;
+  world.survivalPlacement = null;
+  assert.equal(evaluateBedrockSkill(definition, world, manifest).reason,
+    'survival_placement_executor_unavailable');
+  world.survivalPlacement = { start() { return { status: 'accepted' }; } };
   world.positionUsable = () => false;
   assert.equal(evaluateBedrockSkill(definition, world, manifest).reason,
     'fresh_server_position_required');

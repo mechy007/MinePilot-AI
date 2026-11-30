@@ -21,7 +21,7 @@ const PRIMITIVES = Object.freeze({
   equipSword: { capability: 'hotbar_selection', action: 'select_hotbar_sword', mode: 'bounded', executor: 'odyssey_execute' },
   feedAnimals: { capability: 'breed_animals', action: 'feed_animals', mode: 'unsupported' },
   killMob: { capability: 'combat', action: 'attack_entity', mode: 'unsupported' },
-  placeItem: { capability: 'block_placement', action: 'place_block', mode: 'unsupported' },
+  placeItem: { capability: 'block_placement', action: 'place_survival_block', mode: 'bounded', executor: 'odyssey_execute' },
   plantSeeds: { capability: 'farming', action: 'plant_seeds', mode: 'unsupported' }
 });
 

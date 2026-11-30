@@ -15,7 +15,7 @@ const { buildBedrockSkillEcosystem, tickBedrockSkillWorkflow, skillWorkflowSnaps
 const TYPES=Object.freeze([
   'observe_world','world_memory','recognize_hostiles','explore',
   'follow_player','return_home','collect_observed_drops','auto_respawn',
-  'mine','eat_food','attack_hostile','craft','build_shelter'
+  'mine','eat_food','attack_hostile','craft','block_placement','container_open','container_transfer','build_shelter'
 ]);
 
 const CURRICULUM=Object.freeze([
@@ -46,6 +46,21 @@ function evaluateCapabilities(world) {
   const life=world?.lifeSenses!=null;
   const recipes=world?.recipeCatalog?.snapshot?.(64)??{};
   const playerInventory=ready?world?.inventoryLedger?.playerInventory?.({maxAgeMs:10000})??null:null;
+  const now=typeof world?.clock==='function'?world.clock():Date.now();
+  const heldSlot=Number.isInteger(world?.selectedHotbarSlot)?world.selectedHotbarSlot:-1;
+  const heldEvidence=heldSlot>=0?playerInventory?.items?.find(entry=>entry.slot===heldSlot):null;
+  const hotbarFresh=heldEvidence?.fresh===true&&heldEvidence?.empty===false&&
+    Number.isInteger(heldEvidence?.networkId)&&typeof heldEvidence?.itemName==='string'&&
+    Number.isInteger(world?.lastEquipmentNetworkId)&&heldEvidence.networkId===world.lastEquipmentNetworkId;
+  const placementReady=ready&&typeof world?.survivalPlacement?.start==='function'&&
+    world?.itemStackNetManager===true&&world?.playerGameMode==='survival'&&
+    playerInventory?.known===true&&playerInventory?.fresh===true&&
+    playerInventory?.fullSnapshotFresh===true&&playerInventory?.registryKnown===true&&
+    playerInventory?.unresolvedItemCount===0&&hotbarFresh&&
+    Number.isInteger(world?.selectedHotbarSlot)&&
+    Number.isFinite(world?.lastEquipmentAt)&&now-world.lastEquipmentAt>=0&&now-world.lastEquipmentAt<=10000&&
+    world?.lastEquipmentSlot===world.selectedHotbarSlot&&
+    Number.isInteger(world?.lastEquipmentNetworkId);
   const craftingReady=ready&&world?.itemStackNetManager===true&&
     (recipes.supported??0)>0&&playerInventory?.known===true&&playerInventory?.fresh===true&&
     playerInventory?.fullSnapshotFresh===true&&playerInventory?.registryKnown===true&&
@@ -72,12 +87,59 @@ function evaluateCapabilities(world) {
       one('protocol_only','device_host_respawn_unverified'):
       one('blocked','world_or_respawn_unavailable'),
     mine:one('manual_experimental','single_block_action_needs_user_confirmation'),
-    eat_food:one('unsupported','needs_item_use_transaction_and_host_ack'),
+    eat_food:ready && world?.gameplayTransactions && world?.stackRequests?.snapshot?.().enabled === true &&
+      Number.isFinite(world?.lifeSenses?.hunger) && world.lifeSenses.hunger < 20 &&
+      Number.isFinite(world?.lifeSenses?.vitalObservedAt?.hunger) &&
+      world.clock() >= world.lifeSenses.vitalObservedAt.hunger &&
+      world.clock() - world.lifeSenses.vitalObservedAt.hunger <= 10000 &&
+      playerInventory?.known === true && playerInventory?.fresh === true &&
+      playerInventory?.registryKnown === true && playerInventory?.unresolvedItemCount === 0
+        ? one('experimental','confirmed_single_food_consume_with_fresh_inventory_and_hunger_postconditions')
+        : one('blocked', !ready ? 'world_not_ready'
+          : world?.stackRequests?.snapshot?.().enabled !== true ? 'server_authoritative_inventory_not_negotiated'
+            : !Number.isFinite(world?.lifeSenses?.vitalObservedAt?.hunger) ||
+                world.clock() < world.lifeSenses.vitalObservedAt.hunger ||
+                world.clock() - world.lifeSenses.vitalObservedAt.hunger > 10000
+              ? 'fresh_server_hunger_required'
+              : world.lifeSenses.hunger >= 20 ? 'hunger_already_full'
+                : 'fresh_resolved_server_inventory_required'),
     attack_hostile:one('unsupported','needs_attack_transaction_and_host_ack'),
     craft:craftingReady?one('manual_experimental','server_recipe_catalog_and_fresh_authoritative_inventory; one confirmed 2x2 recipe'):
       one('blocked',world?.itemStackNetManager!==true?'server_authoritative_inventory_not_negotiated':
         (recipes.supported??0)===0?'supported_bedrock_recipes_not_observed':'fresh_resolved_server_inventory_required'),
-    build_shelter:one('preview_only','no_verified_block_placement_executor')
+    block_placement:placementReady?one('experimental','single_survival_item_use_with_server_block_and_inventory_postconditions'):
+      one('blocked',world?.playerGameMode!=='survival'?'survival_game_mode_required'
+        :world?.itemStackNetManager!==true?'server_authoritative_inventory_not_negotiated'
+          :'fresh_server_confirmed_placeable_block_required'),
+    container_open:ready&&typeof world?.containerOpenExecutor?.start==='function'&&
+      world?.itemStackNetManager===true&&world?.playerGameMode==='survival'&&
+      playerInventory?.known===true&&playerInventory?.fresh===true&&
+      playerInventory?.fullSnapshotFresh===true&&playerInventory?.registryKnown===true&&
+      playerInventory?.unresolvedItemCount===0
+        ?one('experimental','confirmed_container_block_use_waits_for_exact_server_open_event')
+        :one('blocked',!ready?'world_not_ready'
+          :world?.playerGameMode!=='survival'?'survival_game_mode_required'
+            :world?.itemStackNetManager!==true?'server_authoritative_inventory_not_negotiated'
+              :'fresh_resolved_player_inventory_required'),
+    container_open:ready&&typeof world?.containerOpenExecutor?.start==='function'&&
+      world?.itemStackNetManager===true&&world?.playerGameMode==='survival'&&
+      playerInventory?.known===true&&playerInventory?.fresh===true&&
+      playerInventory?.fullSnapshotFresh===true&&playerInventory?.registryKnown===true&&
+      playerInventory?.unresolvedItemCount===0
+        ?one('experimental','confirmed_container_block_use_waits_for_exact_server_open_event')
+        :one('blocked',!ready?'world_not_ready'
+          :world?.playerGameMode!=='survival'?'survival_game_mode_required'
+            :world?.itemStackNetManager!==true?'server_authoritative_inventory_not_negotiated'
+              :'fresh_resolved_player_inventory_required'),
+    container_transfer:ready&&world?.gameplayTransactions&&world?.stackRequests?.snapshot?.().enabled===true&&
+      world?.containerSessions?.snapshot?.().openCount>0&&
+      playerInventory?.known===true&&playerInventory?.fresh===true&&playerInventory?.fullSnapshotFresh===true&&
+      playerInventory?.registryKnown===true&&playerInventory?.unresolvedItemCount===0
+        ?one('experimental','server_open_container_window_and_verified_inventory_transaction')
+        :one('blocked',world?.containerSessions?.snapshot?.().openCount>0
+          ?'fresh_resolved_inventory_and_server_authoritative_stack_requests_required'
+          :'server_open_container_window_required'),
+    build_shelter:one('preview_only','no_verified_blueprint_or_multi_block_builder')
   };
   return {
     version:'minepilot.gameplay.skills.v1',
@@ -123,11 +185,8 @@ function odysseyCapabilityStates(world, manifest) {
       existing('attack_hostile').reason ?? 'combat_executor_unavailable'),
     craft: state(existing('craft').state ?? 'blocked',
       existing('craft').reason ?? 'recipe_transaction_unavailable'),
-    block_placement: state(manifest?.worldReady && world?.commandsEnabled === true &&
-      world?.permissionLevel === 'operator' ? 'manual_experimental' : 'blocked',
-      manifest?.worldReady && world?.commandsEnabled === true && world?.permissionLevel === 'operator'
-        ? 'operator_command_permission_for_single_block_placement'
-        : 'bedrock_operator_command_permission_required_for_single_block_placement'),
+    block_placement: state(existing('block_placement').state ?? 'blocked',
+      existing('block_placement').reason ?? 'survival_block_placement_executor_unavailable'),
     equip_items: state('unsupported', 'armor_equipment_transaction_unavailable'),
     hotbar_selection: state(hotbarFresh ? 'experimental' : 'blocked',
       hotbarFresh ? 'fresh_server_observed_hotbar_and_server_equipment_confirmation' : 'fresh_hotbar_inventory_unavailable'),
@@ -138,7 +197,17 @@ function odysseyCapabilityStates(world, manifest) {
     smelt: state('unsupported', 'furnace_transaction_executor_unavailable'),
     farming: state('unsupported', 'crop_tilling_and_planting_executor_unavailable'),
     shear_animals: state('unsupported', 'shearing_executor_unavailable'),
-    container_transfer: state('unsupported', 'container_inventory_transaction_unavailable'),
+    container_transfer: state(manifest?.worldReady && world?.gameplayTransactions &&
+      world?.containerSessions?.snapshot?.().openCount > 0 &&
+      world?.stackRequests?.snapshot?.().enabled === true && inventory?.known === true &&
+      inventory?.fresh === true && inventory?.registryKnown === true &&
+      inventory?.unresolvedItemCount === 0 ? 'experimental' : 'unsupported',
+      manifest?.worldReady && world?.containerSessions?.snapshot?.().openCount > 0 &&
+      world?.stackRequests?.snapshot?.().enabled === true && inventory?.known === true &&
+      inventory?.fresh === true && inventory?.registryKnown === true &&
+      inventory?.unresolvedItemCount === 0
+        ? 'server_open_container_and_confirmed_stack_transfer'
+        : 'server_open_container_and_fresh_resolved_inventory_required'),
     vehicle_control: state('unsupported', 'vehicle_control_executor_unavailable')
   };
 }

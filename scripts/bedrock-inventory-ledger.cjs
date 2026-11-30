@@ -203,6 +203,45 @@ class BedrockInventoryLedger {
       revision: window.revision, slotRevision: observed.revision, generation: window.generation
     };
   }
+  containerSnapshot(address, options = {}) {
+    const windowId = normalizeWindowId(address?.window_id ?? 0);
+    const container = normalizeContainer(address?.container);
+    if (windowId === null || !container)
+      return { known: false, fresh: false, reason: 'invalid_container_address', slots: [] };
+    const window = this.windows.get(containerKey(windowId, container));
+    if (!window) return {
+      known: false, fresh: false, reason: 'container_snapshot_not_observed',
+      windowId, container: { ...container }, slots: []
+    };
+    const now = this.now();
+    const maxAge = options.maxAgeMs ?? this.maxAgeMs;
+    const fullAge = now - window.fullObservedAt;
+    const slots = window.slots.map(entry => {
+      const age = now - entry.observedAt;
+      const item = copyItem(entry.item);
+      return {
+        slot: entry.slot, ...item,
+        itemName: item.empty ? null : this.registry.get(item.networkId) ?? null,
+        observedAt: entry.observedAt, ageMs: age,
+        fresh: age >= 0 && age <= maxAge,
+        source: entry.source, slotRevision: entry.revision
+      };
+    });
+    const unresolvedItemCount = slots.filter(item => !item.empty && item.itemName === null).length;
+    return {
+      known: true,
+      fresh: fullAge >= 0 && fullAge <= maxAge,
+      fullSnapshotFresh: fullAge >= 0 && fullAge <= maxAge,
+      registryKnown: this.registry.size > 0,
+      unresolvedItemCount,
+      reason: fullAge >= 0 && fullAge <= maxAge
+        ? 'server_container_snapshot' : 'container_snapshot_stale',
+      windowId: window.windowId, container: { ...window.container },
+      observedAt: window.fullObservedAt, ageMs: fullAge,
+      slotCount: window.slotCount, occupied: slots.filter(item => !item.empty).length,
+      revision: window.revision, generation: window.generation, slots
+    };
+  }
   playerInventory(options = {}) {
     const candidates = Array.from(this.windows.values()).filter(w =>
       w.windowId === 'inventory' &&

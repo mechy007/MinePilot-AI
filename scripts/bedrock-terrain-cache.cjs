@@ -101,7 +101,8 @@ function xyzKey(dim,cx,cz,sy) {return [dim,cx,cz,sy].join(':');}
 // Bedrock paletted storage is XZY: Y is the fastest-changing coordinate.
 function localIndex(x,y,z) { return ((x&15)<<8) | ((z&15)<<4) | (y&15); }
 class BedrockTerrainCache {
-  constructor() {
+  constructor(options={}) {
+    this.clock=typeof options.clock==='function'?options.clock:Date.now;
     this.sections=new Map();
     this.updates=new Map();
     this.dimension=null;
@@ -110,9 +111,10 @@ class BedrockTerrainCache {
     this.cacheMisses=0;
     this.registry=null;
     this.airRuntimeId=null;
+    this.updateObservedAt=new Map();
   }
   reset(dimension=null) {
-    this.sections.clear();this.updates.clear();
+    this.sections.clear();this.updates.clear();this.updateObservedAt?.clear();
     this.dimension=validDim(dimension)?dimension:null;
     this.decoded=0;this.cacheMisses=0;
   }
@@ -137,7 +139,7 @@ class BedrockTerrainCache {
   store(dim,cx,cz,sectionY,blocks,waterlogged=null) {
     const key=xyzKey(dim,cx,cz,sectionY);
     this.sections.delete(key);
-    this.sections.set(key,{blocks,waterlogged,dimension:dim});
+    this.sections.set(key,{blocks,waterlogged,dimension:dim,updatedAt:this.clock()});
     while(this.sections.size>MAX_SECTIONS)
       this.sections.delete(this.sections.keys().next().value);
     this.decoded++;
@@ -221,11 +223,16 @@ class BedrockTerrainCache {
     const sec=this.sections.get(key);
     if(sec) {
       sec.blocks[localIndex(x,y,z)]=id;
+      sec.updatedAt=this.clock();
       this.sections.delete(key);this.sections.set(key,sec);
     }else {
       const coord=[dimension,x,y,z].join(':');
       this.updates.delete(coord);this.updates.set(coord,id);
-      while(this.updates.size>4096)this.updates.delete(this.updates.keys().next().value);
+      this.updateObservedAt.delete(coord);this.updateObservedAt.set(coord,this.clock());
+      while(this.updates.size>4096){
+        const oldest=this.updates.keys().next().value;
+        this.updates.delete(oldest);this.updateObservedAt.delete(oldest);
+      }
     }
     return true;
   }
@@ -236,6 +243,31 @@ class BedrockTerrainCache {
     const section=this.sections.get(key);
     if(section) return section.blocks[localIndex(x,y,z)];
     return this.updates.get([dim,x,y,z].join(':')) ?? null;
+  }
+  observationAge(dim,x,y,z) {
+    if(!validDim(dim)||dim!==this.dimension||
+      ![x,y,z].every(Number.isInteger))return null;
+    const coord=[dim,x,y,z].join(':');
+    const updateAt=this.updateObservedAt?.get(coord);
+    let observedAt=updateAt;
+    if(!Number.isFinite(observedAt)){
+      const section=this.sections.get(xyzKey(dim,x>>4,z>>4,Math.floor(y/16)));
+      observedAt=section?.updatedAt;
+    }
+    if(!Number.isFinite(observedAt))return null;
+    const age=this.clock()-observedAt;
+    return age>=0&&Number.isFinite(age)?age:null;
+  }
+  blockObservation(dim,x,y,z,maxAgeMs=10000) {
+    const runtimeId=this.blockId(dim,x,y,z);
+    const ageMs=this.observationAge(dim,x,y,z);
+    return {
+      known:Number.isInteger(runtimeId),
+      runtimeId:Number.isInteger(runtimeId)?runtimeId:null,
+      ageMs,
+      fresh:Number.isFinite(ageMs)&&ageMs<=maxAgeMs,
+      name:Number.isInteger(runtimeId)?this.registry?.get(runtimeId)?.name??null:null
+    };
   }
   blockName(dim,x,y,z) {
     const id=this.blockId(dim,x,y,z);

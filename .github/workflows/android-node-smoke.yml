@@ -50,10 +50,28 @@ on:
       - scripts/bedrock-terrain-cache.cjs
       - scripts/bedrock-inventory-ledger.cjs
       - scripts/bedrock-inventory-ledger.test.cjs
+      - scripts/bedrock-gameplay-transaction-suite.cjs
+      - scripts/bedrock-gameplay-transaction-suite.test.cjs
+      - scripts/bedrock-container-sessions.cjs
+      - scripts/bedrock-container-sessions.test.cjs
+      - scripts/bedrock-container-open.cjs
+      - scripts/bedrock-container-open.test.cjs
+      - scripts/bedrock-survival-placement.cjs
+      - scripts/bedrock-survival-placement.test.cjs
+      - android/app/src/debug/java/ai/minepilot/app/WorldSessionProvider.java
+      - android/app/src/main/java/ai/minepilot/app/SkillsScreen.java
+      - android/app/src/main/java/ai/minepilot/app/DashboardActivity.java
+      - scripts/bedrock-life-senses.cjs
+      - scripts/bedrock-skill-manifest.cjs
       - scripts/bedrock-odyssey-observation-executor.cjs
       - scripts/bedrock-odyssey-observation-executor.test.cjs
       - scripts/bedrock-odyssey-native-integration.cjs
       - scripts/bedrock-odyssey-native-integration.test.cjs
+      - scripts/bedrock-odyssey-skill-catalog.json
+      - scripts/bedrock-odyssey-bedrock-adapter.cjs
+      - scripts/bedrock-odyssey-bedrock-adapter.test.cjs
+      - docs/ODYSSEY_SKILL_LIBRARY.md
+      - android/app/src/main/assets/odyssey_native_skill_catalog.json
       - 'scripts/android-xbox-auth-probe*.cjs'
       - 'scripts/android-friend-world-session*.cjs'
       - 'scripts/android-friend-world-session.test.cjs'
@@ -80,7 +98,7 @@ jobs:
       - name: Test Xbox sign-in program with synthetic account responses
         run: node --test scripts/android-xbox-auth-probe.test.cjs scripts/session-diagnostics.test.cjs
       - name: Test Bedrock inventory, bridge and stack transaction contracts
-        run: node --test scripts/bedrock-inventory-ledger.test.cjs scripts/bedrock-stack-request-manager.test.cjs scripts/bedrock-recipe-catalog.test.cjs scripts/bedrock-odyssey-observation-executor.test.cjs scripts/bedrock-odyssey-native-integration.test.cjs scripts/bedrock-native-skill-system.test.cjs scripts/bedrock-resource-progression.test.cjs scripts/bedrock-block-placement.test.cjs
+        run: node --test scripts/bedrock-inventory-ledger.test.cjs scripts/bedrock-gameplay-transaction-suite.test.cjs scripts/bedrock-container-sessions.test.cjs scripts/bedrock-container-open.test.cjs scripts/bedrock-survival-placement.test.cjs scripts/bedrock-stack-request-manager.test.cjs scripts/bedrock-recipe-catalog.test.cjs scripts/bedrock-odyssey-observation-executor.test.cjs scripts/bedrock-odyssey-native-integration.test.cjs scripts/bedrock-native-skill-system.test.cjs scripts/bedrock-resource-progression.test.cjs scripts/bedrock-block-placement.test.cjs
       - name: Stage SDK and run runtime smoke checks
         env:
           MINEPILOT_SKIP_SDK_CONTRACT_TESTS: '1'
@@ -159,7 +177,7 @@ jobs:
               with ZipFile(BytesIO(apk.read("assets/bedrock-sdk.zip"))) as sdk:
                   for entry in ("node-smoke.cjs", "xbox-auth-probe.cjs",
                                 "friend-world-session.cjs", "android-friend-world-join.cjs", "bedrock-inventory-ledger.cjs",
-                                "bedrock-skill-coordinator.cjs", "bedrock-resource-progression.cjs", "bedrock-odyssey-native-integration.cjs",
+                                "bedrock-skill-coordinator.cjs", "bedrock-resource-progression.cjs", "bedrock-gameplay-transaction-suite.cjs", "bedrock-container-sessions.cjs", "bedrock-container-open.cjs", "bedrock-survival-placement.cjs", "bedrock-odyssey-native-integration.cjs",
                                 "prismarine-world-client.mjs", "runtime/bedrock/index.cjs",
                                 "runtime/bedrock/events/event-bus.cjs",
                                 "runtime/bedrock/adapters/packet-normalizer.cjs",

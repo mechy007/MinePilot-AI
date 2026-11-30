@@ -7,10 +7,10 @@ const LEGACY_ACTION_IDS_1_26_60 = Object.freeze({
   craft_grindstone_request: 16, craft_loom_request: 17, craft_reserved: 18,
   non_implemented: 19, results_deprecated: 20
 });
-const COUNTED = new Set(['take','place','drop','destroy','consume']);
-const WITH_SOURCE = new Set(['take','place','swap','drop','destroy','consume']);
+const COUNTED = new Set(['take','place','drop','consume']);
+const WITH_SOURCE = new Set(['take','place','swap','drop','consume']);
 const WITH_DESTINATION = new Set(['take','place','swap']);
-const EXECUTABLE_ACTION_TYPES = new Set(['take','place','swap','craft_recipe']);
+const EXECUTABLE_ACTION_TYPES = new Set(['take','place','swap','drop','consume','craft_recipe']);
 
 class BedrockStackRequestError extends Error {
   constructor(message, details = {}) {
@@ -59,7 +59,13 @@ function normalizeAction(action) {
     out.source = normalizeSlotInfo(action.source, `${action.type_id} source`);
   if (WITH_DESTINATION.has(action.type_id))
     out.destination = normalizeSlotInfo(action.destination, `${action.type_id} destination`);
-  if (action.type_id === 'drop') out.randomly = action.randomly === true;
+  if (action.type_id === 'drop') {
+    // World drops are destructive inventory changes and are only exposed by
+    // a caller that has already required an explicit user confirmation.
+    out.randomly = action.randomly === true;
+  }
+  if (action.type_id === 'consume' && out.count !== 1)
+    throw new TypeError('stack request: consume must consume exactly one item per verified request');
   if (action.type_id === 'craft_recipe') {
     if (!Number.isInteger(action.recipe_network_id) || action.recipe_network_id < 0 ||
         action.recipe_network_id > 0x7fffffff)
