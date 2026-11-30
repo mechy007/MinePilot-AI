@@ -145,6 +145,8 @@ class BedrockMovementController {
     this.lastPredictedAt = null;
     this.lastServerAckAt = null;
     this.started = false;
+    this.stopAfterBlockAbort = false;
+    this.stopAfterBlockAbortReason = null;
     this.framesSent = 0;
     this.corrections = 0;
     this.lastCorrection = null;
@@ -155,8 +157,20 @@ class BedrockMovementController {
     this.inputQueue.onSent((packet, tick) => {
       this.framesSent++;
       const inputFlags = Array.isArray(packet.input_data) ? packet.input_data : [];
+      const blockActions = Array.isArray(packet.block_action) ? packet.block_action : [];
       this.lastInput = { tick: String(tick), position: packet.position, delta: packet.delta,
-        input: inputFlags };
+        input: inputFlags, blockActions: blockActions.map(action => ({
+          action: action?.action ?? null, position: action?.position ?? null, face: action?.face ?? null
+        })) };
+      if (this.stopAfterBlockAbort && blockActions.some(action => action?.action === 'abort_break')) {
+        const reason = this.stopAfterBlockAbortReason ?? 'stopped';
+        this.stopAfterBlockAbort = false;
+        this.stopAfterBlockAbortReason = null;
+        this.inputQueue.stop();
+        this.started = false;
+        this.lastMovementResult = { status: 'idle', reason,
+          blockBreakAbort: 'sent_in_player_auth_input', abortTick: String(tick) };
+      }
       const moveVector = packet.move_vector ?? {};
       const activeMove = Math.hypot(Number(moveVector.x) || 0, Number(moveVector.z) || 0) > 0.01;
       const activeAction = inputFlags.some(flag => ['jump', 'sprint', 'sneak'].includes(flag));
@@ -436,16 +450,40 @@ class BedrockMovementController {
 
   stopPresence(reason = 'stopped') {
     this.releaseManual();
+    const activeBlockBreak = this.blockExecutor?.snapshot?.()?.active === true;
+    const sessionUsable = !!this.world && !this.world.closed && this.world.spawned === true;
+    if (activeBlockBreak && sessionUsable && this.inputQueue.isRunning()) {
+      this.blockExecutor?.abort?.(reason, { flush: true });
+      this.stopAfterBlockAbort = true;
+      this.stopAfterBlockAbortReason = reason;
+      this.lastMovementResult = { status: 'stopping', reason,
+        blockBreakAbort: 'awaiting_player_auth_input_tick' };
+      return;
+    }
+    this.blockExecutor?.abort?.(reason, { flush: false });
     this.inputQueue.stop();
     this.started = false;
-    this.blockExecutor?.abort?.(reason);
+    this.stopAfterBlockAbort = false;
+    this.stopAfterBlockAbortReason = null;
     this.lastMovementResult = { status: 'idle', reason };
+  }
+
+  queueBlockAction(world) {
+    const action = this.blockExecutor?.next?.(world);
+    if (action) this.inputQueue.queueBlockAction(action);
+    return action;
   }
 
   tick(tick) {
     const world = this.world;
     if (!world || world.closed || !world.spawned || !finite3(world.position) ||
         ![1, 2].includes(world.movementAuthority) || !this.state || !this.physicsWorld) {
+      const sessionUsable = !!world && !world.closed && world.spawned === true;
+      if (this.blockExecutor?.snapshot?.()?.active) {
+        this.blockExecutor.abort?.(sessionUsable ? 'movement_authority_unavailable' : 'world_unavailable',
+          { flush: sessionUsable });
+      }
+      this.queueBlockAction(world);
       return this.idleFrame(world, tick);
     }
     const now = this.clock();
@@ -495,6 +533,8 @@ class BedrockMovementController {
     if (this.physicsWorld.unknown) {
       restoreState(this.state, before);
       this.lastMovementResult = { status: 'unavailable', reason: 'terrain_not_fully_observed' };
+      this.blockExecutor?.abort?.('terrain_not_fully_observed');
+      this.queueBlockAction(world);
       return this.idleFrame(world, tick);
     }
     const current = {
@@ -530,8 +570,7 @@ class BedrockMovementController {
       play_mode: 'normal',
       interaction_model: 'crosshair'
     };
-    const blockAction = this.blockExecutor?.next?.(world);
-    if (blockAction) this.inputQueue.queueBlockAction(blockAction);
+    this.queueBlockAction(world);
     this.previousInput = current;
     this.history.push({ tick, input: this.captureInput(input), state: cloneState(this.state) });
     if (this.history.length > HISTORY_LIMIT) this.history.splice(0, this.history.length - HISTORY_LIMIT);
@@ -710,8 +749,10 @@ class BedrockMovementController {
 
   resetSession() {
     this.releaseManual();
+    this.blockExecutor?.abort?.('session_reset', { flush: false });
     this.inputQueue.stop();
-    this.blockExecutor?.abort?.('session_reset');
+    this.stopAfterBlockAbort = false;
+    this.stopAfterBlockAbortReason = null;
     this.started = false;
     this.world = null;
     this.state = null;
@@ -734,7 +775,10 @@ class BedrockMovementController {
     this.releaseManual();
     if (['session_closed', 'player_died', 'movement_authority_changed',
          'dimension_changed', 'world_closed'].includes(reason)) {
+      this.blockExecutor?.abort?.(reason, { flush: false });
       this.inputQueue.stop();
+      this.stopAfterBlockAbort = false;
+      this.stopAfterBlockAbortReason = null;
       this.started = false;
     }
     this.lastMovementResult = { status: 'idle', reason };
@@ -756,6 +800,7 @@ class BedrockMovementController {
       predictedPosition: this.state ? feetToWire(this.state.pos) : null,
       lastServerAckAt: this.lastServerAckAt,
       state: this.started ? 'running' : 'stopped',
+      stopAfterBlockAbort: this.stopAfterBlockAbort,
       active: this.manualHoldActive,
       manualOverrideActive: this.manualOverrideActive,
       jumpPulseActive: this.jumpPulseDeadline !== null,
