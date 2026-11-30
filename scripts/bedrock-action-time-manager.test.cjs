@@ -58,6 +58,21 @@ test('bounds retained telemetry and pending requests', () => {
   assert.equal(manager.snapshot().recent.length, 16);
 });
 
+
+test('composite workflows are measured but are not incorrectly given a three-second total deadline', () => {
+  let now = 0;
+  const manager = new BedrockActionTimeManager({ clock: () => now });
+  manager.begin('workflow-1', 'native_skill_start');
+  now = 12000;
+  manager.markDispatched('workflow-1');
+  now = 24000;
+  const result = manager.complete('workflow-1', { status: 'completed' });
+  assert.equal(result.targetMs, null);
+  assert.equal(result.withinTarget, null);
+  assert.equal(manager.snapshot().unbudgetedCount, 1);
+  assert.equal(manager.snapshot().overTargetCount, 0);
+});
+
 test('invalid request identifiers are ignored safely', () => {
   const manager = new BedrockActionTimeManager();
   assert.equal(manager.begin('../bad', 'place_block'), null);
