@@ -177,6 +177,7 @@ class BedrockGameplayBridge {
     this.lastHotbarSelection = null;
     this.survivalPlacement = options.survivalPlacement ??
       (this.terrain && this.inventoryLedger ? new BedrockSurvivalPlacement(this, { clock: this.clock }) : null);
+    this.craftingTableSetup = null;
     this.spawnTrace = { respawnSeen: 0, respawnAcknowledged: 0,
       loadingCompleted: false, loadingPacketsSent: 0, handshakeErrors: 0 };
     this.lastRespawnState = null;
@@ -2353,6 +2354,172 @@ class BedrockGameplayBridge {
     if (!this.pendingResourceGather) return false;
     this.blockBreaker?.abort?.(reason);
     return this.finishResourceGather('stopped', reason);
+  }
+
+  selectHotbarItem(itemName) {
+    this.hotbarSelectionSnapshot();
+    if (typeof itemName !== 'string' || !/^minecraft:[a-z0-9_./-]{1,80}$/.test(itemName))
+      return { status: 'rejected', reason: 'valid_item_name_required' };
+    const inventory = this.layerThree?.hotbarItems?.();
+    if (!inventory?.known || !Number.isFinite(inventory.observedAt) ||
+        this.clock() - inventory.observedAt < 0 || this.clock() - inventory.observedAt > 10000)
+      return { status: 'rejected', reason: 'fresh_hotbar_inventory_required' };
+    if (this.pendingHotbarSelection && this.clock() - this.pendingHotbarSelection.requestedAt <= 5000)
+      return { status: 'rejected', reason: 'hotbar_selection_pending' };
+    const candidate = inventory.slots.find(item => item?.itemName === itemName && item.count > 0);
+    if (!candidate) return { status: 'rejected', reason: 'requested_item_not_in_hotbar' };
+    if (this.selectedHotbarSlot === candidate.slot && this.lastEquipmentNetworkId === candidate.networkId &&
+        Number.isFinite(this.lastEquipmentAt) && this.clock() - this.lastEquipmentAt <= 10000)
+      return { status: 'ok', reason: 'requested_item_already_server_selected', itemName, selectedSlot: candidate.slot };
+    if (typeof this.client.queue !== 'function')
+      return { status: 'rejected', reason: 'bedrock_packet_queue_unavailable' };
+    const pending = { primitive: 'selectHotbarItem', itemName, networkId: candidate.networkId,
+      slot: candidate.slot, requestedAt: this.clock(), playerHotbarAckAt: null,
+      status: 'awaiting_server_confirmation' };
+    this.lastHotbarSelection = null;
+    this.pendingHotbarSelection = pending;
+    try { this.client.queue('player_hotbar', { selected_slot: candidate.slot, window_id: 0, select_slot: true }); }
+    catch { this.pendingHotbarSelection = null; return { status: 'rejected', reason: 'hotbar_selection_packet_failed' }; }
+    return { status: 'accepted', reason: 'hotbar_selection_sent_waiting_server_confirmation',
+      itemName, selectedSlot: candidate.slot, awaitingServerConfirmation: true };
+  }
+  craftingTableSetupSnapshot() {
+    return this.craftingTableSetup ? { ...this.craftingTableSetup,
+      position: this.craftingTableSetup.position ? { ...this.craftingTableSetup.position } : null } :
+      { status: 'idle', phase: 'idle', reason: 'no_crafting_table_setup' };
+  }
+  startCraftingTableSetup() {
+    if (this.hasOpenCraftingTable()) return { status: 'completed', accepted: true, verified: true, reason: 'crafting_table_session_already_open' };
+    if (this.craftingTableSetup?.status === 'running') return { status: 'accepted', accepted: true, ...this.craftingTableSetupSnapshot() };
+    if (this.closed || !this.spawned || this.playerGameMode !== 'survival' || this.itemStackNetManager !== true ||
+        !this.positionUsable?.() || !this.inventoryLedger || !this.gameplayTransactions ||
+        !this.survivalPlacement || !this.containerOpenExecutor)
+      return { status: 'blocked', accepted: false, reason: 'verified_survival_world_and_table_setup_executors_required' };
+    const inventory = this.inventoryLedger.playerInventory({ maxAgeMs: 10000 });
+    if (!inventory?.known || !inventory.fresh || !inventory.fullSnapshotFresh ||
+        inventory.registryKnown !== true || inventory.unresolvedItemCount !== 0 || inventory.slotCount !== 36)
+      return { status: 'blocked', accepted: false, reason: 'fresh_resolved_36_slot_inventory_required' };
+    const table = inventory.items.find(item => item.itemName === 'minecraft:crafting_table' && item.count > 0);
+    if (!table) return { status: 'blocked', accepted: false, reason: 'crafted_crafting_table_not_in_inventory' };
+    const hotbar = inventory.items.filter(item => Number.isInteger(item.slot) && item.slot >= 0 && item.slot <= 8);
+    const heldTable = hotbar.find(item => item.itemName === 'minecraft:crafting_table' && item.count > 0);
+    const emptySlot = hotbar.find(item => item.empty === true || item.count === 0);
+    if (!heldTable && !emptySlot)
+      return { status: 'blocked', accepted: false, reason: 'empty_hotbar_slot_required_for_crafting_table' };
+    const requestId = 'table-setup-' + Math.floor(this.clock()).toString(36) + '-' + Math.floor(Math.random() * 0xffffff).toString(36);
+    this.craftingTableSetup = { status: 'running', phase: 'preparing_hotbar', reason: 'crafting_table_setup_started',
+      requestId, startedAt: this.clock(), deadline: this.clock() + 45000, itemName: 'minecraft:crafting_table',
+      sourceSlot: table.slot, hotbarSlot: heldTable?.slot ?? emptySlot.slot, position: null,
+      transferRequestId: null, placementRequestId: null, openRequestId: null };
+    if (!heldTable) {
+      const transferRequestId = requestId + '-move';
+      const address = slot => ({ window_id: inventory.windowId, container: { ...inventory.container }, slot });
+      const moved = this.gameplayTransactions.startTransfer(transferRequestId, address(table.slot),
+        address(emptySlot.slot), 1, true);
+      if (moved.status !== 'accepted') return this.failCraftingTableSetup(moved.reason ?? 'crafting_table_hotbar_transfer_failed');
+      this.craftingTableSetup.phase = 'awaiting_hotbar_transfer';
+      this.craftingTableSetup.transferRequestId = transferRequestId;
+      return { status: 'accepted', accepted: true, reason: 'moving_crafting_table_to_hotbar', awaitingServerConfirmation: true };
+    }
+    return this.beginCraftingTableSelection();
+  }
+  beginCraftingTableSelection() {
+    const state = this.craftingTableSetup;
+    const result = this.selectHotbarItem('minecraft:crafting_table');
+    if (result.status === 'ok') { state.phase = 'finding_placement_site'; return { status: 'accepted', accepted: true, reason: 'crafting_table_held_verified' }; }
+    if (result.status !== 'accepted') return this.failCraftingTableSetup(result.reason ?? 'crafting_table_hotbar_selection_failed');
+    state.phase = 'awaiting_hotbar_selection';
+    return { status: 'accepted', accepted: true, reason: result.reason, awaitingServerConfirmation: true };
+  }
+  findCraftingTablePlacementSite() {
+    if (!this.position || !Number.isInteger(this.dimension) || !this.positionUsable?.()) return null;
+    const center = this.position, bx = Math.floor(center.x), by = Math.floor(center.y), bz = Math.floor(center.z);
+    const candidates = [];
+    for (let x = bx - 3; x <= bx + 3; x++) for (let z = bz - 3; z <= bz + 3; z++)
+      for (let y = Math.max(-64, by - 2); y <= Math.min(318, by + 2); y++) {
+        const support = this.terrain.blockObservation?.(this.dimension, x, y, z, 5000);
+        const target = this.terrain.blockObservation?.(this.dimension, x, y + 1, z, 5000);
+        if (support?.fresh !== true || target?.fresh !== true || target.name !== 'minecraft:air' ||
+            this.terrain.kind?.(this.dimension, x, y, z) !== 'solid') continue;
+        const distance = Math.hypot(x + 0.5 - center.x, y + 1.5 - center.y, z + 0.5 - center.z);
+        if (!Number.isFinite(distance) || distance > 4.5 || distance < 1.0) continue;
+        candidates.push({ support: { x, y, z }, target: { x, y: y + 1, z }, distance });
+      }
+    candidates.sort((a, b) => a.distance - b.distance || a.support.y - b.support.y ||
+      a.support.x - b.support.x || a.support.z - b.support.z);
+    return candidates[0] ?? null;
+  }
+  tickCraftingTableSetup() {
+    const state = this.craftingTableSetup;
+    if (!state || state.status !== 'running') return this.craftingTableSetupSnapshot();
+    if (this.closed || !this.spawned || this.clock() > state.deadline)
+      return this.failCraftingTableSetup(this.closed || !this.spawned ? 'bedrock_world_session_unavailable' : 'crafting_table_setup_timeout');
+    if (state.phase === 'awaiting_hotbar_transfer') {
+      const tx = this.gameplayTransactions.snapshot().last;
+      if (tx?.requestId === state.transferRequestId && tx.status === 'ok' && tx.postconditionVerified === true)
+        return this.beginCraftingTableSelection();
+      if (!this.gameplayTransactions.snapshot().pending && tx?.requestId === state.transferRequestId && tx.status !== 'ok')
+        return this.failCraftingTableSetup(tx.reason ?? 'crafting_table_hotbar_transfer_not_verified');
+      return this.craftingTableSetupSnapshot();
+    }
+    if (state.phase === 'awaiting_hotbar_selection') {
+      const selection = this.hotbarSelectionSnapshot().last;
+      if (selection?.status === 'verified' && selection.itemName === state.itemName && selection.slot === state.hotbarSlot)
+        state.phase = 'finding_placement_site';
+      else if (['timed_out', 'invalidated'].includes(selection?.status))
+        return this.failCraftingTableSetup(selection.reason ?? 'crafting_table_selection_not_verified');
+      else return this.craftingTableSetupSnapshot();
+    }
+    if (state.phase === 'finding_placement_site') {
+      const site = this.findCraftingTablePlacementSite();
+      if (!site) return this.failCraftingTableSetup('fresh_safe_support_and_air_target_not_found');
+      const placementRequestId = state.requestId + '-place';
+      const placed = this.survivalPlacement.start(placementRequestId, site.support, 1, true);
+      if (placed.status !== 'accepted') return this.failCraftingTableSetup(placed.reason ?? 'crafting_table_placement_rejected');
+      state.position = site.target; state.placementRequestId = placementRequestId; state.phase = 'awaiting_placement';
+      return this.craftingTableSetupSnapshot();
+    }
+    if (state.phase === 'awaiting_placement') {
+      const placement = this.survivalPlacement.snapshot().last;
+      if (placement?.requestId === state.placementRequestId && placement.status === 'ok' &&
+          placement.serverBlockVerified === true && placement.serverInventoryVerified === true &&
+          this.terrain.blockName(this.dimension, state.position.x, state.position.y, state.position.z) === state.itemName) {
+        const openRequestId = state.requestId + '-open';
+        const opened = this.containerOpenExecutor.start(openRequestId, state.position, 1, true);
+        if (opened.status !== 'accepted') return this.failCraftingTableSetup(opened.reason ?? 'crafting_table_open_rejected');
+        state.openRequestId = openRequestId; state.phase = 'awaiting_open';
+      } else if (placement?.requestId === state.placementRequestId && placement.status !== 'ok')
+        return this.failCraftingTableSetup(placement.reason ?? 'crafting_table_placement_not_verified');
+      return this.craftingTableSetupSnapshot();
+    }
+    if (state.phase === 'awaiting_open') {
+      const opened = this.containerOpenExecutor.snapshot().last;
+      if (this.hasOpenCraftingTable() && opened?.requestId === state.openRequestId &&
+          opened.status === 'ok' && opened.serverOpenVerified === true) {
+        state.status = 'completed'; state.phase = 'verified'; state.reason = 'crafting_table_placed_and_server_window_open_verified';
+        state.completedAt = this.clock(); return this.craftingTableSetupSnapshot();
+      }
+      if (opened?.requestId === state.openRequestId && opened.status !== 'ok')
+        return this.failCraftingTableSetup(opened.reason ?? 'crafting_table_open_not_verified');
+    }
+    return this.craftingTableSetupSnapshot();
+  }
+  failCraftingTableSetup(reason) {
+    if (!this.craftingTableSetup) return { status: 'blocked', reason };
+    this.craftingTableSetup.status = 'blocked'; this.craftingTableSetup.phase = 'blocked';
+    this.craftingTableSetup.reason = String(reason || 'crafting_table_setup_failed').slice(0, 120);
+    this.craftingTableSetup.completedAt = this.clock();
+    return this.craftingTableSetupSnapshot();
+  }
+  cancelCraftingTableSetup(reason = 'cancelled') {
+    if (!this.craftingTableSetup || this.craftingTableSetup.status !== 'running') return false;
+    if (this.gameplayTransactions?.snapshot?.()?.pending?.requestId === this.craftingTableSetup.transferRequestId)
+      this.gameplayTransactions.cancel(reason);
+    if (this.survivalPlacement?.snapshot?.()?.pending?.requestId === this.craftingTableSetup.placementRequestId)
+      this.survivalPlacement.cancel(reason);
+    if (this.containerOpenExecutor?.snapshot?.()?.pending?.requestId === this.craftingTableSetup.openRequestId)
+      this.containerOpenExecutor.cancel(reason);
+    this.failCraftingTableSetup(reason); return true;
   }
 
   hasOpenCraftingTable() {
