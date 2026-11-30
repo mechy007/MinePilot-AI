@@ -2355,6 +2355,21 @@ class BedrockGameplayBridge {
     return this.finishResourceGather('stopped', reason);
   }
 
+  hasOpenCraftingTable() {
+    if (!this.spawned || this.closed || !Number.isInteger(this.dimension) ||
+        !this.containerSessions || !this.terrain || !finitePosition(this.position)) return false;
+    return this.containerSessions.snapshot().open.some(entry => {
+      if (entry?.type !== 1 || entry.dimension !== this.dimension || !entry.position ||
+          Math.hypot(this.position.x - (entry.position.x + 0.5),
+            this.position.y - (entry.position.y + 0.5),
+            this.position.z - (entry.position.z + 0.5)) > 4.75) return false;
+      const age = this.terrain.observationAge?.(this.dimension,
+        entry.position.x, entry.position.y, entry.position.z);
+      return Number.isFinite(age) && age >= 0 && age <= 10000 &&
+        this.terrain.blockName(this.dimension, entry.position.x,
+          entry.position.y, entry.position.z) === 'minecraft:crafting_table';
+    });
+  }
   startCraftRecipe(raw, args) {
     if (this.closed || !this.spawned) return { status: 'rejected', reason: 'bedrock_world_not_ready' };
     if (this.itemStackNetManager !== true)
@@ -2365,7 +2380,9 @@ class BedrockGameplayBridge {
     const timesCrafted = args.timesCrafted ?? 1;
     const recipeId = typeof args.recipeId === 'string' ? args.recipeId : undefined;
     const inventory = this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
-    const plan = this.recipeCatalog?.resolve(resultItem, inventory, { recipeId, timesCrafted });
+    const plan = this.recipeCatalog?.resolve(resultItem, inventory, {
+      recipeId, timesCrafted, craftingTableOpen: this.hasOpenCraftingTable()
+    });
     if (plan?.status !== 'ready')
       return { status: plan?.status === 'blocked' ? 'blocked' : 'rejected',
         reason: plan?.reason ?? 'bedrock_recipe_catalog_unavailable',
