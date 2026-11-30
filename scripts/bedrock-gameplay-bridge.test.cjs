@@ -75,6 +75,20 @@ test('manual move commands reach the active controller and release through the s
   bridge.stop();
 });
 
+test('bridge installs its bounded block-break executor into the movement tick controller', () => {
+  const client = new Client();
+  let installed = null;
+  const movement = {
+    setBlockExecutor(executor) { installed = executor; },
+    stop() {}, stopPresence() {}, snapshot() { return {}; }
+  };
+  const bridge = new BedrockGameplayBridge(client, { movement, terrain: {} });
+  assert.ok(bridge.blockBreaker);
+  assert.equal(installed, bridge.blockBreaker);
+  assert.equal(typeof installed.start, 'function');
+  bridge.stop();
+});
+
 test('nearby wood target discovery uses only fresh decoded log observations within reach', () => {
   const client = new Client();
   const bridge = new BedrockGameplayBridge(client).start();
