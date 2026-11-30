@@ -2129,10 +2129,18 @@ test('crafting-table setup moves table to hotbar, selects it, places it and open
   assert.equal(bridge.craftingTableSetup.phase, 'awaiting_placement');
 
   placed = true;
+  hotbar = { known: true, observedAt: now, slots: [
+    { slot: 4, itemName: null, count: 0, empty: true, networkId: 0 }
+  ] };
   placement = { pending: null, last: { status: 'ok',
     requestId: bridge.craftingTableSetup.placementRequestId,
     serverBlockVerified: true, serverInventoryVerified: true,
     targetPosition: { x: 1, y: 64, z: 0 } } };
+  bridge.tickCraftingTableSetup();
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_open_hand_selection');
+  client.emit('mob_equipment', {
+    runtime_entity_id: 123n, selected_slot: 4, slot: 4, item: { network_id: 0, count: 0 }
+  });
   bridge.tickCraftingTableSetup();
   assert.equal(bridge.craftingTableSetup.phase, 'awaiting_open');
   client.emit('container_open', {
