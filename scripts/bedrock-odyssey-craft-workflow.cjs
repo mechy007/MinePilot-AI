@@ -284,8 +284,11 @@ function startBedrockOdysseyCraftWorkflow(world, skillId, args = {}, options = {
     const hasWoodInputs = [...counts.entries()].some(([name, count]) => count > 0 &&
       (/^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(name) ||
        /^minecraft:[a-z0-9_]+_planks$/.test(name)));
+    const missingRawWood = /^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(plan.missingItem ?? '');
+    const needsWoodVariant = plan.reason === 'matching_log_or_explicit_plank_variant_required';
     const canAcquireWood = ['craft', 'make'].includes(SKILLS.get(normalizeSkillId(skillId))?.family) &&
-      !hasWoodInputs && typeof world.findNearbyResourceTarget === 'function' &&
+      (!hasWoodInputs || missingRawWood || needsWoodVariant) &&
+      typeof world.findNearbyResourceTarget === 'function' &&
       typeof world.startResourceGather === 'function';
     if (!canAcquireWood) return { ...plan, executable: false };
     resourceTarget = world.findNearbyResourceTarget('wood');
@@ -309,6 +312,7 @@ function startBedrockOdysseyCraftWorkflow(world, skillId, args = {}, options = {
     waitingRequestId: null,
     phase,
     resourceTarget,
+    gatherCount: phase === 'gathering' ? 1 : 0,
     args: { ...args },
     status: phase === 'gathering' ? 'running' : (plan.alreadySatisfied ? 'completed' : 'running'),
     reason: phase === 'gathering' ? 'waiting_for_server_verified_wood_gather' :
@@ -339,6 +343,19 @@ function tickBedrockOdysseyCraftWorkflow(world) {
     if (gather?.status === 'collected' && gather.inventoryVerified === true) {
       const plan = buildCraftPlan(state.skillId, world, state.args);
       if (plan.status !== 'ready') {
+        const needsAnotherLog = /^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(plan.missingItem ?? '');
+        if (needsAnotherLog && state.gatherCount < 4) {
+          const nextTarget = world.findNearbyResourceTarget?.('wood');
+          if (nextTarget) {
+            const gathering = world.startResourceGather?.('wood_gathering', nextTarget, true);
+            if (gathering?.status === 'accepted') {
+              state.gatherCount++;
+              state.resourceTarget = nextTarget;
+              state.reason = 'additional_verified_wood_required_for_dependency_plan';
+              return snapshot(world);
+            }
+          }
+        }
         state.status = 'failed';
         state.reason = 'resource_gather_verified_but_dependency_plan_still_blocked:' + plan.reason;
         state.completedAt = world.clock();
