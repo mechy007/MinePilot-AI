@@ -24,11 +24,12 @@ test('explicit ODYSSEY crafting dispatch starts a recursive Bedrock workflow; pr
   client.emit('level_chunk', { x: 0, z: 0, dimension: 0 });
   bridge.layerEight = null;
   bridge.itemStackNetManager = true;
+  let inventoryItems = [{ empty: false, slot: 0, itemName: 'minecraft:oak_log', count: 1 }];
   bridge.inventoryLedger = {
     playerInventory: () => ({
       known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
       unresolvedItemCount: 0, generation: 1, revision: 1, observedAt: Date.now(),
-      items: [{ empty: false, slot: 0, itemName: 'minecraft:oak_log', count: 1 }]
+      items: inventoryItems.map(item => ({ ...item }))
     }),
     snapshot: () => ({ player: { known: true, fresh: true, items: [] }, windows: [] })
   };
@@ -66,6 +67,7 @@ test('explicit ODYSSEY crafting dispatch starts a recursive Bedrock workflow; pr
   assert.equal(calls[0].args.resultItem, 'minecraft:oak_planks');
 
   bridge.pendingCraft = null;
+  inventoryItems = [{ empty: false, slot: 0, itemName: 'minecraft:oak_planks', count: 4 }];
   bridge.lastCraft = {
     requestId: calls[0].raw.requestId, status: 'ok',
     serverAcknowledged: true, inventoryVerified: true
@@ -75,6 +77,7 @@ test('explicit ODYSSEY crafting dispatch starts a recursive Bedrock workflow; pr
   assert.equal(calls[1].args.resultItem, 'minecraft:crafting_table');
 
   bridge.pendingCraft = null;
+  inventoryItems = [{ empty: false, slot: 0, itemName: 'minecraft:crafting_table', count: 1 }];
   bridge.lastCraft = {
     requestId: calls[1].raw.requestId, status: 'ok',
     serverAcknowledged: true, inventoryVerified: true
