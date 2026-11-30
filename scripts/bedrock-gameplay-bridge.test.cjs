@@ -413,12 +413,20 @@ test('Android gameplay inbox carries joystick commands through controller execut
   assert.equal(manual.status, 'accepted');
   assert.equal(manual.requestId, 'cmd-manual');
   assert.equal(manual.dispatchAccepted, true);
-  assert.equal(manual.executionStage, 'movement_controls_applied');
-  assert.equal(manual.serverConfirmation, 'correction_only_if_prediction_differs');
+  assert.equal(manual.executionStage, 'dispatched');
+  assert.equal(manual.serverConfirmation, 'awaiting_authoritative_position_change');
+  assert.ok(manual.movementTelemetry);
   assert.deepEqual(manualInputs[0], {
     mode: 'vector', ticks: 8, vector: { x: 0.4, y: 0.7 },
     jump: true, sprint: true, sneak: false
   });
+  assert.equal(bridge.confirmPendingManualMovement(
+    { x: origin.x + 0.5, y: origin.y, z: origin.z }, Date.now() + 10), true);
+  const confirmed = JSON.parse(readFileSync(receiptPath, 'utf8'));
+  assert.equal(confirmed.status, 'ok');
+  assert.equal(confirmed.executionStage, 'server_confirmed');
+  assert.equal(confirmed.serverConfirmation, 'authoritative_position_changed');
+  assert.equal(confirmed.actionTiming.serverConfirmed, true);
   const manualStop = cmd('cmd-manual-stop', 'manual_stop');
   assert.equal(manualStop.status, 'ok');
   assert.equal(releases, 1);
