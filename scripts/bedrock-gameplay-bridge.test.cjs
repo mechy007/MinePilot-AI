@@ -224,7 +224,10 @@ test('ODYSSEY execution dispatcher waits for server equipment confirmation befor
     runtime_entity_id: 123n, selected_slot: 3, slot: 3, item: { network_id: 42, count: 1 }
   });
   bridge.tickLearning();
-  assert.equal(bridge.snapshot().odysseyWorkflow.status, 'completed');
+  const completedWorkflow = bridge.snapshot().odysseyWorkflow;
+  assert.equal(completedWorkflow.status, 'completed', JSON.stringify({ workflow: completedWorkflow,
+    hotbar: bridge.hotbarSelectionSnapshot(), selectedSlot: bridge.selectedHotbarSlot,
+    equipmentNetworkId: bridge.lastEquipmentNetworkId }));
   assert.equal(bridge.snapshot().odysseyWorkflow.verified, true);
   bridge.stop();
 });
