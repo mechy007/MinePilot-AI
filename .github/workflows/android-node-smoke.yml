@@ -52,6 +52,8 @@ on:
       - scripts/bedrock-inventory-ledger.test.cjs
       - scripts/bedrock-odyssey-observation-executor.cjs
       - scripts/bedrock-odyssey-observation-executor.test.cjs
+      - scripts/bedrock-odyssey-native-integration.cjs
+      - scripts/bedrock-odyssey-native-integration.test.cjs
       - 'scripts/android-xbox-auth-probe*.cjs'
       - 'scripts/android-friend-world-session*.cjs'
       - 'scripts/android-friend-world-session.test.cjs'
@@ -78,7 +80,7 @@ jobs:
       - name: Test Xbox sign-in program with synthetic account responses
         run: node --test scripts/android-xbox-auth-probe.test.cjs scripts/session-diagnostics.test.cjs
       - name: Test Bedrock inventory, bridge and stack transaction contracts
-        run: node --test scripts/bedrock-inventory-ledger.test.cjs scripts/bedrock-stack-request-manager.test.cjs scripts/bedrock-recipe-catalog.test.cjs scripts/bedrock-odyssey-observation-executor.test.cjs scripts/bedrock-native-skill-system.test.cjs scripts/bedrock-resource-progression.test.cjs scripts/bedrock-block-placement.test.cjs
+        run: node --test scripts/bedrock-inventory-ledger.test.cjs scripts/bedrock-stack-request-manager.test.cjs scripts/bedrock-recipe-catalog.test.cjs scripts/bedrock-odyssey-observation-executor.test.cjs scripts/bedrock-odyssey-native-integration.test.cjs scripts/bedrock-native-skill-system.test.cjs scripts/bedrock-resource-progression.test.cjs scripts/bedrock-block-placement.test.cjs
       - name: Stage SDK and run runtime smoke checks
         env:
           MINEPILOT_SKIP_SDK_CONTRACT_TESTS: '1'
@@ -148,12 +150,16 @@ jobs:
                   data = apk.read(f"lib/arm64-v8a/{name}")
                   assert data[:6] == bytes.fromhex("7f454c460201"), name
                   assert int.from_bytes(data[18:20], "little") == 183, name
-              for name in ("bedrock-sdk.zip", "Node.js-LICENSE.txt", "Node.js-Mobile-LICENSE.txt"):
+              for name in ("bedrock-sdk.zip", "Node.js-LICENSE.txt", "Node.js-Mobile-LICENSE.txt", "odyssey_native_skill_catalog.json"):
                   assert apk.getinfo(f"assets/{name}").file_size > 0, name
+              import json
+              odyssey = json.loads(apk.read("assets/odyssey_native_skill_catalog.json"))
+              assert odyssey["total"] == 183, "ODYSSEY Android catalogue must contain all 183 skills"
+              assert len(odyssey["skills"]) == 183, "ODYSSEY Android catalogue entry count mismatch"
               with ZipFile(BytesIO(apk.read("assets/bedrock-sdk.zip"))) as sdk:
                   for entry in ("node-smoke.cjs", "xbox-auth-probe.cjs",
                                 "friend-world-session.cjs", "android-friend-world-join.cjs", "bedrock-inventory-ledger.cjs",
-                                "bedrock-skill-coordinator.cjs", "bedrock-resource-progression.cjs",
+                                "bedrock-skill-coordinator.cjs", "bedrock-resource-progression.cjs", "bedrock-odyssey-native-integration.cjs",
                                 "prismarine-world-client.mjs", "runtime/bedrock/index.cjs",
                                 "runtime/bedrock/events/event-bus.cjs",
                                 "runtime/bedrock/adapters/packet-normalizer.cjs",

@@ -804,6 +804,17 @@ public final class DashboardActivity extends Activity {
             Toast.makeText(this, "Join your Bedrock world before starting a mission.", Toast.LENGTH_LONG).show();
             return;
         }
+        if (skillId.startsWith("odyssey_")) {
+            String displayName = skillId.substring("odyssey_".length()).replace('_', ' ');
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Bedrock compatibility · " + displayName)
+                    .setMessage("This is a read-only compatibility preview for an ODYSSEY skill migrated into MinePilot's native Bedrock registry. It checks declared prerequisites, Bedrock capability gaps and dependency information. It does not execute Minecraft actions. Unsupported or unverified actions remain blocked.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Preview", (dialog, which) ->
+                            requestGameplay("native_skill_start", true, null, null, 0, skillId))
+                    .show();
+            return;
+        }
         String title;
         String details;
         switch (skillId) {
@@ -1333,6 +1344,10 @@ public final class DashboardActivity extends Activity {
         String movementAuthority = current.getString("movement_authority", "unknown");
         String movementAuthoritySource = current.getString("movement_authority_source", "unknown");
         String command = current.getString("last_command", "");
+        String odysseyPreviewSkill = current.getString("last_odyssey_preview_skill", "");
+        String odysseyPreviewStatus = current.getString("last_odyssey_preview_status", "");
+        String odysseyPreviewBand = current.getString("last_odyssey_preview_band", "");
+        String odysseyPreviewGaps = current.getString("last_odyssey_preview_gaps", "");
         String task = current.getString("gameplay_task", "");
         String taskState = current.getString("gameplay_task_state", "");
         String movementOwner = current.getString("movement_owner", "");
@@ -1499,7 +1514,12 @@ public final class DashboardActivity extends Activity {
                             + " · Runtime: " + current.getString("last_command_execution_stage", "awaiting receipt").replace('_', ' ')
                             + " · Dispatch accepted: " + current.getBoolean("last_command_dispatch_accepted", false)
                             + (current.getString("last_command_server_confirmation", "").isEmpty() ? "" :
-                                " · Server: " + current.getString("last_command_server_confirmation").replace('_', ' '))));
+                                " · Server: " + current.getString("last_command_server_confirmation").replace('_', ' ')))
+                        + (odysseyPreviewSkill.isEmpty() ? "" : "\nODYSSEY preview: "
+                            + odysseyPreviewSkill.replace("odyssey_", "").replace('_', ' ')
+                            + " · " + odysseyPreviewStatus.replace('_', ' ')
+                            + " · " + odysseyPreviewBand.replace('_', ' ')
+                            + (odysseyPreviewGaps.isEmpty() ? "" : "\nRemaining Bedrock gaps: " + odysseyPreviewGaps)));
         inspectWorld.setVisibility(playing ? View.VISIBLE : View.GONE);
         waitHere.setVisibility(playing ? View.VISIBLE : View.GONE);
         planFollow.setVisibility(playing ? View.VISIBLE : View.GONE);

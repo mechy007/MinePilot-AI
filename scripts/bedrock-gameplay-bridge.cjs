@@ -14,7 +14,7 @@ const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
 const { BedrockRecipeCatalog, sumItem } = require('./bedrock-recipe-catalog.cjs');
 const { buildFirstPersonScene } = require('./bedrock-first-person-scene.cjs');
 const { BedrockTerrainCheck } = require('./bedrock-terrain-check.cjs');
-const { gameplaySkillManifest, tickLearningEngine, tickBedrockSkillEcosystem, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, startBedrockNativeSkill, executeBedrockNativeObservation } = require('./bedrock-skill-manifest.cjs');
+const { gameplaySkillManifest, tickLearningEngine, tickBedrockSkillEcosystem, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, odysseyCapabilityStates, startBedrockNativeSkill, executeBedrockNativeObservation, planBedrockNativeOdysseySkill } = require('./bedrock-skill-manifest.cjs');
 const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skill-system.cjs');
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
 
@@ -1655,6 +1655,14 @@ class BedrockGameplayBridge {
         return executeBedrockNativeObservation(this, raw.skillId, raw.args ?? {});
       if (raw.skillId === 'wood_gathering' || raw.skillId === 'stone_gathering')
         return this.startResourceGather(raw.skillId, raw.args?.position, raw.confirmed === true);
+      // ODYSSEY cards are native registry entries, but this command is a
+      // readiness/plan preview only. Composite execution stays closed until
+      // every required Bedrock executor and authoritative postcondition exists.
+      if (typeof raw.skillId === 'string' && raw.skillId.startsWith('odyssey_')) {
+        const skillId = raw.skillId.slice('odyssey_'.length);
+        const manifest = evaluateCapabilities(this);
+        return planBedrockNativeOdysseySkill(skillId, odysseyCapabilityStates(this, manifest));
+      }
       return startBedrockNativeSkill(this, evaluateCapabilities(this), learningEngineFor(this),
         raw.skillId, { confirmed: raw.confirmed });
     }
@@ -2383,6 +2391,20 @@ class BedrockGameplayBridge {
       ...(command?.action === 'odyssey_observe' && result.status === 'ok' ? {
         primitive: result.primitive, result: result.result, observedAt: result.observedAt,
         verifiedBy: result.verifiedBy, readOnly: true, executed: false
+      } : {}),
+      ...(command?.action === 'native_skill_start' &&
+          typeof command.skillId === 'string' && command.skillId.startsWith('odyssey_') ? {
+        odysseyPreview: {
+          skillId: typeof result.nativeSkillId === 'string' ? result.nativeSkillId : command.skillId,
+          status: typeof result.status === 'string' ? result.status : 'blocked',
+          reason: typeof result.reason === 'string' ? result.reason.slice(0, 120) : 'preview_unavailable',
+          compatibilityBand: typeof result.compatibilityBand === 'string' ? result.compatibilityBand : 'unknown',
+          remainingGaps: Array.isArray(result.remainingGaps)
+            ? result.remainingGaps.slice(0, 16).filter(item => typeof item === 'string').map(item => item.slice(0, 96))
+            : [],
+          executable: false,
+          dispatchAllowed: false
+        }
       } : {})
     };
     this.lastReceipt = receipt;

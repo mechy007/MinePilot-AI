@@ -823,6 +823,34 @@ public final class WorldSessionProvider extends ContentProvider {
                         if (selectedSlot >= 0 && selectedSlot <= 8)
                             result.putInt("last_command_selected_slot", selectedSlot);
                     }
+                    JSONObject odysseyPreview = command.optJSONObject("odysseyPreview");
+                    if (odysseyPreview != null) {
+                        String skillId = odysseyPreview.optString("skillId", "");
+                        String previewStatus = odysseyPreview.optString("status", "");
+                        String compatibilityBand = odysseyPreview.optString("compatibilityBand", "");
+                        String previewReason = odysseyPreview.optString("reason", "");
+                        if (skillId.matches("odyssey_[a-z][a-z0-9_]{2,47}"))
+                            result.putString("last_odyssey_preview_skill", skillId);
+                        if (previewStatus.matches("[a-z_]{2,32}"))
+                            result.putString("last_odyssey_preview_status", previewStatus);
+                        if (compatibilityBand.matches("[a-z_]{2,64}"))
+                            result.putString("last_odyssey_preview_band", compatibilityBand);
+                        if (previewReason.matches("[a-z_]{1,120}"))
+                            result.putString("last_odyssey_preview_reason", previewReason);
+                        org.json.JSONArray gaps = odysseyPreview.optJSONArray("remainingGaps");
+                        if (gaps != null) {
+                            StringBuilder summary = new StringBuilder();
+                            for (int i = 0; i < Math.min(6, gaps.length()); i++) {
+                                String gap = gaps.optString(i, "");
+                                if (!gap.matches("[a-zA-Z0-9_:./-]{1,96}")) continue;
+                                if (summary.length() > 0) summary.append(", ");
+                                summary.append(gap);
+                            }
+                            result.putString("last_odyssey_preview_gaps", summary.toString());
+                        }
+                        // A compatibility preview is never a gameplay dispatch.
+                        result.putBoolean("last_odyssey_preview_executable", false);
+                    }
                 }
             }
         } else if ("failed".equals(phase) || "stopped".equals(phase) || "disconnected".equals(phase)) {
