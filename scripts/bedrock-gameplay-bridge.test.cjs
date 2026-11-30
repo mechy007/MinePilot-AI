@@ -1992,3 +1992,30 @@ test('stone gathering verifies the fresh item in the currently selected hotbar s
   assert.equal(breakCalls, 1);
   bridge.stop();
 });
+
+
+test('crafting-table session is trusted only for a fresh nearby server-open table block', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client).start();
+  initialized(client, bridge);
+  let age = 100;
+  bridge.terrain = {
+    observationAge(dimension, x, y, z) {
+      assert.equal(dimension, 0);
+      assert.deepEqual({ x, y, z }, { x: 9, y: 64, z: 10 });
+      return age;
+    },
+    blockName() { return 'minecraft:crafting_table'; }
+  };
+  const table = { x: 9, y: 64, z: 10 };
+  client.emit('container_open', {
+    window_id: 4, window_type: 1, position: table, target_entity_id: 0n
+  });
+  assert.equal(bridge.hasOpenCraftingTable(), true);
+  age = 10001;
+  assert.equal(bridge.hasOpenCraftingTable(), false, 'stale table terrain must not unlock 3x3 crafting');
+  age = 100;
+  client.emit('container_close', { window_id: 4, window_type: 1, server_initiated_close: true });
+  assert.equal(bridge.hasOpenCraftingTable(), false, 'closed server window must not unlock 3x3 crafting');
+  bridge.stop();
+});
