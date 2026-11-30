@@ -1531,10 +1531,19 @@ public final class DashboardActivity extends Activity {
         }
         learningNextTaskId = current.getString("learning_next_task_id", "");
         boolean learningActive = playing && current.getBoolean("learning_active", false);
+        boolean odysseyWorkflowRunning = playing &&
+                "running".equals(current.getString("odyssey_workflow_status", ""));
         learningAutopilotEnabled = playing && current.getBoolean("learning_autopilot_enabled", false);
         if (learningState != null) {
             if (!playing) {
                 learningState.setText("Connect to a Bedrock world to load reusable skills and curriculum.");
+            } else if (odysseyWorkflowRunning) {
+                learningState.setText("ODYSSEY WORKFLOW RUNNING · "
+                        + current.getString("odyssey_workflow_skill", "crafting").replace('_', ' ')
+                        + "\\nVerified recipe steps: " + current.getInt("odyssey_workflow_step")
+                        + " / " + current.getInt("odyssey_workflow_steps")
+                        + "\\nStatus: " + current.getString("odyssey_workflow_reason", "awaiting_server_confirmation")
+                        .replace('_', ' '));
             } else if (learningActive) {
                 learningState.setText("RUNNING · " + current.getString("learning_active_title", "Learning task")
                         + "\nGoal: " + current.getString("learning_active_goal", "unknown").replace('_', ' ')
@@ -1581,9 +1590,13 @@ public final class DashboardActivity extends Activity {
                     + current.getInt("odyssey_blocked") + " blocked");
         }
         if (learningStart != null) learningStart.setVisibility(
-                playing && !learningActive && !learningNextTaskId.isEmpty() ? View.VISIBLE : View.GONE);
-        if (learningStop != null) learningStop.setVisibility(
-                learningActive ? View.VISIBLE : View.GONE);
+                playing && !learningActive && !odysseyWorkflowRunning &&
+                        !learningNextTaskId.isEmpty() ? View.VISIBLE : View.GONE);
+        if (learningStop != null) {
+            learningStop.setVisibility(learningActive || odysseyWorkflowRunning ? View.VISIBLE : View.GONE);
+            learningStop.setText(odysseyWorkflowRunning && !learningActive
+                    ? "Stop ODYSSEY workflow" : "Stop learning task");
+        }
         if (learningAutopilot != null) {
             learningAutopilot.setVisibility(playing ? View.VISIBLE : View.GONE);
             learningAutopilot.setText(learningAutopilotEnabled
