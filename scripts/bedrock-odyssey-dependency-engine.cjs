@@ -245,6 +245,7 @@ function snapshot(world) {
   if (!state) return snapshotBedrockOdysseyExecution(world);
   return {
     status: state.status,
+    verified: state.status === 'completed',
     phase: state.phase,
     workflowId: state.workflowId,
     skillId: state.skillId,
