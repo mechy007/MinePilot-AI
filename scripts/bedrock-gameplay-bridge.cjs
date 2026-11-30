@@ -16,6 +16,7 @@ const { planBedrockOdysseyDependencyWorkflow, startBedrockOdysseyDependencyWorkf
   snapshotBedrockOdysseyDependencyWorkflow, summarizeBedrockOdysseyDependencyEngine } =
   require('./bedrock-odyssey-dependency-engine.cjs');
 const { cancelBedrockOdysseyExecution } = require('./bedrock-odyssey-execution-engine.cjs');
+const { BedrockActionTimeManager } = require('./bedrock-action-time-manager.cjs');
 const { normalizeBedrockBlockId, validateBedrockBlockPosition, isBedrockAirBlock, buildBedrockSetBlockCommand } = require('./bedrock-block-placement.cjs');
 const { BedrockStackRequestManager } = require('./bedrock-stack-request-manager.cjs');
 const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
@@ -74,6 +75,7 @@ class BedrockGameplayBridge {
     }
     this.client = client;
     this.clock = options.clock ?? Date.now;
+    this.actionTimeManager = options.actionTimeManager ?? new BedrockActionTimeManager({ clock: this.clock });
     this.commandPath = options.commandPath ?? null;
     this.receiptPath = options.receiptPath ?? null;
     this.manualInputPath = options.manualInputPath ?? null;
@@ -1503,6 +1505,7 @@ class BedrockGameplayBridge {
     const movementSystem = this.movement?.snapshot?.() ?? null;
     const terrainCheck = this.checkTerrainReadiness();
     return {
+      actionTiming: this.actionTimeManager.snapshot(),
       commandTelemetry: { ...this.commandTelemetry, byAction: { ...this.commandTelemetry.byAction },
         events: this.commandTelemetry.events.map(event => ({ ...event })),
         last: this.commandTelemetry.last ? { ...this.commandTelemetry.last } : null },
@@ -2171,8 +2174,12 @@ class BedrockGameplayBridge {
       serverObserved: pending.observed, completedAt: this.clock()
     };
     this.lastBlockPlacement = detail;
+    const actionTiming = pending.requestId ? this.actionTimeManager.complete(pending.requestId, {
+      status, serverConfirmed: status === 'ok', completedAt: detail.completedAt
+    }) : null;
     if (this.lastReceipt?.requestId === pending.requestId) {
-      const receipt = { ...this.lastReceipt, status, reason, blockPlacement: detail };
+      const receipt = { ...this.lastReceipt, status, reason, blockPlacement: detail,
+        ...(actionTiming ? { actionTiming } : {}) };
       this.lastReceipt = receipt;
       if (this.receiptPath) {
         try { atomicJson(this.receiptPath, receipt); } catch {}
@@ -2746,9 +2753,12 @@ class BedrockGameplayBridge {
       completedAt: this.clock()
     };
     this.lastCraft = detail;
+    const actionTiming = pending.requestId ? this.actionTimeManager.complete(pending.requestId, {
+      status, serverConfirmed: status === 'ok', completedAt: detail.completedAt
+    }) : null;
     if (this.lastReceipt?.requestId === pending.requestId) {
       const receipt = { ...this.lastReceipt, status, reason, crafting: detail,
-        awaitingServerConfirmation: false };
+        awaitingServerConfirmation: false, ...(actionTiming ? { actionTiming } : {}) };
       this.lastReceipt = receipt;
       if (this.receiptPath) {
         try { atomicJson(this.receiptPath, receipt); } catch {}
@@ -2861,7 +2871,10 @@ class BedrockGameplayBridge {
     catch { command = null; }
     // agent_start performs its own tick before replacing the current task.
     // All other commands share the normal single 100 ms runtime tick.
+    const requestId = typeof command?.requestId === 'string' ? command.requestId : '';
+    if (requestId) this.actionTimeManager.begin(requestId, command?.action);
     const result = this.execute(command);
+    if (requestId) this.actionTimeManager.markDispatched(requestId);
     this.runtimeExtensions?.recordCommand?.(command, result);
     const completedPlacement = command?.action === 'odyssey_execute' && command?.primitive === 'placeBlock' &&
       this.lastBlockPlacement?.requestId === command?.requestId ? this.lastBlockPlacement : null;
@@ -2950,12 +2963,25 @@ class BedrockGameplayBridge {
         gameplayPostcondition: completion
       });
     }
+    if (requestId) {
+      if (result.status === 'accepted' || result.status === 'running' || result.awaitingServerConfirmation === true) {
+        receipt.actionTiming = this.actionTimeManager.snapshot().pending.find(item => item.requestId === requestId) ?? null;
+      } else {
+        receipt.actionTiming = this.actionTimeManager.complete(requestId, {
+          status: result.status, serverConfirmed: result.verified === true
+        });
+      }
+    }
     this.lastReceipt = receipt;
     try { atomicJson(this.receiptPath, receipt); }
     catch { this.lastReceipt = { status: 'rejected', reason: 'receipt_write_failed' }; }
   }
   recordGameplayTransactionCompletion(detail) {
     if (!detail || typeof detail.requestId !== 'string') return false;
+    const actionTiming = this.actionTimeManager.complete(detail.requestId, {
+      status: detail.status, serverConfirmed: detail.status === 'ok',
+      completedAt: detail.completedAt
+    });
     const receipt = this.lastReceipt?.requestId === detail.requestId ? this.lastReceipt : null;
     if (receipt) {
       const updated = {
@@ -2969,7 +2995,8 @@ class BedrockGameplayBridge {
             : detail.kind === 'transfer' ? 'source_and_destination_inventory_verified'
               : detail.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
         awaitingServerConfirmation: false,
-        gameplayPostcondition: { ...detail }
+        gameplayPostcondition: { ...detail },
+        ...(actionTiming ? { actionTiming } : {})
       };
       this.lastReceipt = updated;
       if (this.receiptPath) {
