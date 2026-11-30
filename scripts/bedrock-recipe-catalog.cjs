@@ -1,9 +1,9 @@
 'use strict';
 
-// Bedrock 1.26.60 recipe catalogue. Only exact-name, single-output recipes
-// which fit the player's 2x2 grid are offered to the autonomous crafting path.
-// Tag/MoLang ingredients, table-only 3x3 recipes and specialist stations remain
-// visible as unsupported metadata, never guessed or dispatched.
+// Bedrock 1.26.60 recipe catalogue. Exact-name, single-output recipes for the
+// player 2x2 grid and verified crafting-table 3x3 sessions are supported.
+// Table recipes are gated again at resolve time by a live server-open table session.
+// Tag/MoLang ingredients and specialist stations remain unsupported.
 
 const MAX_RECIPES = 20000;
 const MAX_RECIPE_ID = 128;
@@ -64,12 +64,12 @@ function normalizeRecipe(recipe, kind, registry) {
 
   if (kind === 'shaped') {
     if (!Number.isInteger(recipe.width) || !Number.isInteger(recipe.height) ||
-        recipe.width < 1 || recipe.height < 1 || recipe.width > 2 || recipe.height > 2 ||
+        recipe.width < 1 || recipe.height < 1 || recipe.width > 3 || recipe.height > 3 ||
         recipe.width * recipe.height !== inputs.length)
-      return { supported: false, reason: 'recipe_does_not_fit_player_two_by_two_grid' };
+      return { supported: false, reason: 'recipe_exceeds_bedrock_three_by_three_grid' };
   } else if (kind === 'shapeless') {
-    if (inputs.length > 4)
-      return { supported: false, reason: 'recipe_exceeds_player_two_by_two_grid' };
+    if (inputs.length > 9)
+      return { supported: false, reason: 'recipe_exceeds_bedrock_three_by_three_grid' };
   } else {
     return { supported: false, reason: 'recipe_kind_not_supported' };
   }
@@ -99,6 +99,10 @@ function normalizeRecipe(recipe, kind, registry) {
     networkId: recipe.network_id,
     kind,
     station: recipe.block,
+    gridSize: kind === 'shaped' ? Math.max(recipe.width, recipe.height) :
+      (ingredients.length > 4 ? 3 : 2),
+    requiresCraftingTable: kind === 'shaped'
+      ? recipe.width > 2 || recipe.height > 2 : ingredients.length > 4,
     resultItem,
     resultCount: output.count,
     ingredients: Array.from(totals, ([name, count]) => ({ name, count }))
@@ -192,7 +196,13 @@ class BedrockRecipeCatalog {
       return { status: 'rejected', reason: 'craft_count_must_be_between_1_and_8' };
     if (!validateInventory(inventory))
       return { status: 'blocked', reason: 'fresh_resolved_server_inventory_required' };
-    const candidates = this.recipes.filter(recipe => recipe.supported && recipe.resultItem === resultItem);
+    const allCandidates = this.recipes.filter(recipe => recipe.supported && recipe.resultItem === resultItem);
+    const tableCandidates = allCandidates.filter(recipe => recipe.requiresCraftingTable === true);
+    if (tableCandidates.length && options.craftingTableOpen !== true &&
+        (!options.recipeId || tableCandidates.some(recipe => recipe.id === options.recipeId)))
+      return { status: 'blocked', reason: 'crafting_table_session_required' };
+    const candidates = allCandidates.filter(recipe =>
+      recipe.requiresCraftingTable !== true || options.craftingTableOpen === true);
     const chosen = options.recipeId
       ? candidates.filter(recipe => recipe.id === options.recipeId)
       : candidates;
