@@ -2000,6 +2000,7 @@ test('crafting-table session is trusted only for a fresh nearby server-open tabl
   initialized(client, bridge);
   let age = 100;
   bridge.terrain = {
+    reset() {},
     observationAge(dimension, x, y, z) {
       assert.equal(dimension, 0);
       assert.deepEqual({ x, y, z }, { x: 9, y: 64, z: 10 });
