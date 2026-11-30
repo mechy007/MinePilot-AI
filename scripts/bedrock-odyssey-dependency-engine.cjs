@@ -537,7 +537,12 @@ function startBedrockOdysseyDependencyWorkflow(world, skillId, args = {}, option
   if (plan.strategy === 'already_satisfied')
     return { status: 'completed', accepted: true, verified: true, skillId: normalizeId(skillId),
       reason: plan.reason, stepCount: plan.steps.length, stepIndex: plan.steps.length };
-  const graph = dependencyOrder(normalizeId(skillId));
+  // A ready native executor owns its own internal workflow (notably recursive
+  // crafting). Keep it as a single scheduler step so timing instrumentation
+  // does not expand and re-run its catalog prerequisites as separate skills.
+  const graph = plan.strategy === 'verified_single_skill_executor'
+    ? { order: [normalizeId(skillId)] }
+    : dependencyOrder(normalizeId(skillId));
   const requiredCounts = requiredCountsFor(normalizeId(skillId),
     Number.isInteger(args.count) ? Math.max(1, Math.min(64, args.count)) : 1);
   const steps = graph.order.map(nodeId => ({
