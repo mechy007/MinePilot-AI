@@ -2020,3 +2020,125 @@ test('crafting-table session is trusted only for a fresh nearby server-open tabl
   assert.equal(bridge.hasOpenCraftingTable(), false, 'closed server window must not unlock 3x3 crafting');
   bridge.stop();
 });
+
+
+test('crafting-table setup moves table to hotbar, selects it, places it and opens a server-confirmed table window', () => {
+  const client = new Client();
+  let now = 10000;
+  let placed = false;
+  let inventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now,
+    windowId: 'inventory', container: { container_id: 'hotbar_and_inventory' }, slotCount: 36,
+    items: [
+      { slot: 4, itemName: null, count: 0, empty: true },
+      { slot: 12, itemName: 'minecraft:crafting_table', count: 1, empty: false }
+    ]
+  };
+  let hotbar = { known: true, observedAt: now, slots: [
+    { slot: 4, itemName: null, count: 0, empty: true, networkId: 0 }
+  ] };
+  let transaction = { pending: null, last: { status: 'idle' } };
+  let placement = { pending: null, last: { status: 'idle' } };
+  let open = { pending: null, last: { status: 'idle' } };
+  let transferArgs = null;
+  const gameplayTransactions = {
+    startTransfer(...args) {
+      transferArgs = args;
+      transaction = { pending: { requestId: args[0] }, last: { status: 'awaiting_server_confirmation', requestId: args[0] } };
+      return { status: 'accepted', reason: 'transfer_queued' };
+    },
+    snapshot() { return transaction; },
+    cancel() {}, close() {}
+  };
+  const survivalPlacement = {
+    start(requestId, support, face, confirmed) {
+      assert.equal(face, 1); assert.equal(confirmed, true);
+      placement = { pending: { requestId, support }, last: { status: 'awaiting_server_confirmation', requestId } };
+      return { status: 'accepted' };
+    },
+    snapshot() { return placement; },
+    cancel() {}, close() {}
+  };
+  const containerOpenExecutor = {
+    start(requestId, position, face, confirmed) {
+      assert.deepEqual(position, { x: 1, y: 64, z: 0 });
+      assert.equal(face, 1); assert.equal(confirmed, true);
+      open = { pending: { requestId }, last: { status: 'awaiting_server_confirmation', requestId } };
+      return { status: 'accepted' };
+    },
+    observeOpen(packet) {
+      open = { pending: null, last: { status: 'ok', requestId: open.pending.requestId,
+        serverOpenVerified: true } };
+    },
+    snapshot() { return open; },
+    cancel() {}, close() {}
+  };
+  const terrain = {
+    reset() {},
+    blockObservation(d, x, y, z) {
+      if (x === 1 && y === 63 && z === 0) return { fresh: true, name: 'minecraft:stone' };
+      if (x === 1 && y === 64 && z === 0) return { fresh: true, name: placed ? 'minecraft:crafting_table' : 'minecraft:air' };
+      return { fresh: false, name: null };
+    },
+    kind(d, x, y, z) { return x === 1 && y === 63 && z === 0 ? 'solid' : 'air'; },
+    blockName(d, x, y, z) {
+      if (x === 1 && y === 64 && z === 0) return placed ? 'minecraft:crafting_table' : 'minecraft:air';
+      if (x === 1 && y === 63 && z === 0) return 'minecraft:stone';
+      return 'minecraft:air';
+    },
+    observationAge() { return 10; },
+    blockId() { return 1; }
+  };
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now, terrain,
+    inventoryLedger: { playerInventory: () => ({ ...inventory, observedAt: now }), reset() {}, snapshot: () => ({ generation: 1 }) },
+    layerThree: { hotbarItems: () => hotbar, reset() {}, observeInventorySlot() {}, observeInventory() {} },
+    gameplayTransactions, survivalPlacement, containerOpenExecutor
+  }).start();
+  initialized(client, bridge);
+  bridge.position = { x: 0.5, y: 64, z: 0.5 };
+  bridge.lastServerPositionAt = now;
+  bridge.positionUsable = () => true;
+  bridge.playerGameMode = 'survival';
+  const started = bridge.startCraftingTableSetup();
+  assert.equal(started.status, 'accepted');
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_transfer');
+  assert.equal(transferArgs[1].slot, 12);
+  assert.equal(transferArgs[2].slot, 4);
+  assert.equal(transferArgs[3], 1);
+
+  hotbar = { known: true, observedAt: now, slots: [
+    { slot: 4, itemName: 'minecraft:crafting_table', count: 1, empty: false, networkId: 77 }
+  ] };
+  inventory = { ...inventory, revision: 2, observedAt: now + 1, items: [
+    { slot: 4, itemName: 'minecraft:crafting_table', count: 1, empty: false },
+    { slot: 12, itemName: null, count: 0, empty: true }
+  ] };
+  transaction = { pending: null, last: { status: 'ok', requestId: transferArgs[0], postconditionVerified: true } };
+  now++;
+  bridge.tickCraftingTableSetup();
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_selection');
+  client.emit('mob_equipment', {
+    runtime_entity_id: 123n, selected_slot: 4, slot: 4, item: { network_id: 77, count: 1 }
+  });
+  bridge.tickCraftingTableSetup();
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_placement');
+
+  placed = true;
+  placement = { pending: null, last: { status: 'ok',
+    requestId: bridge.craftingTableSetup.placementRequestId,
+    serverBlockVerified: true, serverInventoryVerified: true,
+    targetPosition: { x: 1, y: 64, z: 0 } } };
+  bridge.tickCraftingTableSetup();
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_open');
+  client.emit('container_open', {
+    window_id: 4, window_type: 1, position: { x: 1, y: 64, z: 0 }, target_entity_id: 0n
+  });
+  bridge.tickCraftingTableSetup();
+  const completed = bridge.craftingTableSetupSnapshot();
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.verified, true);
+  assert.equal(bridge.hasOpenCraftingTable(), true);
+  bridge.stop();
+});
