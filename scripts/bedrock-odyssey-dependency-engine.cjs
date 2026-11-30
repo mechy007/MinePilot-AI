@@ -495,6 +495,7 @@ function dispatchNext(world, state) {
       return finish(world, state, 'failed', 'dependency_step_attempt_limit:' + step.skillId);
     beginStepTiming(world, state, step);
     const result = startBedrockOdysseyExecution(world, step.skillId, step.args, { confirmed: true });
+    state.initialExecutorStatus ??= result.status;
     if (result.status === 'completed' && result.verified === true) {
       completeStepTiming(world, state, { status: 'completed', serverConfirmed: true });
       if (!isSatisfied(world, step.skillId, step.requiredCount, step.args))
@@ -566,7 +567,10 @@ function startBedrockOdysseyDependencyWorkflow(world, skillId, args = {}, option
   };
   RUNS.set(world, state);
   const initial = dispatchNext(world, state);
-  return { ...initial, accepted: initial.status === 'running' || initial.status === 'completed', dependencyAware: true };
+  return { ...initial,
+    ...(plan.strategy === 'verified_single_skill_executor' && initial.status === 'running' &&
+        state.initialExecutorStatus === 'accepted' ? { status: 'accepted', workflowStatus: 'running' } : {}),
+    accepted: initial.status === 'running' || initial.status === 'completed', dependencyAware: true };
 }
 
 function tickBedrockOdysseyDependencyWorkflow(world) {
