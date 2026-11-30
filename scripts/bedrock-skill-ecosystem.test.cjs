@@ -74,6 +74,9 @@ test('the dependency graph connects every progression skill to the shared world 
   assert.ok(graph.nodes.some(node => node.id === 'resource_progression'));
   assert.ok(graph.edges.some(edge => edge.from === 'inventory_observation' && edge.to === 'resource_progression'));
   assert.ok(graph.edges.some(edge => edge.from === 'resource_progression' && edge.to === 'stone_gathering'));
+  assert.ok(graph.edges.some(edge => edge.from === 'world_inspection' && edge.to === 'container_open'));
+  assert.ok(graph.edges.some(edge => edge.from === 'container_open' && edge.to === 'container_transfer'));
+  assert.ok(graph.edges.some(edge => edge.from === 'container_transfer' && edge.to === 'inventory_observation'));
   assert.ok(graph.crossDomainEdgeCount >= 35,
     'the ecosystem should connect observation, movement, survival, inventory and gameplay families');
   assert.equal(graph.capabilityGapCount, CAPABILITY_SOLUTIONS.length);

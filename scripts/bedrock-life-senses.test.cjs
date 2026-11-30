@@ -26,6 +26,22 @@ test('life senses prioritize death, health, nearby threat and hunger from observ
   assert.equal(life.snapshot(world).nearbyEntities.length,0);
 });
 
+test('vital timestamps advance only when that vital is observed and reset between dimensions',()=>{
+  let now=1000;
+  const life=new BedrockLifeSenses({clock:()=>now});
+  life.reset(0);
+  life.observeVitals({health:18,hunger:12,air:300});
+  assert.deepEqual(life.snapshot({spawned:true,dimension:0}).vitalObservedAt,
+    {health:1000,hunger:1000,air:1000});
+  now=1500;
+  life.observeVitals({health:17});
+  assert.deepEqual(life.snapshot({spawned:true,dimension:0}).vitalObservedAt,
+    {health:1500,hunger:1000,air:1000});
+  life.reset(1);
+  assert.deepEqual(life.snapshot({spawned:true,dimension:1}).vitalObservedAt,
+    {health:null,hunger:null,air:null});
+});
+
 test('unknown entity types and unknown voxel terrain never imply danger or safe walking',()=>{
   const life=new BedrockLifeSenses({clock:()=>1000});
   life.reset(0);

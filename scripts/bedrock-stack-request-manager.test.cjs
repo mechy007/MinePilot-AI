@@ -31,7 +31,18 @@ test('normalizes Bedrock 1.26.60 action IDs and validates slot addresses', () =>
     source: slot('inventory', 9), destination: slot('hotbar', 0) }), /count/);
   assert.throws(() => normalizeAction({ type_id: 'craft_recipe', recipe_network_id: -1 }), /recipe network id/);
   assert.throws(() => normalizeAction({ type_id: 'execute_javascript' }), /unsupported action/);
-  for (const type_id of ['drop','destroy','consume','craft_recipe_auto','craft_creative'])
+  assert.deepEqual(normalizeAction({ type_id: 'drop', count: 2,
+    source: slot('inventory', 9, 31), randomly: false }),
+    { type_id: 'drop', legacy_type_id: 3, count: 2,
+      source: { slot_type: { container_id: 'inventory' }, slot: 9, stack_id: 31 },
+      randomly: false });
+  assert.deepEqual(normalizeAction({ type_id: 'consume', count: 1,
+    source: slot('inventory', 9, 31) }),
+    { type_id: 'consume', legacy_type_id: 5, count: 1,
+      source: { slot_type: { container_id: 'inventory' }, slot: 9, stack_id: 31 } });
+  assert.throws(() => normalizeAction({ type_id: 'consume', count: 2,
+    source: slot('inventory', 9, 31) }), /exactly one/);
+  for (const type_id of ['destroy','craft_recipe_auto','craft_creative'])
     assert.throws(() => normalizeAction({ type_id, count: 1, source: slot('inventory', 9) }), /unsupported action/);
   assert.throws(() => normalizeAction({ type_id: 'take', count: 1,
     source: slot('inventory', 256), destination: slot('hotbar', 0) }), /slot/);

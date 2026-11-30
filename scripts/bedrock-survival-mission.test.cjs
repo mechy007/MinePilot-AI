@@ -114,8 +114,9 @@ test('manifest never labels unsupported food, attacks, recipes or building as ex
   assert.ok(catalog.permittedGoalNames.includes('survive'));
   const skill=Object.fromEntries(catalog.skills.map(x=>[x.name,x]));
   assert.equal(skill.explore.state,'experimental');
-  for(const name of ['eat_food','attack_hostile'])
-    assert.equal(skill[name].state,'unsupported');
+  assert.ok(['blocked','unsupported'].includes(skill.eat_food.state),
+    'food use must remain gated until fresh hunger and inventory evidence are available');
+  assert.equal(skill.attack_hostile.state,'unsupported');
   assert.equal(skill.craft.state,'blocked',
     'crafting is blocked without an observed server recipe catalogue and fresh authoritative inventory');
   assert.equal(skill.build_shelter.state,'preview_only');

@@ -12,6 +12,11 @@ const { normalizeBedrockBlockId, validateBedrockBlockPosition, isBedrockAirBlock
 const { BedrockStackRequestManager } = require('./bedrock-stack-request-manager.cjs');
 const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
 const { BedrockRecipeCatalog, sumItem } = require('./bedrock-recipe-catalog.cjs');
+const { BedrockGameplayTransactionSuite } = require('./bedrock-gameplay-transaction-suite.cjs');
+const { BedrockSurvivalPlacement } = require('./bedrock-survival-placement.cjs');
+const { BedrockContainerSessions } = require('./bedrock-container-sessions.cjs');
+const { BedrockContainerOpenExecutor } = require('./bedrock-container-open.cjs');
+const { getBedrockSkillCoordinator } = require('./bedrock-skill-coordinator.cjs');
 const { buildFirstPersonScene } = require('./bedrock-first-person-scene.cjs');
 const { BedrockTerrainCheck } = require('./bedrock-terrain-check.cjs');
 const { gameplaySkillManifest, tickLearningEngine, tickBedrockSkillEcosystem, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, odysseyCapabilityStates, startBedrockNativeSkill, executeBedrockNativeObservation, planBedrockNativeOdysseySkill } = require('./bedrock-skill-manifest.cjs');
@@ -134,6 +139,20 @@ class BedrockGameplayBridge {
     this.stackRequests = new BedrockStackRequestManager(this.client, {
       isEnabled: () => this.itemStackNetManager === true, timeoutMs: 5000
     });
+    this.containerSessions = options.containerSessions ?? new BedrockContainerSessions({ clock: this.clock });
+    this.containerOpenExecutor = options.containerOpenExecutor ??
+      (this.terrain && this.inventoryLedger
+        ? new BedrockContainerOpenExecutor(this, { clock: this.clock }) : null);
+    this.pendingGameplayTransactionCompletions = new Map();
+    this.gameplayTransactions = options.gameplayTransactions ?? new BedrockGameplayTransactionSuite({
+      ledger: this.inventoryLedger,
+      stackRequests: this.stackRequests,
+      isAddressOpen: address => this.containerSessions.isAddressOpen(address, { dimension: this.dimension }),
+      clock: this.clock,
+      getHunger: () => Number.isFinite(this.lifeSenses?.hunger) && Number.isFinite(this.lifeSenses?.vitalObservedAt?.hunger)
+        ? { value: this.lifeSenses.hunger, observedAt: this.lifeSenses.vitalObservedAt.hunger } : null,
+      onComplete: detail => this.recordGameplayTransactionCompletion(detail)
+    });
     this.recipeCatalog = options.recipeCatalog ?? new BedrockRecipeCatalog({ clock: this.clock });
     this.runtimeExtensions = options.runtimeExtensions ?? createRuntimeExtensions({ clock: this.clock });
     this.pendingCraft = null;
@@ -141,8 +160,13 @@ class BedrockGameplayBridge {
     this.pendingResourceGather = null;
     this.lastResourceGather = null;
     this.selectedHotbarSlot = null;
+    this.lastEquipmentAt = null;
+    this.lastEquipmentSlot = null;
+    this.lastEquipmentNetworkId = null;
     this.pendingHotbarSelection = null;
     this.lastHotbarSelection = null;
+    this.survivalPlacement = options.survivalPlacement ??
+      (this.terrain && this.inventoryLedger ? new BedrockSurvivalPlacement(this, { clock: this.clock }) : null);
     this.spawnTrace = { respawnSeen: 0, respawnAcknowledged: 0,
       loadingCompleted: false, loadingPacketsSent: 0, handshakeErrors: 0 };
     this.lastRespawnState = null;
@@ -163,6 +187,7 @@ class BedrockGameplayBridge {
     this.packetTelemetry = { received: 0, errors: 0, byType: {}, lastType: null,
       lastAt: null, lastSummary: null, lastError: null, events: [], sent: 0,
       sentByType: {}, lastSentType: null, lastSentSummary: null, sentErrors: 0 };
+    this.manualActionLeaseToken = null;
     this.originalQueue = null;
     this.queueTelemetryWrapper = null;
     this.listeners = [];
@@ -310,12 +335,23 @@ class BedrockGameplayBridge {
     this.bind('move_player', p => this.move(p));
     this.bind('correct_player_move_prediction', p => this.correction(p));
     this.bind('set_entity_motion', p => this.motion(p));
+    this.bind('container_open', p => {
+      const opened = this.containerSessions?.observeOpen?.(p, this.dimension) === true;
+      if (opened) this.containerOpenExecutor?.observeOpen?.(p, this.dimension);
+    });
+    this.bind('container_close', p => {
+      const id = p?.window_id ?? p?.container_id;
+      if (this.containerSessions?.observeClose?.(p, this.dimension))
+        this.gameplayTransactions?.cancelForWindow?.(id, 'server_closed_container_window');
+    });
     this.bind('inventory_slot', p => {
       this.inventoryLedger?.observeSlot?.(p);
       // Stack transactions may be acknowledged before Bedrock emits per-slot
       // inventory deltas. Reconcile after every authoritative slot update too;
       // the ledger still enforces the original full-snapshot freshness window.
       this.checkPendingCraft();
+      this.gameplayTransactions?.observeInventory?.();
+      this.survivalPlacement?.observeInventory?.();
       this.layerThree?.observeInventorySlot(p);
       // A slot delta may complete a pending gather only when the full-snapshot
       // freshness gate still passes inside checkPendingResourceGather().
@@ -329,6 +365,8 @@ class BedrockGameplayBridge {
       this.layerFive?.observeInventory(this.layerThree?.inventoryItems() ?? { known: false, observedAt: null, counts: {} });
       this.layerSix?.observeContainer(p);
       this.checkPendingCraft();
+      this.gameplayTransactions?.observeInventory?.();
+      this.survivalPlacement?.observeInventory?.();
       this.checkPendingResourceGather();
     });
     this.bind('item_registry', p => {
@@ -345,6 +383,7 @@ class BedrockGameplayBridge {
       this.blockBreaker?.observedBlock(p, this.dimension);
       this.observePendingResourceBlock(p);
       this.terrain?.updateBlock(p, this.dimension);
+      this.survivalPlacement?.observeBlockUpdate?.(p, this.dimension);
       this.observeBlockPlacement(p);
       this.layerThree?.observeBlock(p, this.dimension);
       this.layerFive?.observeBlockUpdate(p, this.dimension);
@@ -353,7 +392,10 @@ class BedrockGameplayBridge {
     this.bind('add_item_entity', p => this.layerThree?.observeDrop(p, this.dimension));
     this.bind('take_item_entity', p => this.layerThree?.observeTake(p, this.self));
     this.bind('update_attributes', p => this.attributes(p));
-    this.bind('set_health', p => this.observeHealth(p?.health));
+    this.bind('set_health', p => {
+      this.observeHealth(p?.health);
+      this.gameplayTransactions?.observeVitals?.();
+    });
 
     this.bind('add_player', p => this.addPlayer(p));
     // Passive observation, never assume raw numeric entity types are hostile.
@@ -407,7 +449,14 @@ class BedrockGameplayBridge {
     this.itemStackNetManager = typeof packet.enable_item_stack_net_manager === 'boolean'
       ? packet.enable_item_stack_net_manager : null;
     this.inventoryLedger?.reset();
+    this.survivalPlacement?.cancel?.('new_world_session');
+    this.containerOpenExecutor?.cancel?.('new_world_session');
+    this.gameplayTransactions?.cancel?.('new_world_session');
+    this.containerSessions?.reset?.(this.dimension, 'new_world_session');
     this.selectedHotbarSlot = null;
+    this.lastEquipmentAt = null;
+    this.lastEquipmentSlot = null;
+    this.lastEquipmentNetworkId = null;
     this.pendingHotbarSelection = null;
     this.lastHotbarSelection = null;
     this.terrain?.reset(this.dimension);
@@ -660,6 +709,10 @@ class BedrockGameplayBridge {
     if (this.closed || !Number.isFinite(health) || !this.self) return;
     if (health <= 0) {
       this.cancelPendingBlockPlacement('player_died');
+      this.gameplayTransactions?.cancel?.('player_died');
+      this.survivalPlacement?.cancel?.('player_died');
+      this.containerOpenExecutor?.cancel?.('player_died');
+      this.containerSessions?.reset?.(this.dimension, 'player_died');
       if (!this.spawned || this.respawnRecovery.state !== 'alive') return;
       const follow = this.layerTwo?.preview?.(this.gameplayWorld());
       const autonomous = this.autonomy?.snapshot?.()?.active === true;
@@ -805,6 +858,7 @@ class BedrockGameplayBridge {
     }
     this.lifeSenses?.observeVitals(values);
     if (values.health !== undefined) this.observeHealth(values.health);
+    this.gameplayTransactions?.observeVitals?.();
     const firstWarning = this.layerOne?.onVitals(values);
     const survival = this.layerFour?.observeVitals(values);
     if (firstWarning || survival?.becameCritical || this.layerFour?.critical) this.movement?.stop();
@@ -923,6 +977,9 @@ class BedrockGameplayBridge {
     this.layerTwo?.observeEquipment(selected ?? packet?.slot, itemId);
     if (!Number.isInteger(selected) || selected < 0 || selected > 8) return;
     this.selectedHotbarSlot = selected;
+    this.lastEquipmentAt = this.clock();
+    this.lastEquipmentSlot = selected;
+    this.lastEquipmentNetworkId = Number.isInteger(itemId) ? itemId : null;
     const verified = this.lastHotbarSelection;
     if (verified?.status === 'verified' &&
         (verified.slot !== selected || (itemId != null && Number(itemId) !== verified.networkId))) {
@@ -1243,8 +1300,12 @@ class BedrockGameplayBridge {
     this.cancelPendingBlockPlacement('dimension_changed');
     this.cancelPendingCraft('dimension_changed');
     this.cancelResourceGather('dimension_changed');
+    this.gameplayTransactions?.cancel?.('dimension_changed');
+    this.survivalPlacement?.cancel?.('dimension_changed');
+    this.containerOpenExecutor?.cancel?.('dimension_changed');
     this.gameplayAgent?.stop('dimension_changed');
     this.dimension = validDimension(packet?.dimension);
+    this.containerSessions?.reset?.(this.dimension, 'dimension_changed');
     this.terrain?.reset(this.dimension);
     this.navigationRoute = null;
     this.position = null;
@@ -1501,6 +1562,22 @@ class BedrockGameplayBridge {
       difficulty: this.difficulty,
       itemStackNetManager: this.itemStackNetManager,
       stackRequests: this.stackRequests.snapshot(),
+      gameplayTransactions: this.gameplayTransactions?.snapshot?.() ?? {
+        version: 'minepilot.bedrock-gameplay-transactions.v1', pending: null,
+        last: { status: 'unavailable', reason: 'gameplay_transaction_executor_unavailable' }
+      },
+      containerSessions: this.containerSessions?.snapshot?.() ?? {
+        version: 'minepilot.bedrock-container-sessions.v1', dimension: this.dimension,
+        open: [], openCount: 0, last: { status: 'unavailable' }
+      },
+      containerOpenExecutor: this.containerOpenExecutor?.snapshot?.() ?? {
+        version: 'minepilot.bedrock-container-open.v1', pending: null,
+        last: { status: 'unavailable', reason: 'container_open_executor_unavailable' }
+      },
+      survivalPlacement: this.survivalPlacement?.snapshot?.() ?? {
+        version: 'minepilot.bedrock-survival-placement.v1', pending: null,
+        last: { status: 'unavailable', reason: 'survival_placement_executor_unavailable' }
+      },
       inventory: this.inventoryLedger?.snapshot() ?? { version: 'minepilot.bedrock-inventory.v1',
         revision: 0, generation: 0, windows: [], player: { known: false, fresh: false,
           reason: 'inventory_ledger_unavailable', observedAt: null, slotCount: 0, occupied: 0, items: [] } },
@@ -1598,6 +1675,21 @@ class BedrockGameplayBridge {
       if (typeof raw.primitive !== 'string') return { status: 'rejected', reason: 'primitive_required' };
       const args = raw.args && typeof raw.args === 'object' && !Array.isArray(raw.args) ? raw.args : {};
       if (raw.primitive === 'craftRecipe') return this.startCraftRecipe(raw, args);
+      if (raw.primitive === 'openContainer')
+        return this.containerOpenExecutor?.start?.(raw.requestId, args.position, args.face ?? 1,
+          raw.confirmed === true) ??
+          { status: 'blocked', reason: 'container_open_executor_unavailable' };
+      if (raw.primitive === 'transferItems') {
+        return this.gameplayTransactions?.startTransfer?.(
+          raw.requestId, args.sourceAddress, args.destinationAddress,
+          args.count ?? 1, raw.confirmed === true
+        ) ?? { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      }
+      if (raw.primitive === 'consumeFood') {
+        return this.gameplayTransactions?.startConsumeFood?.(
+          raw.requestId, args.sourceAddress, raw.confirmed === true
+        ) ?? { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      }
       if (raw.primitive === 'exploreUntil') {
         const result = this.gameplayAgent?.start(this, { confirmed: true, goal: 'explore' }) ??
           { status: 'rejected', reason: 'gameplay_agent_unavailable' };
@@ -1617,6 +1709,14 @@ class BedrockGameplayBridge {
         return this.selectHotbarTool(raw.primitive);
       if (raw.primitive === 'placeBlock')
         return this.startSingleBlockPlacement(raw, args);
+      if (raw.primitive === 'placeBlockSurvival')
+        return this.survivalPlacement?.start?.(raw.requestId, args.supportPosition,
+          args.face, raw.confirmed === true) ??
+          { status: 'blocked', reason: 'survival_placement_executor_unavailable' };
+      if (raw.primitive === 'placeItem')
+        return this.survivalPlacement?.start?.(raw.requestId, args.supportPosition,
+          args.face, raw.confirmed === true) ??
+          { status: 'blocked', reason: 'survival_placement_executor_unavailable' };
       if (raw.primitive === 'mineBlock') {
         if (this.autonomy?.snapshot()?.active)
           return { status: 'rejected', reason: 'autonomy_busy' };
@@ -1859,6 +1959,11 @@ class BedrockGameplayBridge {
     if (raw.action === 'manual_stop') {
       if (typeof this.movement?.releaseManual === 'function') this.movement.releaseManual();
       else this.movement?.stop?.();
+      if (this.manualActionLeaseToken) {
+        getBedrockSkillCoordinator(this).releaseActionLease(
+          'manual_control', this.manualActionLeaseToken, 'manual_control_released');
+        this.manualActionLeaseToken = null;
+      }
       return { status: 'ok', reason: 'manual_control_released' };
     }
     if (raw.action === 'manual_move') {
@@ -1876,12 +1981,6 @@ class BedrockGameplayBridge {
         return { status: 'rejected', reason: 'critical_health' };
       if (this.layerFour?.critical)
         return { status: 'rejected', reason: 'survival_hold' };
-      if (this.gameplayAgent?.snapshot?.()?.active)
-        return { status: 'rejected', reason: 'gameplay_agent_busy' };
-      // Explicit manual input outranks autonomous Follow. Cancel its loop and
-      // release any active pulse before the manual controller takes ownership.
-      if (this.autonomy?.snapshot?.()?.active)
-        this.autonomy.stop('manual_control_preempted');
       if (!this.movement || typeof this.movement.runManualHold !== 'function')
         return { status: 'rejected', reason: 'movement_unavailable' };
       const envelope = this.runtimeExtensions?.envelope?.evaluate?.('manual_move', {
@@ -1892,19 +1991,41 @@ class BedrockGameplayBridge {
           (this.clock() - this.lastServerPositionAt <= 7000 || this.isIdlePositionAnchor()),
         freshObservation: this.position !== null && this.dimension !== null,
         safetyHold: this.layerOne?.snapshot?.()?.safetyHold === true || this.layerFour?.critical === true,
-        controllerBusy: this.gameplayAgent?.snapshot?.()?.active === true || this.autonomy?.snapshot?.()?.active === true,
+        // The manual lease is the explicit preemption path; active navigation
+        // is not a reason to reject the higher-priority user input.
+        controllerBusy: false,
         executorAvailable: typeof this.movement?.runManualHold === 'function', capabilityAvailable: true
       });
       if (envelope && !envelope.allowed) return { status: 'rejected', reason: envelope.reason };
+      // Manual input owns the highest-priority shared action lease. Acquiring it
+      // interrupts a pending placement and preempts lower-priority navigation.
+      const coordinator = getBedrockSkillCoordinator(this);
+      const lease = coordinator.acquireActionLease('manual_control', {
+        priority: 'manual', actionId: typeof raw.requestId === 'string' ? raw.requestId : 'manual_input',
+        ttlMs: 1400
+      });
+      if (lease.status !== 'acquired')
+        return { status: 'rejected', reason: lease.reason ?? 'manual_action_lease_unavailable' };
+      this.manualActionLeaseToken = lease.lease.token;
+      this.survivalPlacement?.cancel?.('manual_control_preempted');
+      this.containerOpenExecutor?.cancel?.('manual_control_preempted');
+      if (this.autonomy?.snapshot?.()?.active)
+        this.autonomy.stop('manual_control_preempted');
       // Every refresh updates the physics controller. One server-tick stream
       // carries simulated state until release or the UI keepalive expires.
-      return this.movement.runManualHold(this, {
+      const result = this.movement.runManualHold(this, {
         mode: raw.mode, ticks: raw.ticks,
         vector: Number.isFinite(raw.motionX) && Number.isFinite(raw.motionY) &&
           (raw.mode === 'vector' || Math.hypot(raw.motionX, raw.motionY) > 0)
           ? { x: raw.motionX, y: raw.motionY } : undefined,
         jump: raw.jump === true, sprint: raw.sprint === true, sneak: raw.sneak === true
       });
+      if (result?.status !== 'accepted' && result?.status !== 'ok') {
+        coordinator.releaseActionLease('manual_control', this.manualActionLeaseToken,
+          'manual_movement_input_rejected');
+        this.manualActionLeaseToken = null;
+      }
+      return result;
     }
     return { status: 'rejected', reason: 'unsupported_command' };
   }
@@ -2301,6 +2422,11 @@ class BedrockGameplayBridge {
     if (state.active !== true) {
       if (requestId !== this.lastManualInputRequestId) {
         this.movement.releaseManual?.();
+        if (this.manualActionLeaseToken) {
+          getBedrockSkillCoordinator(this).releaseActionLease(
+            'manual_control', this.manualActionLeaseToken, 'manual_control_released');
+          this.manualActionLeaseToken = null;
+        }
         this.lastManualInputRequestId = requestId;
         this.manualInputState = { active: false, status: 'idle', reason: 'manual_control_released', expiresAt: null };
       }
@@ -2310,6 +2436,11 @@ class BedrockGameplayBridge {
     if (!Number.isFinite(expiresAt) || expiresAt <= this.clock()) {
       if (requestId !== this.lastManualInputRequestId || this.manualInputState.active) {
         this.movement.releaseManual?.();
+        if (this.manualActionLeaseToken) {
+          getBedrockSkillCoordinator(this).releaseActionLease(
+            'manual_control', this.manualActionLeaseToken, 'manual_input_expired');
+          this.manualActionLeaseToken = null;
+        }
         this.lastManualInputRequestId = requestId;
         this.manualInputState = { active: false, status: 'expired', reason: 'manual_input_expired', expiresAt: null };
       }
@@ -2407,9 +2538,59 @@ class BedrockGameplayBridge {
         }
       } : {})
     };
+    const completion = this.pendingGameplayTransactionCompletions.get(receipt.requestId);
+    if (completion) {
+      this.pendingGameplayTransactionCompletions.delete(receipt.requestId);
+      Object.assign(receipt, {
+        status: completion.status,
+        reason: completion.reason,
+        executionStage: completion.status === 'ok' ? 'completed' : 'rejected',
+        serverConfirmation: completion.kind === 'container_open' ? 'server_container_open_verified'
+          : completion.kind === 'survival_placement' ? 'block_and_inventory_verified'
+          : completion.kind === 'consume_food' ? 'inventory_and_hunger_verified'
+            : completion.kind === 'transfer' ? 'source_and_destination_inventory_verified'
+              : completion.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
+        awaitingServerConfirmation: false,
+        gameplayPostcondition: completion
+      });
+    }
     this.lastReceipt = receipt;
     try { atomicJson(this.receiptPath, receipt); }
     catch { this.lastReceipt = { status: 'rejected', reason: 'receipt_write_failed' }; }
+  }
+  recordGameplayTransactionCompletion(detail) {
+    if (!detail || typeof detail.requestId !== 'string') return false;
+    const receipt = this.lastReceipt?.requestId === detail.requestId ? this.lastReceipt : null;
+    if (receipt) {
+      const updated = {
+        ...receipt,
+        status: detail.status,
+        reason: detail.reason,
+        executionStage: detail.status === 'ok' ? 'completed' : 'rejected',
+        serverConfirmation: detail.kind === 'container_open' ? 'server_container_open_verified'
+          : detail.kind === 'survival_placement' ? 'block_and_inventory_verified'
+          : detail.kind === 'consume_food' ? 'inventory_and_hunger_verified'
+            : detail.kind === 'transfer' ? 'source_and_destination_inventory_verified'
+              : detail.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
+        awaitingServerConfirmation: false,
+        gameplayPostcondition: { ...detail }
+      };
+      this.lastReceipt = updated;
+      if (this.receiptPath) {
+        try { atomicJson(this.receiptPath, updated); } catch {}
+      }
+      return true;
+    }
+    this.pendingGameplayTransactionCompletions.set(detail.requestId, { ...detail });
+    while (this.pendingGameplayTransactionCompletions.size > 16)
+      this.pendingGameplayTransactionCompletions.delete(this.pendingGameplayTransactionCompletions.keys().next().value);
+    return true;
+  }
+  recordSurvivalPlacementCompletion(detail) {
+    return this.recordGameplayTransactionCompletion({ ...detail, kind: 'survival_placement' });
+  }
+  recordContainerOpenCompletion(detail) {
+    return this.recordGameplayTransactionCompletion({ ...detail, kind: 'container_open' });
   }
   stop() {
     if (this.closed) return;
@@ -2421,9 +2602,18 @@ class BedrockGameplayBridge {
       try { unlinkSync(this.manualInputPath); } catch {}
     }
     this.movement?.releaseManual?.();
+    if (this.manualActionLeaseToken) {
+      getBedrockSkillCoordinator(this).releaseActionLease('manual_control', this.manualActionLeaseToken, 'session_closed');
+      this.manualActionLeaseToken = null;
+    }
     this.cancelPendingBlockPlacement('session_closed');
     this.cancelPendingCraft('session_closed');
     this.cancelResourceGather('session_closed');
+    this.gameplayTransactions?.close?.('session_closed');
+    this.containerSessions?.reset?.(null, 'session_closed');
+    this.survivalPlacement?.close?.('session_closed');
+    this.containerOpenExecutor?.close?.('session_closed');
+    this.pendingGameplayTransactionCompletions.clear();
     this.closed = true;
     stopLocalAutopilot(this, 'session_closed');
     if (this.watch) this.clearInterval(this.watch);

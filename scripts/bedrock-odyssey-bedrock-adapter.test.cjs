@@ -16,12 +16,19 @@ test('all 183 ODYSSEY compositions map every referenced primitive to a Bedrock a
 
 test('Bedrock primitive evaluation never upgrades unsupported actions to executable', () => {
   const unsupported = ['cookFood','smeltItem','equipArmor',
-    'feedAnimals','killMob','placeItem','plantSeeds'];
+    'feedAnimals','killMob','plantSeeds'];
   for (const name of unsupported) {
     const result = evaluatePrimitive(name, { [PRIMITIVES[name].capability]: 'ready' });
     assert.equal(result.status, 'blocked', name);
     assert.equal(result.executable, false, name);
   }
+  const placement = evaluatePrimitive('placeItem', {
+    block_placement: { state: 'experimental', reason: 'verified_survival_item_use_executor' }
+  });
+  assert.equal(placement.status, 'experimental');
+  assert.equal(placement.executable, true);
+  assert.equal(placement.executor, 'odyssey_execute');
+
   const crafting = evaluatePrimitive('craftItem', { craft: 'manual_experimental' });
   assert.equal(crafting.status, 'manual');
   assert.equal(crafting.executable, false);

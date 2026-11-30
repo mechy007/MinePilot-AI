@@ -84,8 +84,14 @@ const DEFINITIONS = Object.freeze([
   { id: 'craft_recipe', progressionId: 'single_recipe_crafting', title: 'Craft one recipe', family: 'crafting',
     description: 'Experimental single craft through the Bedrock server recipe ID and item-stack transaction; only exact vanilla ingredients fitting the player 2x2 grid are allowed, with fresh inventory evidence required before and after.',
     mode: 'manual_experimental', taskId: null, requires: ['craft'] },
+  { id: 'open_container', progressionId: 'container_open', title: 'Open one container', family: 'inventory',
+    description: 'Use one observed supported Bedrock container block and require the server ContainerOpen event for the same dimension and block coordinate before allowing any inventory transfer.',
+    mode: 'manual_experimental', taskId: null, requires: ['container_open'] },
+  { id: 'transfer_container_items', progressionId: 'container_transfer', title: 'Transfer items to or from an open container', family: 'inventory',
+    description: 'Transfer a bounded count between a player slot and a server-open container slot using fresh full snapshots, server stack IDs, a matching item-stack response and verified source/destination slot revisions.',
+    mode: 'manual_experimental', taskId: null, requires: ['container_transfer'] },
   { id: 'place_single_block', progressionId: 'single_block_placement', title: 'Place one block', family: 'building',
-    description: 'Experimental placement of one vanilla Bedrock block into an observed air cell within six blocks, using operator-only command execution and server block-update verification.',
+    description: 'Experimental placement of one vanilla Bedrock block through the dedicated survival ItemUse executor, requiring fresh terrain, a server-confirmed held block, a matching block update and an exact inventory decrement.',
     mode: 'manual_experimental', taskId: null },
   { id: 'guardian_companion', progressionId: 'guardian_companion', title: 'Guardian companion mission', family: 'workflow',
     description: 'Chain the existing survival patrol, selected-player escort and marked-home return tasks. Every hand-off requires a verified Bedrock outcome.',
@@ -102,12 +108,14 @@ const DEFINITIONS = Object.freeze([
 ]);
 
 const ROADMAP = Object.freeze([
+  { id: 'container_open', family: 'inventory', status: 'partial', reason: 'One supported Bedrock block-use request waits for the exact server ContainerOpen event' },
+  { id: 'container_transfer', family: 'inventory', status: 'partial', reason: 'Single empty-slot transfers require a live server-open window and acknowledged source/destination inventory postconditions' },
   { id: 'craft_items', family: 'crafting', status: 'partial', reason: 'One explicit server-authoritative 2x2 recipe is experimental; bulk crafting, 3x3 recipes, tags, variants and specialist stations remain unavailable' },
-  { id: 'eat_food', family: 'survival', status: 'unsupported', reason: 'Bedrock item-use transaction and host acknowledgement not implemented' },
+  { id: 'eat_food', family: 'survival', status: 'partial', reason: 'One confirmed allowlisted food consume is experimental; automatic food selection and recovery policy remain unavailable' },
   { id: 'combat', family: 'combat', status: 'unsupported', reason: 'Bedrock attack action and authoritative hit verification not implemented' },
-  { id: 'place_blocks', family: 'building', status: 'unsupported', reason: 'Only single-block operator command placement is experimental; multi-block building executor remains unavailable' },
+  { id: 'place_blocks', family: 'building', status: 'partial', reason: 'One survival block-use placement is experimental and requires both server block and inventory verification; blueprints and multi-block construction remain unavailable' },
   { id: 'farming', family: 'farming', status: 'unsupported', reason: 'Bedrock tilling, planting and crop-growth action chain not implemented' },
-  { id: 'smelt_cook', family: 'crafting', status: 'unsupported', reason: 'Bedrock container and furnace transactions not implemented' },
+  { id: 'smelt_cook', family: 'crafting', status: 'partial', reason: 'Server-open furnace windows and verified slot transfers are experimental; automated fuel scheduling, cook-cycle monitoring and output collection remain unavailable' },
   { id: 'animal_interaction', family: 'gathering', status: 'unsupported', reason: 'Bedrock entity interaction and inventory-result verification not implemented' },
   { id: 'fishing', family: 'gathering', status: 'unsupported', reason: 'Bedrock rod-use and catch verification not implemented' },
   { id: 'redstone', family: 'building', status: 'unsupported', reason: 'No Bedrock redstone interaction planner or verifier' }
@@ -134,9 +142,14 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
   if (definition.id === 'place_single_block') {
     if (world.spawned !== true || !world.position || !world.positionUsable?.())
       return { status: 'blocked', reason: 'fresh_server_position_required', canStart: false };
-    if (world.commandsEnabled !== true || world.permissionLevel !== 'operator')
-      return { status: 'blocked', reason: 'bedrock_operator_command_permission_required', canStart: false };
-    return { status: 'manual_experimental', reason: 'single_block_keep_command_with_server_ack_and_block_update_verification',
+    if (world.playerGameMode !== 'survival')
+      return { status: 'blocked', reason: 'survival_game_mode_required', canStart: false };
+    if (world.itemStackNetManager !== true)
+      return { status: 'blocked', reason: 'server_authoritative_inventory_not_negotiated', canStart: false };
+    if (typeof world.survivalPlacement?.start !== 'function')
+      return { status: 'blocked', reason: 'survival_placement_executor_unavailable', canStart: false };
+    return { status: 'manual_experimental',
+      reason: 'single_survival_item_use_with_server_block_and_inventory_postconditions',
       canStart: true, confirmationRequired: true };
   }
   if (definition.id === 'plan_resource_progression') {

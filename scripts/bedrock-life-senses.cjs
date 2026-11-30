@@ -28,6 +28,7 @@ class BedrockLifeSenses {
     this.health=null;
     this.hunger=null;
     this.air=null;
+    this.vitalObservedAt={health:null,hunger:null,air:null};
     this.died=false;
     this.dimension=null;
     this.recentDecisions=0;
@@ -37,14 +38,17 @@ class BedrockLifeSenses {
     this.health=null;
     this.hunger=null;
     this.air=null;
+    this.vitalObservedAt={health:null,hunger:null,air:null};
     this.died=false;
     this.dimension=dimension;
     this.recentDecisions=0;
   }
   observeVitals(values={}) {
     for (const key of ['health','hunger','air']) {
-      if (Number.isFinite(values[key]) && values[key]>=0 && values[key]<=10000)
+      if (Number.isFinite(values[key]) && values[key]>=0 && values[key]<=10000) {
         this[key]=values[key];
+        this.vitalObservedAt[key]=this.clock();
+      }
     }
     if (this.health===0)this.died=true;
     else if (this.health>0)this.died=false;
@@ -141,6 +145,7 @@ class BedrockLifeSenses {
       localTerrain.status=localTerrain.unknown?'partial':'observed';
     }
     return {state,intent,reason,health:this.health,hunger:this.hunger,air:this.air,
+      vitalObservedAt:{...this.vitalObservedAt},
       nearbyEntities:observed.slice(0,24),hostilesNearby:observed.filter(x=>x.hostile).length,
       localTerrain,executed:false,visualFrames:false};
   }
