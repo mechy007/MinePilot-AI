@@ -194,8 +194,10 @@ function snapshot(world) {
   if (!state) return { status: 'idle', workflowId: null, stepIndex: 0, stepCount: 0 };
   return {
     status: state.status,
+    phase: state.phase ?? 'crafting',
     workflowId: state.workflowId,
     skillId: state.skillId,
+    resourceTarget: state.resourceTarget ? { ...state.resourceTarget } : null,
     resultItem: state.resultItem,
     stepIndex: state.stepIndex,
     stepCount: state.steps.length,
@@ -251,26 +253,52 @@ function startBedrockOdysseyCraftWorkflow(world, skillId, args = {}, options = {
   if (world.pendingCraft || world.stackRequests?.snapshot?.().pending)
     return { status: 'rejected', reason: 'craft_transaction_busy' };
 
-  const plan = buildCraftPlan(skillId, world, args);
-  if (plan.status !== 'ready') return { ...plan, executable: false };
+  let plan = buildCraftPlan(skillId, world, args);
+  let phase = 'crafting';
+  let resourceTarget = null;
+  if (plan.status !== 'ready') {
+    const inventory = world.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
+    const counts = validateInventory(inventory) ? inventoryCounts(inventory) : new Map();
+    const hasWoodInputs = [...counts.entries()].some(([name, count]) => count > 0 &&
+      (/^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(name) ||
+       /^minecraft:[a-z0-9_]+_planks$/.test(name)));
+    const canAcquireWood = ['craft', 'make'].includes(SKILLS.get(normalizeSkillId(skillId))?.family) &&
+      !hasWoodInputs && typeof world.findNearbyResourceTarget === 'function' &&
+      typeof world.startResourceGather === 'function';
+    if (!canAcquireWood) return { ...plan, executable: false };
+    resourceTarget = world.findNearbyResourceTarget('wood');
+    if (!resourceTarget)
+      return { ...plan, status: 'blocked', reason: 'no_fresh_verified_wood_log_within_interaction_range',
+        executable: false };
+    const gathering = world.startResourceGather('wood_gathering', resourceTarget, true);
+    if (gathering?.status !== 'accepted')
+      return { ...plan, status: 'blocked',
+        reason: gathering?.reason ?? 'verified_wood_gather_executor_unavailable',
+        gatherResult: gathering ?? null, executable: false };
+    phase = 'gathering';
+  }
   const now = typeof world.clock === 'function' ? world.clock() : Date.now();
   const state = {
     workflowId: 'odyssey-craft-' + randomUUID(),
-    skillId: plan.skillId,
-    resultItem: plan.resultItem,
-    steps: plan.steps,
+    skillId: plan.skillId ?? normalizeSkillId(skillId),
+    resultItem: plan.resultItem ?? null,
+    steps: plan.steps ?? [],
     stepIndex: 0,
     waitingRequestId: null,
-    status: plan.alreadySatisfied ? 'completed' : 'running',
-    reason: plan.alreadySatisfied ? 'requested_item_already_present_in_verified_inventory' : 'craft_workflow_started',
+    phase,
+    resourceTarget,
+    args: { ...args },
+    status: phase === 'gathering' ? 'running' : (plan.alreadySatisfied ? 'completed' : 'running'),
+    reason: phase === 'gathering' ? 'waiting_for_server_verified_wood_gather' :
+      (plan.alreadySatisfied ? 'requested_item_already_present_in_verified_inventory' : 'craft_workflow_started'),
     startedAt: now,
-    completedAt: plan.alreadySatisfied ? now : null
+    completedAt: phase === 'crafting' && plan.alreadySatisfied ? now : null
   };
   RUNS.set(world, state);
-  if (state.status === 'running') dispatchNext(world, state);
-  return { ...snapshot(world), executable: state.status === 'running' || state.status === 'completed',
-    accepted: state.status === 'running' || state.status === 'completed',
-    plan: { resultItem: plan.resultItem, steps: plan.steps.map(step => ({ ...step })) } };
+  if (phase === 'crafting' && state.status === 'running') dispatchNext(world, state);
+  return { ...snapshot(world), executable: true, accepted: true,
+    plan: { resultItem: state.resultItem, steps: state.steps.map(step => ({ ...step })) },
+    gatherResult: phase === 'gathering' ? { status: 'accepted', target: resourceTarget } : null };
 }
 
 function tickBedrockOdysseyCraftWorkflow(world) {
@@ -281,6 +309,38 @@ function tickBedrockOdysseyCraftWorkflow(world) {
     state.reason = 'bedrock_world_session_unavailable';
     state.completedAt = world.clock();
     state.waitingRequestId = null;
+    return snapshot(world);
+  }
+
+  if (state.phase === 'gathering') {
+    const gather = world.lastResourceGather;
+    if (gather?.status === 'collected' && gather.inventoryVerified === true) {
+      const plan = buildCraftPlan(state.skillId, world, state.args);
+      if (plan.status !== 'ready') {
+        state.status = 'failed';
+        state.reason = 'resource_gather_verified_but_dependency_plan_still_blocked:' + plan.reason;
+        state.completedAt = world.clock();
+        return snapshot(world);
+      }
+      state.phase = 'crafting';
+      state.resourceTarget = null;
+      state.resultItem = plan.resultItem;
+      state.steps = plan.steps;
+      state.stepIndex = 0;
+      state.reason = 'resource_inventory_verified_dependency_plan_rebuilt';
+      if (plan.alreadySatisfied) {
+        state.status = 'completed';
+        state.reason = 'requested_item_already_present_after_verified_gather';
+        state.completedAt = world.clock();
+        return snapshot(world);
+      }
+      return dispatchNext(world, state);
+    }
+    if (gather && ['incomplete', 'stopped', 'rejected'].includes(gather.status)) {
+      state.status = 'failed';
+      state.reason = gather.reason ?? 'wood_gather_failed';
+      state.completedAt = world.clock();
+    }
     return snapshot(world);
   }
 
@@ -307,6 +367,7 @@ function cancelBedrockOdysseyCraftWorkflow(world, reason = 'user_cancelled') {
   state.reason = reason;
   state.completedAt = world.clock();
   state.waitingRequestId = null;
+  if (state.phase === 'gathering') world.cancelResourceGather?.(reason);
   if (world.pendingCraft) world.cancelPendingCraft?.(reason);
   return true;
 }
