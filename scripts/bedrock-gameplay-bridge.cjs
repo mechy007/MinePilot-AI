@@ -2872,7 +2872,11 @@ class BedrockGameplayBridge {
     // agent_start performs its own tick before replacing the current task.
     // All other commands share the normal single 100 ms runtime tick.
     const requestId = typeof command?.requestId === 'string' ? command.requestId : '';
-    if (requestId) this.actionTimeManager.begin(requestId, command?.action);
+    const timingAction = command?.action === 'odyssey_execute'
+      ? ({ placeBlock: 'place_block', breakBlock: 'break_block', craftRecipe: 'craft_recipe',
+          openContainer: 'open_container', useItem: 'interact_with_block', attack: 'attack' }[command?.primitive] ?? command?.primitive)
+      : command?.action;
+    if (requestId) this.actionTimeManager.begin(requestId, timingAction);
     const result = this.execute(command);
     if (requestId) this.actionTimeManager.markDispatched(requestId);
     this.runtimeExtensions?.recordCommand?.(command, result);
@@ -2965,7 +2969,8 @@ class BedrockGameplayBridge {
     }
     if (requestId) {
       if (result.status === 'accepted' || result.status === 'running' || result.awaitingServerConfirmation === true) {
-        receipt.actionTiming = this.actionTimeManager.snapshot().pending.find(item => item.requestId === requestId) ?? null;
+        receipt.actionTiming = this.actionTimeManager.snapshot().pending.find(item => item.requestId === requestId) ??
+          this.actionTimeManager.lastByRequest.get(requestId) ?? null;
       } else {
         receipt.actionTiming = this.actionTimeManager.complete(requestId, {
           status: result.status, serverConfirmed: result.verified === true
