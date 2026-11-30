@@ -11,6 +11,7 @@ const {
   cancelBedrockOdysseyDependencyWorkflow,
   summarizeBedrockOdysseyDependencyEngine
 } = require('./bedrock-odyssey-dependency-engine.cjs');
+const { BedrockActionTimeManager } = require('./bedrock-action-time-manager.cjs');
 
 function makeWorld() {
   let now = 1000;
@@ -206,6 +207,37 @@ test('missing nearby resource blocks a dependency workflow without sending gamep
   assert.equal(plan.reason, 'fresh_nearby_wood_target_required');
   assert.equal(world.currentTarget, null);
   assert.equal(world.craftCalls.length, 0);
+});
+
+test('dependency scheduler records each basic skill action through the shared time manager and waits for server verification', () => {
+  const world = makeWorld();
+  const manager = new BedrockActionTimeManager({ clock: world.clock });
+  world.actionTimeManager = manager;
+  const position = { x: 1, y: 64, z: 0 };
+  world.findNearbyResourceTarget = resource => resource === 'wood' ? position : null;
+  world.terrain.blockObservation = () => ({ fresh: true, name: 'minecraft:pale_oak_log' });
+
+  const started = startBedrockOdysseyDependencyWorkflow(
+    world, 'mine_wood_log', {}, { confirmed: true }
+  );
+  assert.equal(started.status, 'running');
+  assert.equal(started.activeActionTiming.action, 'break_block');
+  assert.equal(manager.snapshot().pending.length, 1);
+
+  world.setNow(1250);
+  world.setInventory('minecraft:pale_oak_log', 1);
+  world.lastResourceGather = {
+    status: 'collected', resource: 'wood', position: { ...position },
+    inventoryVerified: true, completedAt: world.clock()
+  };
+  const completed = tickBedrockOdysseyDependencyWorkflow(world);
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.lastActionTiming.action, 'break_block');
+  assert.equal(completed.lastActionTiming.serverConfirmed, true);
+  assert.equal(completed.lastActionTiming.elapsedMs, 250);
+  assert.equal(completed.lastActionTiming.withinTarget, true);
+  assert.equal(manager.snapshot().pending.length, 0);
+  assert.equal(manager.snapshot().byAction.break_block.count, 1);
 });
 
 test('cancelling a dependency workflow aborts the active wood transaction', () => {
