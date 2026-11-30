@@ -95,6 +95,25 @@ function buildCraftPlan(skillId, world, args = {}) {
   const available = inventoryCounts(inventory);
   const steps = [];
   const visiting = new Set();
+  const canSupplyIngredient = ingredient => {
+    const have = available.get(ingredient.name) ?? 0;
+    if (have >= ingredient.count) return true;
+    const missing = ingredient.count - have;
+    if (/^minecraft:[a-z0-9_]+_planks$/.test(ingredient.name)) {
+      const stem = ingredient.name.slice('minecraft:'.length, -'_planks'.length);
+      const rawNames = ['_log', '_wood', '_stem', '_hyphae'].map(suffix =>
+        'minecraft:' + stem + suffix);
+      return rawNames.some(name => (available.get(name) ?? 0) >= Math.ceil(missing / 4));
+    }
+    if (ingredient.name === 'minecraft:stick') {
+      const plankCount = [...available.entries()].reduce((sum, [name, count]) =>
+        sum + (/^minecraft:[a-z0-9_]+_planks$/.test(name) ? count : 0), 0);
+      const rawCount = [...available.entries()].reduce((sum, [name, count]) =>
+        sum + (/^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(name) ? count * 2 : 0), 0);
+      return plankCount + rawCount >= missing * 2;
+    }
+    return false;
+  };
   const recipeFor = itemName => {
     const matches = recipes.filter(recipe => recipe?.supported === true &&
       recipe.resultItem === itemName &&
@@ -104,9 +123,12 @@ function buildCraftPlan(skillId, world, args = {}) {
       recipe.ingredients.every(ingredient => ITEM_ID.test(ingredient?.name) &&
         Number.isInteger(ingredient?.count) && ingredient.count > 0));
     if (matches.length === 1) return { recipe: matches[0] };
-    return { reason: matches.length > 1
-      ? 'multiple_server_recipes_require_explicit_recipe_id'
-      : 'no_supported_server_recipe_for_result_item' };
+    if (matches.length > 1) {
+      const compatible = matches.filter(recipe => recipe.ingredients.every(canSupplyIngredient));
+      if (compatible.length === 1) return { recipe: compatible[0] };
+      return { reason: 'multiple_server_recipes_require_explicit_recipe_id' };
+    }
+    return { reason: 'no_supported_server_recipe_for_result_item' };
   };
 
   function ensure(itemName, requiredCount, depth = 0) {
