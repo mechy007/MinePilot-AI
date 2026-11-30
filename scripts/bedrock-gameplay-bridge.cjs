@@ -432,6 +432,7 @@ class BedrockGameplayBridge {
     stopLocalAutopilot(this, 'new_world_session');
     this.gameplayAgent?.stop('new_world_session');
     this.cancelPendingBlockPlacement('new_world_session');
+    cancelBedrockOdysseyCraftWorkflow(this, 'new_world_session');
     this.cancelPendingCraft('new_world_session');
     this.cancelResourceGather('new_world_session');
     this.recipeCatalog?.reset();
@@ -1301,6 +1302,7 @@ class BedrockGameplayBridge {
   dimensionChange(packet) {
     if (this.closed) return;
     this.cancelPendingBlockPlacement('dimension_changed');
+    cancelBedrockOdysseyCraftWorkflow(this, 'dimension_changed');
     this.cancelPendingCraft('dimension_changed');
     this.cancelResourceGather('dimension_changed');
     this.gameplayTransactions?.cancel?.('dimension_changed');
