@@ -1504,6 +1504,7 @@ class BedrockGameplayBridge {
     const movementCapability = this.movement?.capability?.(this) ?? 'unavailable';
     const movementSystem = this.movement?.snapshot?.() ?? null;
     const terrainCheck = this.checkTerrainReadiness();
+    const odysseyWorkflow = snapshotBedrockOdysseyDependencyWorkflow(this);
     return {
       actionTiming: this.actionTimeManager.snapshot(),
       commandTelemetry: { ...this.commandTelemetry, byAction: { ...this.commandTelemetry.byAction },
@@ -1552,7 +1553,7 @@ class BedrockGameplayBridge {
       crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe?.id ?? null,
         resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted,
         requestId: this.pendingCraft.requestId } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
-      odysseyWorkflow: snapshotBedrockOdysseyDependencyWorkflow(this),
+      odysseyWorkflow: { ...odysseyWorkflow, verified: odysseyWorkflow.status === 'completed' },
       odysseyExecution: summarizeBedrockOdysseyDependencyEngine(),
       resourceGathering: this.pendingResourceGather ? {
         state: 'awaiting_server_confirmation', status: 'awaiting_server_confirmation',
