@@ -95,6 +95,7 @@ test('wood resource gather completes only after block change and authoritative i
     abort() {}
   };
   const terrain = {
+    reset() {},
     blockName() { return 'minecraft:oak_log'; },
     kind() { return 'solid'; },
     blockId() { return 7; }
@@ -142,7 +143,7 @@ test('bridge installs its bounded block-break executor into the movement tick co
     setBlockExecutor(executor) { installed = executor; },
     stop() {}, stopPresence() {}, snapshot() { return {}; }
   };
-  const bridge = new BedrockGameplayBridge(client, { movement, terrain: {} });
+  const bridge = new BedrockGameplayBridge(client, { movement, terrain: { reset() {} } });
   assert.ok(bridge.blockBreaker);
   assert.equal(installed, bridge.blockBreaker);
   assert.equal(typeof installed.start, 'function');
@@ -154,6 +155,7 @@ test('nearby wood target discovery uses only fresh decoded log observations with
   const bridge = new BedrockGameplayBridge(client).start();
   initialized(client, bridge);
   bridge.terrain = {
+    reset() {},
     blockObservation(dimension, x, y, z, maxAgeMs) {
       assert.equal(dimension, 0);
       assert.equal(maxAgeMs, 5000);
