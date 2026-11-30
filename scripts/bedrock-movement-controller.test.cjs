@@ -361,6 +361,47 @@ test('verified sprint-jump is accepted and emits both Bedrock input flags',()=>{
  controller.stop('test_cleanup');
 });
 
+test('Bedrock liquid physics predicts swim-up and swim-down from their input controls',()=>{
+ const blocks=[
+  {id:0,name:'air',minStateId:0,maxStateId:0,friction:0.6,boundingBox:'empty'},
+  {id:1,name:'stone',minStateId:1,maxStateId:1,friction:0.6,boundingBox:'block'},
+  {id:2,name:'water',minStateId:2,maxStateId:2,friction:0.8,boundingBox:'empty'}
+ ];
+ const states=[
+  {name:'air',hash:100,states:{}},
+  {name:'stone',hash:101,states:{}},
+  {name:'water',hash:102,states:{liquid_depth:0}}
+ ];
+ const collision={blocks:{air:0,stone:1,water:2},shapes:{
+  '0':[],'1':[[0,0,0,1,1,1]],'2':[]
+ }};
+ const data=buildBedrockCollisionData({blocks,states,collision},3);
+ const water=blockAt(data.profilesByHash.get(102),0,0,0);
+ const air=blockAt(data.profilesByHash.get(100),0,0,0);
+ const world={getBlock(pos){
+  const x=Math.floor(pos.x),y=Math.floor(pos.y),z=Math.floor(pos.z);
+  return y>=-2&&y<=3?{...water,position:new Vec3(x,y,z)}:
+   {...air,position:new Vec3(x,y,z)};
+ }};
+ const simulate=(control)=>{
+  const entity={position:new Vec3(0,0.5,0),velocity:new Vec3(0,0,0),onGround:false,
+   isInWater:true,isInLava:false,isInWeb:false,isCollidedHorizontally:false,
+   isCollidedVertically:false,elytraFlying:false,attributes:{},effects:{},yaw:0,pitch:0};
+  const bot={registry:data.registry,entity,jumpTicks:0,jumpQueued:false,
+   fireworkRocketDuration:0,inventory:{slots:[]},abilities:{},
+   _bedrock:{physics:{isFlying:()=>false}}};
+  const state=new PlayerState(bot,{forward:false,back:false,left:false,right:false,
+   jump:control.jump===true,sprint:false,sneak:control.sneak===true});
+  state.moveVector={x:0,z:0};
+  const physics=Physics(data.registry,world);
+  for(let i=0;i<8;i++)physics.simulatePlayer(state,world);
+  return state.pos.y;
+ };
+ const start=0.5,up=simulate({jump:true}),down=simulate({sneak:true});
+ assert.ok(up>start,'jump input should raise a submerged player');
+ assert.ok(down<start,'sneak/swim-down input should sink a submerged player');
+});
+
 test('verified vertical ladder movement holds jump without forward input',()=>{
  const {controller,world,terrain}=movementWorld();
  terrain.movementCell=(_d,x,y,z)=>x===0&&z===0&&(y===0||y===1)?'climbable':y<0?'solid':'air';
@@ -368,6 +409,29 @@ test('verified vertical ladder movement holds jump without forward input',()=>{
  const result=controller.runVerifiedStep(world,{x:0,y:2.62,z:0},6,{climb:true,routeVerified:true});
  assert.equal(result.status,'accepted');assert.equal(result.reason,'verified_climb_step');
  assert.deepEqual(controller.controls,{x:0,z:0,jump:true,sprint:false,sneak:false});
+ controller.stop('test_cleanup');
+});
+
+test('verified ladder descent emits neutral controls while remaining on observed climbables',()=>{
+ const {controller,world,terrain}=movementWorld();
+ terrain.movementCell=(_d,x,y,z)=>x===0&&z===0&&(y===-1||y===0||y===1)?'climbable':y<0?'solid':'air';
+ assert.equal(controller.startPresence(world),true);
+ const result=controller.runVerifiedStep(world,{x:0,y:0.62,z:0},6,{climb:true,routeVerified:true});
+ assert.equal(result.status,'accepted');assert.equal(result.reason,'verified_climb_step');
+ assert.deepEqual(controller.controls,{x:0,z:0,jump:false,sprint:false,sneak:false});
+ controller.stop('test_cleanup');
+});
+
+test('verified swimming descent emits swim-down input only for observed water',()=>{
+ const {controller,world,terrain}=movementWorld();
+ terrain.movementCell=(_d,x,y,z)=>x===0&&z===0&&(y===-1||y===0||y===1)?'water':y<0?'solid':'air';
+ assert.equal(controller.startPresence(world),true);
+ const result=controller.runVerifiedStep(world,{x:0,y:0.62,z:0},6,{swim:true,routeVerified:true});
+ assert.equal(result.status,'accepted');assert.equal(result.reason,'verified_swim_step');
+ assert.deepEqual(controller.controls,{x:0,z:0,jump:false,sprint:false,sneak:true});
+ const frame=controller.tick(101n);
+ assert.ok(frame.input_data.includes('sneaking'));
+ assert.equal(frame.input_data.includes('jumping'),false);
  controller.stop('test_cleanup');
 });
 

@@ -76,6 +76,28 @@ test('mode-aware terrain permits vertical motion only through continuous verifie
  assert.equal(r.status,'route_found');assert.equal(r.climb,true);assert.equal(r.waypointMode,'climb');
 });
 
+test('mode-aware terrain permits vertical descent through observed continuous water',()=>{
+ const kinds=new Map();
+ for(let y=62;y<=66;y++)kinds.set(cell(0,y,0),'water');
+ const t={tile(){return 'walkable';},
+  movementCell(_d,x,y,z){return kinds.get(cell(x,y,z))??null;}};
+ const r=planLocalRoute(t,0,pos(0,0,65.62),pos(0,0,64.62));
+ assert.equal(r.status,'route_found',r.reason);
+ assert.equal(r.swim,true);assert.equal(r.waypointMode,'swim');
+ assert.equal(r.waypoint.y,64.62);
+});
+
+test('mode-aware terrain permits descending a continuous verified ladder',()=>{
+ const kinds=new Map();
+ for(let y=61;y<=66;y++)kinds.set(cell(0,y,0),y<=65?'climbable':'air');
+ const t={tile(){return 'walkable';},
+  movementCell(_d,x,y,z){return kinds.get(cell(x,y,z))??null;}};
+ const r=planLocalRoute(t,0,pos(0,0,65.62),pos(0,0,64.62));
+ assert.equal(r.status,'route_found',r.reason);
+ assert.equal(r.climb,true);assert.equal(r.waypointMode,'climb');
+ assert.equal(r.waypoint.y,64.62);
+});
+
 test('temporarily blocked waypoints are excluded from route expansion',()=>{
  const r=planLocalRoute(world(),0,pos(0,0),pos(2,0),{blockedCells:['0:1,64,0']});
  assert.equal(r.status,'route_found');

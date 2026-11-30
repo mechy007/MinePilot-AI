@@ -17,7 +17,7 @@ test('follow requires one exact, fresh, visible name and never selects nearest i
   assert.equal(route.targetName, 'Friend One');
   assert.equal(route.status, 'route_unverified');
   assert.equal(route.heading, 270);
-  assert.equal(route.nextPoint?.x, 1);
+  assert.equal(route.nextPoint?.x, 7);
   assert.equal(route.executed, false);
   now += 8001;
   assert.equal(planner.preview(world).reason, 'player_position_stale');
@@ -62,14 +62,34 @@ test('return home uses the user-marked position only in the same dimension', () 
   assert.equal(planner.returnHome(nether).reason, 'home_unavailable');
 });
 
-test('safety, missing blocks, steep gradients and stale positions block route execution', () => {
+test('follow keeps elevated targets as bounded 3-D route goals while safety gates remain active', () => {
   const planner = new LayerTwoPlanner(() => 1000);
   planner.observePlayer('42', 'Friend', { x: 10, y: 68, z: 0 }, 0);
   planner.follow('Friend', world);
-  assert.equal(planner.preview(world).reason, 'vertical_path_requires_voxel_data');
+  const preview = planner.preview(world);
+  assert.equal(preview.status, 'route_unverified');
+  assert.equal(preview.reason, 'direct_route_needs_collision_data');
+  assert.ok(preview.nextPoint);
+  assert.ok(preview.nextPoint.y > world.position.y);
+  assert.ok(preview.nextPoint.x > world.position.x);
+  assert.ok(preview.distance > 0);
   assert.equal(planner.preview({ ...world, safetyHold: true }).status, 'paused_by_safety');
   assert.equal(planner.preview({ ...world, chunks: 0 }).status, 'awaiting_world');
   assert.equal(planner.preview({ ...world, position: null }).status, 'awaiting_world');
+});
+
+test('return-home can produce a vertical-only local goal for verified ladder or water routing', () => {
+  const planner = new LayerTwoPlanner(() => 1000);
+  planner.markHome(world);
+  const below = { ...world, position: { x: 0, y: 68, z: 0 } };
+  assert.equal(planner.returnHome(below).status, 'accepted');
+  const preview = planner.preview(below);
+  assert.equal(preview.status, 'route_unverified');
+  assert.equal(preview.heading, null);
+  assert.ok(preview.nextPoint);
+  assert.equal(preview.nextPoint.x, below.position.x);
+  assert.equal(preview.nextPoint.z, below.position.z);
+  assert.ok(preview.nextPoint.y < below.position.y);
 });
 
 test('equipment observation is bot-only, bounded and does not modify inventory', () => {

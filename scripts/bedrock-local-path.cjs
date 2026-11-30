@@ -56,9 +56,11 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
     if(st&&safe(x,sy,z)&&from==='walk'&&st==='walk')out.push({position:{x,y:sy,z},mode:dy>0?'jump':'fall',verified:true});
    }
   }
-  // Water ascent is modeled; downward diving stays fail-closed until live-tested.
+  // Swim-up and swim-down are both explicit, observed-water transitions.
   const up=typeAt(p.x,p.y+1,p.z);
   if(from==='water'&&up==='water'&&safe(p.x,p.y+1,p.z))out.push({position:{x:p.x,y:p.y+1,z:p.z},mode:'swim',verified:true});
+  const down=typeAt(p.x,p.y-1,p.z);
+  if(from==='water'&&down==='water'&&safe(p.x,p.y-1,z))out.push({position:{x:p.x,y:p.y-1,z:p.z},mode:'swim',verified:true});
   for(const dy of [1,-1]){
    const y=p.y+dy,to=typeAt(p.x,y,p.z);
    if(to&&safe(p.x,y,p.z)&&from==='climb'&&to==='climb')out.push({position:{x:p.x,y,z:p.z},mode:'climb',verified:true});
@@ -73,9 +75,9 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
    // A one-block step-up/down is a diagonal voxel transition: one horizontal
    // cell plus one vertical cell. Keep it distinct from cardinal walking.
    if(mode==='jump'||mode==='fall')return dx+dz===1&&dy===1&&a==='walk'&&b==='walk';
-   if(mode==='swim')return ((dx+dz===1&&dy===0)||(dx+dz===0&&dy===1))&&
+   if(mode==='swim')return ((dx+dz===1&&dy===0)||(dx+dz===0&&Math.abs(dy)===1))&&
      (a==='water'||b==='water')&&['water','walk'].includes(a)&&['water','walk'].includes(b);
-   if(mode==='climb')return a==='climb'&&b==='climb'&&dx+dz===0&&dy===1;
+   if(mode==='climb')return a==='climb'&&b==='climb'&&dx+dz===0&&Math.abs(dy)===1;
    if(mode==='climb_attach')return a==='walk'&&b==='climb'&&dy===0&&dx+dz===1;
    if(mode==='climb_detach')return a==='climb'&&b==='walk'&&dy===0&&dx+dz===1;
    return false;
@@ -90,8 +92,8 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
    const prev=result.path[i-1],dx=Math.abs(p.x-prev.x)+Math.abs(p.z-prev.z),dy=Math.abs(p.y-prev.y),mode=p.mode;
    const valid=mode==='walk'?(dx===1&&dy===0):
     (mode==='jump'||mode==='fall')?(dx===1&&dy===1):
-    mode==='swim'?((dx===1&&dy===0)||(dx===0&&dy===1)):
-    mode==='climb'?(dx===0&&dy===1):
+    mode==='swim'?((dx===1&&dy===0)||(dx===0&&Math.abs(dy)===1)):
+    mode==='climb'?(dx===0&&Math.abs(dy)===1):
     (mode==='climb_attach'||mode==='climb_detach')?(dx===1&&dy===0):false;
    if(!valid)return fail('route_discontinuous',result.expanded);
   }
