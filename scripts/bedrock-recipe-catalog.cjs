@@ -198,8 +198,9 @@ class BedrockRecipeCatalog {
       return { status: 'blocked', reason: 'fresh_resolved_server_inventory_required' };
     const allCandidates = this.recipes.filter(recipe => recipe.supported && recipe.resultItem === resultItem);
     const tableCandidates = allCandidates.filter(recipe => recipe.requiresCraftingTable === true);
-    if (tableCandidates.length && options.craftingTableOpen !== true &&
-        (!options.recipeId || tableCandidates.some(recipe => recipe.id === options.recipeId)))
+    if (options.craftingTableOpen !== true && (options.recipeId
+      ? tableCandidates.some(recipe => recipe.id === options.recipeId)
+      : allCandidates.length > 0 && tableCandidates.length === allCandidates.length))
       return { status: 'blocked', reason: 'crafting_table_session_required' };
     const candidates = allCandidates.filter(recipe =>
       recipe.requiresCraftingTable !== true || options.craftingTableOpen === true);
