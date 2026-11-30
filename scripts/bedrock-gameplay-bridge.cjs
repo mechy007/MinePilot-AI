@@ -2546,8 +2546,6 @@ class BedrockGameplayBridge {
   }
 
   tickCraftingTableSetup() {
-
-  tickCraftingTableSetup() {
     const state = this.craftingTableSetup;
     if (!state || state.status !== 'running') return this.craftingTableSetupSnapshot();
     if (this.closed || !this.spawned || this.clock() > state.deadline)
