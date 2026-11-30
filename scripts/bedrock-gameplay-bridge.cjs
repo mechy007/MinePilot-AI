@@ -1520,7 +1520,14 @@ class BedrockGameplayBridge {
         authoritativePosition: safePoint(position), movementTelemetry: movement,
         ...(actionTiming ? { actionTiming } : {}) };
       this.lastReceipt = updated;
+      if (this.manualInputState && this.lastManualInputRequestId === pending.requestId) {
+        this.manualInputState = { active: false, status: 'confirmed',
+          reason: 'authoritative_movement_observed', expiresAt: null };
+      }
       if (this.receiptPath) { try { atomicJson(this.receiptPath, updated); } catch {} }
+    } else if (this.lastManualInputRequestId === pending.requestId) {
+      this.manualInputState = { active: false, status: 'confirmed',
+        reason: 'authoritative_movement_observed', expiresAt: null };
     }
     return true;
   }
@@ -1540,7 +1547,14 @@ class BedrockGameplayBridge {
         movementTelemetry: this.movement?.snapshot?.() ?? null,
         ...(actionTiming ? { actionTiming } : {}) };
       this.lastReceipt = updated;
+      if (this.manualInputState && this.lastManualInputRequestId === pending.requestId) {
+        this.manualInputState = { active: false, status: 'unconfirmed',
+          reason: 'no_authoritative_position_change_observed', expiresAt: null };
+      }
       if (this.receiptPath) { try { atomicJson(this.receiptPath, updated); } catch {} }
+    } else if (this.lastManualInputRequestId === pending.requestId) {
+      this.manualInputState = { active: false, status: 'unconfirmed',
+        reason: 'no_authoritative_position_change_observed', expiresAt: null };
     }
     return true;
   }
@@ -2881,6 +2895,8 @@ class BedrockGameplayBridge {
     if (requestId === this.lastManualInputRequestId && !samePendingInput) return;
     if (samePendingInput && this.movement.capability?.(this) !== 'ready') return;
 
+    const movementStartPosition = finitePosition(this.position) ? { ...this.position } : null;
+    this.actionTimeManager.begin(requestId, 'manual_move');
     const result = this.execute({
       version: 'minepilot.gameplay.v1', requestId, action: 'manual_move', confirmed: true,
       mode: state.mode, ticks: state.ticks,
@@ -2889,6 +2905,19 @@ class BedrockGameplayBridge {
     });
     const waiting = result?.status === 'rejected' &&
       ['movement_unavailable', 'terrain_not_fully_observed', 'physics_data_unavailable'].includes(result.reason);
+    if (result?.status === 'accepted' || result?.status === 'ok') {
+      const dispatchedAt = this.clock();
+      this.actionTimeManager.markDispatched(requestId, dispatchedAt);
+      this.pendingManualMovement = { requestId, dispatchedAt, startPosition: movementStartPosition };
+      const movementSnapshot = this.movement?.snapshot?.() ?? null;
+      if (movementSnapshot && Number.isFinite(movementSnapshot.lastServerAckAt) &&
+          movementSnapshot.lastServerAckAt > dispatchedAt && finitePosition(this.position))
+        this.confirmPendingManualMovement(this.position, movementSnapshot.lastServerAckAt);
+    } else if (!waiting) {
+      this.actionTimeManager.complete(requestId, {
+        status: result?.status ?? 'rejected', serverConfirmed: false
+      });
+    }
     this.lastManualInputRequestId = requestId;
     this.manualInputState = {
       active: true,
