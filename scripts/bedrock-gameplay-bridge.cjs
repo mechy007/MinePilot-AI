@@ -2411,16 +2411,14 @@ class BedrockGameplayBridge {
   }
 
   tickLearning() {
-    // One explicit owner advances the curriculum and serial ODYSSEY crafting
-    // transactions. Each crafting step waits for its own server ack plus a
-    // fresh inventory postcondition before the next step can be dispatched.
-    try {
-      tickBedrockSkillEcosystem(this);
-      tickBedrockOdysseyCraftWorkflow(this);
-      this.learningTickStatus = { state: 'healthy', reason: 'runtime_tick_ok' };
-    } catch {
-      this.learningTickStatus = { state: 'error', reason: 'learning_tick_failed' };
-    }
+    // A failure in one scheduler must not starve the other. The ODYSSEY craft
+    // runner has its own request correlation and only advances on server proof.
+    let failed = false;
+    try { tickBedrockSkillEcosystem(this); } catch { failed = true; }
+    try { tickBedrockOdysseyCraftWorkflow(this); } catch { failed = true; }
+    this.learningTickStatus = failed
+      ? { state: 'error', reason: 'learning_or_odyssey_tick_failed' }
+      : { state: 'healthy', reason: 'runtime_tick_ok' };
   }
   pollManualInput() {
     if (this.closed || !this.manualInputPath || !this.movement) return;
