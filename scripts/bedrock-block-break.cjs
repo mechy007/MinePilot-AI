@@ -125,6 +125,7 @@ class BedrockBlockBreakExecutor {
         target:{...a.position},abortAction:'abort_break',abortDispatch:'not_sent_session_ended'};
       return true;
     }
+    if(a.phase==='abort_pending')return true;
     a.phase='abort_pending';
     a.abortReason=typeof reason==='string'?reason.slice(0,120):'user_stopped';
     this.last={...this.last,status:'abort_pending',reason:a.abortReason,
