@@ -2178,7 +2178,7 @@ class BedrockGameplayBridge {
   }
 
   findNearbyResourceTarget(resource, options = {}) {
-    if (resource !== 'wood' || this.closed || !this.spawned ||
+    if (!['wood', 'stone'].includes(resource) || this.closed || !this.spawned ||
         !this.position || this.dimension == null ||
         typeof this.terrain?.blockObservation !== 'function') return null;
     const radius = Number.isInteger(options.radius) ? Math.max(1, Math.min(4, options.radius)) : 4;
@@ -2191,10 +2191,12 @@ class BedrockGameplayBridge {
       for (let z = baseZ - radius; z <= baseZ + radius; z++) {
         for (let y = baseY - 2; y <= baseY + 3; y++) {
           const observation = this.terrain.blockObservation(this.dimension, x, y, z, maxAgeMs);
-          if (observation?.fresh !== true ||
-              typeof observation.name !== 'string' ||
-              !/^minecraft:(?:stripped_)?(?:oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|crimson|warped)_(?:log|wood|stem|hyphae)$/.test(observation.name))
+          if (observation?.fresh !== true || typeof observation.name !== 'string')
             continue;
+          const isTarget = resource === 'wood'
+            ? /^minecraft:(?:stripped_)?(?:oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|crimson|warped)_(?:log|wood|stem|hyphae)$/.test(observation.name)
+            : observation.name === 'minecraft:stone';
+          if (!isTarget) continue;
           const distance = Math.hypot(x + 0.5 - center.x, y + 0.5 - center.y, z + 0.5 - center.z);
           if (!Number.isFinite(distance) || distance > 4.5) continue;
           candidates.push({ position: { x, y, z }, distance, name: observation.name });

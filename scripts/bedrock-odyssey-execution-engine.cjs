@@ -120,9 +120,10 @@ function planBedrockOdysseyExecution(world, skillId, args = {}) {
   }
 
   if (handler === 'verified_stone_gather_transaction') {
-    const p = args.position;
+    const p = args.position && ['x', 'y', 'z'].every(k => Number.isInteger(args.position[k]))
+      ? args.position : world.findNearbyResourceTarget?.('stone');
     if (!p || !['x', 'y', 'z'].every(k => Number.isInteger(p[k])))
-      return blocked(skill, 'integer_observed_block_position_required', { executor: handler });
+      return blocked(skill, 'fresh_nearby_stone_target_required', { executor: handler });
     if (typeof world.terrain?.blockObservation !== 'function' || !Number.isInteger(world.dimension))
       return blocked(skill, 'decoded_bedrock_terrain_required', { executor: handler });
     const observation = world.terrain.blockObservation(

@@ -88,9 +88,10 @@ test('hotbar equipment only completes after the matching server equipment observ
 test('cobblestone mining requires a fresh target and only completes after verified inventory pickup', () => {
   const world = baseWorld();
   const position = { x: 1, y: 64, z: 0 };
-  const plan = planBedrockOdysseyExecution(world, 'mine_cobblestone', { position });
+  world.findNearbyResourceTarget = resource => resource === 'stone' ? position : null;
+  const plan = planBedrockOdysseyExecution(world, 'mine_cobblestone', {});
   assert.equal(plan.canStart, true);
-  const started = startBedrockOdysseyExecution(world, 'mine_cobblestone', { position }, { confirmed: true });
+  const started = startBedrockOdysseyExecution(world, 'mine_cobblestone', {}, { confirmed: true });
   assert.equal(started.status, 'accepted');
   assert.equal(tickBedrockOdysseyExecution(world).status, 'running');
   world.lastResourceGather = {
