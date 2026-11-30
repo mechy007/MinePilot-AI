@@ -153,3 +153,8 @@ For \`craft_wooden_pickaxe\`, the scheduler knows the starter material budget: t
 The scheduler is sequential, bounded to the 183-node catalog, has a 3-minute workflow budget and at most eight attempts per dependency step. It stops on session loss, stale/unavailable evidence, missing executors, action failure or cancellation. It does not interpret upstream JavaScript, run parallel destructive actions, infer missing blocks, or retry an action whose result was not verified. Current registered-handler coverage rises by one for \`mine_wood_log\`; the dependency scheduler itself does not turn unsupported catalog compositions into executors.
 
 A preview is non-mutating. Run requires explicit confirmation. A goal may finish \`blocked\` after supported dependencies have been prepared; that is an honest partial result, not a successful completion. Live Android Bedrock-world validation is still required.
+
+
+### Crafting-table placement and 3x3 pickaxe handoff
+
+The dependency scheduler now prepares a crafted crafting table automatically for the wooden-pickaxe goal when required materials are present. It uses a server-acknowledged inventory transfer into an empty hotbar slot when needed, server-confirmed held-item selection, fresh solid-support/air-cell discovery, verified survival placement, and a server-confirmed crafting-table window before continuing. A full hotbar, stale or incomplete terrain, unsupported mode, out-of-reach placement, or any missing acknowledgement blocks safely. This is a nearby bounded setup flow, not distant pathfinding or automatic hotbar rearrangement.
