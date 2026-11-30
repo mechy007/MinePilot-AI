@@ -15,6 +15,7 @@ const ITEM_ALIASES = Object.freeze({
   golden_pick_axe: 'golden_pickaxe',
   goldenchestplate: 'golden_chestplate',
   ladders: 'ladder',
+  sticks: 'stick',
   torches: 'torch',
   cookies: 'cookie'
 });
