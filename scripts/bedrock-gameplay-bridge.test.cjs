@@ -2145,3 +2145,72 @@ test('crafting-table setup moves table to hotbar, selects it, places it and open
   assert.equal(bridge.hasOpenCraftingTable(), true);
   bridge.stop();
 });
+
+
+test('crafting-table setup frees a hotbar slot without moving the server-selected item', () => {
+  const client = new Client();
+  let now = 20000;
+  let inventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now,
+    windowId: 'inventory', container: { container_id: 'hotbar_and_inventory' }, slotCount: 36,
+    items: [
+      ...Array.from({ length: 9 }, (_, slot) => ({
+        slot, itemName: 'minecraft:stone', count: 1, empty: false, networkId: 5 + slot
+      })),
+      { slot: 12, itemName: 'minecraft:crafting_table', count: 1, empty: false },
+      { slot: 30, itemName: null, count: 0, empty: true }
+    ]
+  };
+  let transaction = { pending: null, last: { status: 'idle' } };
+  const transfers = [];
+  const gameplayTransactions = {
+    startTransfer(...args) {
+      transfers.push(args);
+      transaction = { pending: { requestId: args[0] },
+        last: { status: 'awaiting_server_confirmation', requestId: args[0] } };
+      return { status: 'accepted' };
+    },
+    snapshot() { return transaction; },
+    cancel() {}, close() {}
+  };
+  const terrain = {
+    reset() {}, snapshot() { return {}; },
+    blockObservation() { return { fresh: false, name: null }; },
+    blockName() { return 'minecraft:air'; }, observationAge() { return 0; }
+  };
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now, terrain,
+    inventoryLedger: { playerInventory: () => ({ ...inventory, observedAt: now }),
+      reset() {}, snapshot: () => ({ generation: 1 }) },
+    layerThree: { hotbarItems: () => ({ known: true, observedAt: now, slots: inventory.items.slice(0, 9) }),
+      snapshot() { return {}; }, reset() {}, observeInventorySlot() {}, observeInventory() {} },
+    gameplayTransactions,
+    survivalPlacement: { snapshot: () => ({ pending: null, last: {} }), cancel() {}, close() {} },
+    containerOpenExecutor: { snapshot: () => ({ pending: null, last: {} }), cancel() {}, close() {} }
+  });
+  bridge.spawned = true; bridge.closed = false; bridge.dimension = 0;
+  bridge.position = { x: 0.5, y: 64, z: 0.5 }; bridge.positionUsable = () => true;
+  bridge.playerGameMode = 'survival'; bridge.itemStackNetManager = true;
+  bridge.selectedHotbarSlot = 0; bridge.lastEquipmentAt = now;
+  const started = bridge.startCraftingTableSetup();
+  assert.equal(started.status, 'accepted');
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_displacement');
+  assert.equal(transfers.length, 1);
+  assert.equal(transfers[0][1].slot, 1, 'do not move the currently selected hotbar slot');
+  assert.equal(transfers[0][2].slot, 30, 'move the non-selected item into the empty main inventory slot');
+
+  inventory = { ...inventory, revision: 2, observedAt: now + 1, items: inventory.items.map(item =>
+    item.slot === 1 ? { slot: 1, itemName: null, count: 0, empty: true }
+      : item.slot === 30 ? { slot: 30, itemName: 'minecraft:stone', count: 1, empty: false, networkId: 6 }
+        : item) };
+  transaction = { pending: null, last: { status: 'ok',
+    requestId: bridge.craftingTableSetup.displacementRequestId, postconditionVerified: true } };
+  now++;
+  bridge.tickCraftingTableSetup();
+  assert.equal(transfers.length, 2);
+  assert.equal(transfers[1][1].slot, 12, 'move the crafting table from main inventory');
+  assert.equal(transfers[1][2].slot, 1, 'use the freed hotbar slot');
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_transfer');
+  bridge.cancelCraftingTableSetup('test_cleanup');
+});
