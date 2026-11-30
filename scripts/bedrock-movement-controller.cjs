@@ -162,15 +162,6 @@ class BedrockMovementController {
         input: inputFlags, blockActions: blockActions.map(action => ({
           action: action?.action ?? null, position: action?.position ?? null, face: action?.face ?? null
         })) };
-      if (this.stopAfterBlockAbort && blockActions.some(action => action?.action === 'abort_break')) {
-        const reason = this.stopAfterBlockAbortReason ?? 'stopped';
-        this.stopAfterBlockAbort = false;
-        this.stopAfterBlockAbortReason = null;
-        this.inputQueue.stop();
-        this.started = false;
-        this.lastMovementResult = { status: 'idle', reason,
-          blockBreakAbort: 'sent_in_player_auth_input', abortTick: String(tick) };
-      }
       const moveVector = packet.move_vector ?? {};
       const activeMove = Math.hypot(Number(moveVector.x) || 0, Number(moveVector.z) || 0) > 0.01;
       const activeAction = inputFlags.some(flag => ['jump', 'sprint', 'sneak'].includes(flag));
@@ -188,6 +179,15 @@ class BedrockMovementController {
         this.nonNeutralFrames++;
         this.lastMovementResult = { status: 'awaiting_server_correction',
         reason: 'server_correction_only_if_prediction_differs' };
+      }
+      if (this.stopAfterBlockAbort && blockActions.some(action => action?.action === 'abort_break')) {
+        const reason = this.stopAfterBlockAbortReason ?? 'stopped';
+        this.stopAfterBlockAbort = false;
+        this.stopAfterBlockAbortReason = null;
+        this.inputQueue.stop();
+        this.started = false;
+        this.lastMovementResult = { status: 'idle', reason,
+          blockBreakAbort: 'sent_in_player_auth_input', abortTick: String(tick) };
       }
     });
   }
