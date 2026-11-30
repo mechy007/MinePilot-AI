@@ -2454,8 +2454,6 @@ class BedrockGameplayBridge {
     return { status: 'accepted', accepted: true, reason: 'moving_crafting_table_to_hotbar', awaitingServerConfirmation: true };
   }
   beginCraftingTableSelection() {
-
-  beginCraftingTableSelection() {
     const state = this.craftingTableSetup;
     const result = this.selectHotbarItem('minecraft:crafting_table');
     if (result.status === 'ok') { state.phase = 'finding_placement_site'; return { status: 'accepted', accepted: true, reason: 'crafting_table_held_verified' }; }
