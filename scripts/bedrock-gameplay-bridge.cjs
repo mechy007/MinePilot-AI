@@ -1549,7 +1549,7 @@ class BedrockGameplayBridge {
       ...(terrainCheck ? { terrainCheck } : {}),
       craftingRecipes: this.recipeCatalog?.snapshot?.(64) ?? null,
       craftingTableSetup: this.craftingTableSetupSnapshot(),
-      crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe.id,
+      crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe?.id ?? null,
         resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted,
         requestId: this.pendingCraft.requestId } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
       odysseyWorkflow: snapshotBedrockOdysseyDependencyWorkflow(this),
