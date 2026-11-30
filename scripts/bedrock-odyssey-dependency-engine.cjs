@@ -169,11 +169,23 @@ function outputSpecForSkill(skillId, args = {}) {
   return itemName ? { kind: 'item', itemName } : null;
 }
 function outputCount(world, skillId, args = {}) {
+  const spec = outputSpecForSkill(skillId, args);
+  if (!spec) return null;
+  // Equipment postconditions are proven by the fresh hotbar plus the matching
+  // server equipment event; they must not depend on a full inventory snapshot.
+  if (spec.kind === 'verified_hotbar') {
+    const hotbar = world.layerThree?.hotbarItems?.();
+    const now = clockOf(world);
+    if (hotbar?.known !== true || !Array.isArray(hotbar.slots) ||
+        !Number.isFinite(hotbar.observedAt) || now < hotbar.observedAt ||
+        now - hotbar.observedAt > 10000) return 0;
+    const selection = world.hotbarSelectionSnapshot?.().last;
+    return selection?.status === 'verified' &&
+      typeof selection.itemName === 'string' && selection.itemName.endsWith(spec.suffix) ? 1 : 0;
+  }
   const inventory = inventoryOf(world);
   if (!inventory) return null;
   const counts = inventoryCounts(inventory);
-  const spec = outputSpecForSkill(skillId, args);
-  if (!spec) return null;
   if (spec.kind === 'item') return counts.get(spec.itemName) ?? 0;
   if (spec.kind === 'pattern') return sumMatching(counts, spec.pattern);
   if (spec.kind === 'wood') {
@@ -186,16 +198,6 @@ function outputCount(world, skillId, args = {}) {
     const logs = sumMatching(counts, LOG_ITEM);
     const planks = sumMatching(counts, PLANK_ITEM);
     return logs + Math.floor(planks / 4);
-  }
-  if (spec.kind === 'verified_hotbar') {
-    const hotbar = world.layerThree?.hotbarItems?.();
-    const now = clockOf(world);
-    if (hotbar?.known !== true || !Array.isArray(hotbar.slots) ||
-        !Number.isFinite(hotbar.observedAt) || now < hotbar.observedAt ||
-        now - hotbar.observedAt > 10000) return 0;
-    const selection = world.hotbarSelectionSnapshot?.().last;
-    return selection?.status === 'verified' &&
-      typeof selection.itemName === 'string' && selection.itemName.endsWith(spec.suffix) ? 1 : 0;
   }
   return null;
 }
