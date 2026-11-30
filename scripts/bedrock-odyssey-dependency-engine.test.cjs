@@ -37,6 +37,10 @@ function makeWorld() {
         items: count > 0 ? [{ empty: false, slot: 0, itemName, count }] : []
       };
     },
+    setInventoryItems(items) {
+      inventory = { ...inventory, revision: inventory.revision + 1, observedAt: now,
+        items: items.map((item, slot) => ({ empty: false, slot, ...item })) };
+    },
     recipeCatalog: {
       recipes: [
         {
@@ -219,4 +223,62 @@ test('a skill without a native Bedrock executor remains blocked instead of trust
   const plan = planBedrockOdysseyDependencyWorkflow(world, 'kill_one_cow');
   assert.equal(plan.canStart, false);
   assert.equal(plan.reason, 'bedrock_executor_not_registered');
+});
+
+
+test('wooden-pickaxe plan can start verified table setup when every material prerequisite is already present', () => {
+  const world = makeWorld();
+  world.setInventoryItems([
+    { itemName: 'minecraft:pale_oak_log', count: 3 },
+    { itemName: 'minecraft:pale_oak_planks', count: 9 },
+    { itemName: 'minecraft:stick', count: 2 },
+    { itemName: 'minecraft:crafting_table', count: 1 }
+  ]);
+  world.hasOpenCraftingTable = () => false;
+  world.startCraftingTableSetup = () => ({ status: 'accepted', reason: 'moving_table_to_hotbar' });
+  const plan = planBedrockOdysseyDependencyWorkflow(world, 'craft_wooden_pickaxe');
+  assert.equal(plan.canStart, true);
+  assert.equal(plan.firstStep.skillId, 'prepare_crafting_table_session');
+  assert.equal(plan.goalCanComplete, false);
+  assert.equal(plan.goalBlocker, 'crafting_table_session_not_open');
+});
+
+test('dependency scheduler waits for verified table placement and open before dispatching 3x3 pickaxe recipe', () => {
+  const world = makeWorld();
+  world.setInventoryItems([
+    { itemName: 'minecraft:pale_oak_log', count: 3 },
+    { itemName: 'minecraft:pale_oak_planks', count: 9 },
+    { itemName: 'minecraft:stick', count: 2 },
+    { itemName: 'minecraft:crafting_table', count: 1 }
+  ]);
+  world.recipeCatalog.recipes.push({
+    supported: true, id: 'pale_oak_wooden_pickaxe', networkId: 204,
+    resultItem: 'minecraft:wooden_pickaxe', resultCount: 1,
+    gridSize: 3, requiresCraftingTable: true,
+    ingredients: [
+      { name: 'minecraft:pale_oak_planks', count: 3 },
+      { name: 'minecraft:stick', count: 2 }
+    ]
+  });
+  let tableOpen = false;
+  let setupTicks = 0;
+  world.hasOpenCraftingTable = () => tableOpen;
+  world.startCraftingTableSetup = () => ({ status: 'accepted', reason: 'table_setup_started' });
+  world.tickCraftingTableSetup = () => {
+    setupTicks++;
+    tableOpen = true;
+    return { status: 'completed', verified: true, reason: 'server_table_window_open' };
+  };
+  const started = startBedrockOdysseyDependencyWorkflow(
+    world, 'craft_wooden_pickaxe', {}, { confirmed: true }
+  );
+  assert.equal(started.status, 'running');
+  assert.equal(started.activeStep.skillId, 'prepare_crafting_table_session');
+  assert.equal(world.craftCalls.length, 0);
+  const afterSetup = tickBedrockOdysseyDependencyWorkflow(world);
+  assert.equal(setupTicks, 1);
+  assert.equal(tableOpen, true);
+  assert.equal(world.craftCalls.length, 1);
+  assert.equal(world.craftCalls[0].args.resultItem, 'minecraft:wooden_pickaxe');
+  assert.equal(afterSetup.activeStep.skillId, 'craft_wooden_pickaxe');
 });
