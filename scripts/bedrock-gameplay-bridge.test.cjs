@@ -75,6 +75,66 @@ test('manual move commands reach the active controller and release through the s
   bridge.stop();
 });
 
+test('wood resource gather completes only after block change and authoritative inventory increase', () => {
+  const client = new Client();
+  let now = 1000;
+  let inventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now,
+    items: []
+  };
+  const calls = [];
+  let breakState = { status: 'in_progress', serverChanged: false };
+  const blockBreaker = {
+    start(world, position, confirmed) {
+      calls.push({ world, position, confirmed });
+      return { status: 'accepted' };
+    },
+    snapshot() { return breakState; },
+    observedBlock() {},
+    abort() {}
+  };
+  const terrain = {
+    blockName() { return 'minecraft:oak_log'; },
+    kind() { return 'solid'; },
+    blockId() { return 7; }
+  };
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now, terrain, blockBreaker,
+    inventoryLedger: { playerInventory: () => inventory }
+  });
+  bridge.spawned = true;
+  bridge.position = { x: 8.5, y: 64, z: 8.5 };
+  bridge.dimension = 0;
+  bridge.positionUsable = () => true;
+  bridge.movement = { snapshot: () => ({ presenceActive: true, active: false }) };
+  const target = { x: 8, y: 64, z: 8 };
+  const started = bridge.startResourceGather('wood_gathering', target, true);
+  assert.equal(started.status, 'accepted');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].world, bridge);
+  assert.deepEqual(calls[0].position, target);
+
+  breakState = { status: 'observed', serverChanged: true };
+  bridge.observePendingResourceBlock({ position: target });
+  assert.equal(bridge.lastResourceGather.blockChanged, true);
+  assert.equal(bridge.lastResourceGather.inventoryVerified, false);
+
+  now = 1200;
+  inventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 2, generation: 1, observedAt: now,
+    items: [{ itemName: 'minecraft:oak_log', count: 1, empty: false }]
+  };
+  assert.equal(bridge.checkPendingResourceGather(), true);
+  assert.equal(bridge.lastResourceGather.status, 'collected');
+  assert.equal(bridge.lastResourceGather.inventoryVerified, true);
+  assert.deepEqual(bridge.lastResourceGather.inventoryDelta, [
+    { itemName: 'minecraft:oak_log', before: 0, after: 1 }
+  ]);
+  bridge.stop();
+});
+
 test('bridge installs its bounded block-break executor into the movement tick controller', () => {
   const client = new Client();
   let installed = null;
