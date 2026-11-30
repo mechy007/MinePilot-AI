@@ -150,7 +150,7 @@ test('bridge installs its bounded block-break executor into the movement tick co
   bridge.stop();
 });
 
-test('nearby wood target discovery uses only fresh decoded log observations within reach', () => {
+test('nearby resource discovery separates fresh wood logs from fresh stone blocks within reach', () => {
   const client = new Client();
   const bridge = new BedrockGameplayBridge(client).start();
   initialized(client, bridge);
@@ -167,7 +167,7 @@ test('nearby wood target discovery uses only fresh decoded log observations with
     }
   };
   assert.deepEqual(bridge.findNearbyResourceTarget('wood'), { x: 9, y: 64, z: 10 });
-  assert.equal(bridge.findNearbyResourceTarget('stone'), null);
+  assert.deepEqual(bridge.findNearbyResourceTarget('stone'), { x: 8, y: 63, z: 10 });
   bridge.position = null;
   assert.equal(bridge.findNearbyResourceTarget('wood'), null);
   bridge.stop();
