@@ -1001,7 +1001,7 @@ class BedrockGameplayBridge {
         reason: 'server_equipment_changed' };
     }
     const pending = this.pendingHotbarSelection;
-    if (pending && pending.slot === selected && Number(itemId) === pending.networkId) {
+    if (pending && pending.slot === selected && Number.isInteger(itemId) && itemId === pending.networkId) {
       this.lastHotbarSelection = { ...pending, status: 'verified',
         verifiedAt: this.clock(), reason: 'server_mob_equipment_confirmed' };
       this.pendingHotbarSelection = null;
@@ -2481,6 +2481,72 @@ class BedrockGameplayBridge {
       a.support.x - b.support.x || a.support.z - b.support.z);
     return candidates[0] ?? null;
   }
+  selectHotbarSlot(slot) {
+    this.hotbarSelectionSnapshot();
+    if (!Number.isInteger(slot) || slot < 0 || slot > 8)
+      return { status: 'rejected', reason: 'valid_hotbar_slot_required' };
+    const inventory = this.layerThree?.hotbarItems?.();
+    if (!inventory?.known || !Number.isFinite(inventory.observedAt) ||
+        this.clock() - inventory.observedAt < 0 || this.clock() - inventory.observedAt > 10000)
+      return { status: 'rejected', reason: 'fresh_hotbar_inventory_required' };
+    if (this.pendingHotbarSelection && this.clock() - this.pendingHotbarSelection.requestedAt <= 5000)
+      return { status: 'rejected', reason: 'hotbar_selection_pending' };
+    const candidate = inventory.slots.find(item => item?.slot === slot);
+    if (!candidate || (candidate.empty !== true && candidate.count !== 0) ||
+        (candidate.networkId !== 0 && candidate.networkId !== null))
+      return { status: 'rejected', reason: 'server_observed_empty_hotbar_slot_required' };
+    if (this.selectedHotbarSlot === slot && this.lastEquipmentNetworkId === 0 &&
+        Number.isFinite(this.lastEquipmentAt) && this.clock() - this.lastEquipmentAt <= 10000)
+      return { status: 'ok', reason: 'empty_hotbar_slot_already_server_selected', selectedSlot: slot };
+    const pending = { primitive: 'selectHotbarSlot', itemName: null, networkId: 0,
+      slot, requestedAt: this.clock(), playerHotbarAckAt: null, status: 'awaiting_server_confirmation' };
+    this.lastHotbarSelection = null; this.pendingHotbarSelection = pending;
+    try { this.client.queue('player_hotbar', { selected_slot: slot, window_id: 0, select_slot: true }); }
+    catch { this.pendingHotbarSelection = null; return { status: 'rejected', reason: 'hotbar_selection_packet_failed' }; }
+    return { status: 'accepted', reason: 'empty_hotbar_slot_selection_waiting_for_server',
+      selectedSlot: slot, awaitingServerConfirmation: true };
+  }
+  startCraftingTableOpen() {
+    const state = this.craftingTableSetup;
+    if (!state || state.status !== 'running') return this.craftingTableSetupSnapshot();
+    if (this.hasOpenCraftingTable()) {
+      state.status = 'completed'; state.phase = 'verified'; state.verified = true;
+      state.reason = 'crafting_table_placed_and_server_window_open_verified'; state.completedAt = this.clock();
+      return this.craftingTableSetupSnapshot();
+    }
+    const openRequestId = state.requestId + '-open';
+    const opened = this.containerOpenExecutor.start(openRequestId, state.position, 1, true);
+    if (opened.status !== 'accepted') return this.failCraftingTableSetup(opened.reason ?? 'crafting_table_open_rejected');
+    state.openRequestId = openRequestId; state.phase = 'awaiting_open';
+    return this.craftingTableSetupSnapshot();
+  }
+  prepareCraftingTableOpen() {
+    const state = this.craftingTableSetup;
+    const hotbar = this.layerThree?.hotbarItems?.();
+    if (!hotbar?.known || !Number.isFinite(hotbar.observedAt) ||
+        this.clock() - hotbar.observedAt < 0 || this.clock() - hotbar.observedAt > 10000)
+      return this.failCraftingTableSetup('fresh_hotbar_required_after_table_placement');
+    const selected = hotbar.slots.find(item => item?.slot === this.selectedHotbarSlot);
+    const selectionFresh = Number.isFinite(this.lastEquipmentAt) && this.clock() >= this.lastEquipmentAt &&
+      this.clock() - this.lastEquipmentAt <= 10000;
+    if (selected && selectionFresh && this.lastEquipmentSlot === selected.slot &&
+        this.lastEquipmentNetworkId === selected.networkId && selected.count > 0)
+      return this.startCraftingTableOpen();
+    const candidate = hotbar.slots.find(item => item?.count > 0 && typeof item.itemName === 'string') ??
+      hotbar.slots.find(item => item?.empty === true || item?.count === 0);
+    if (!candidate) return this.failCraftingTableSetup('server_observed_hotbar_slot_required_to_open_table');
+    const result = candidate.count > 0
+      ? this.selectHotbarItem(candidate.itemName) : this.selectHotbarSlot(candidate.slot);
+    if (result.status === 'ok') return this.startCraftingTableOpen();
+    if (result.status !== 'accepted') return this.failCraftingTableSetup(result.reason ?? 'open_hand_selection_failed');
+    state.expectedOpenHandSlot = candidate.slot;
+    state.expectedOpenHandNetworkId = candidate.count > 0 ? candidate.networkId : 0;
+    state.phase = 'awaiting_open_hand_selection';
+    return this.craftingTableSetupSnapshot();
+  }
+
+  tickCraftingTableSetup() {
+
   tickCraftingTableSetup() {
     const state = this.craftingTableSetup;
     if (!state || state.status !== 'running') return this.craftingTableSetupSnapshot();
@@ -2530,12 +2596,19 @@ class BedrockGameplayBridge {
       if (placement?.requestId === state.placementRequestId && placement.status === 'ok' &&
           placement.serverBlockVerified === true && placement.serverInventoryVerified === true &&
           this.terrain.blockName(this.dimension, state.position.x, state.position.y, state.position.z) === state.itemName) {
-        const openRequestId = state.requestId + '-open';
-        const opened = this.containerOpenExecutor.start(openRequestId, state.position, 1, true);
-        if (opened.status !== 'accepted') return this.failCraftingTableSetup(opened.reason ?? 'crafting_table_open_rejected');
-        state.openRequestId = openRequestId; state.phase = 'awaiting_open';
+        return this.prepareCraftingTableOpen();
       } else if (placement?.requestId === state.placementRequestId && placement.status !== 'ok')
         return this.failCraftingTableSetup(placement.reason ?? 'crafting_table_placement_not_verified');
+      return this.craftingTableSetupSnapshot();
+    }
+    if (state.phase === 'awaiting_open_hand_selection') {
+      const selection = this.hotbarSelectionSnapshot().last;
+      if (selection?.status === 'verified' && selection.slot === state.expectedOpenHandSlot &&
+          selection.networkId === state.expectedOpenHandNetworkId &&
+          this.lastEquipmentNetworkId === state.expectedOpenHandNetworkId)
+        return this.startCraftingTableOpen();
+      if (['timed_out', 'invalidated'].includes(selection?.status))
+        return this.failCraftingTableSetup(selection.reason ?? 'server_open_hand_selection_not_verified');
       return this.craftingTableSetupSnapshot();
     }
     if (state.phase === 'awaiting_open') {
