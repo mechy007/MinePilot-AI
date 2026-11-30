@@ -1540,6 +1540,7 @@ public final class DashboardActivity extends Activity {
             } else if (odysseyWorkflowRunning) {
                 learningState.setText("ODYSSEY WORKFLOW RUNNING · "
                         + current.getString("odyssey_workflow_skill", "crafting").replace('_', ' ')
+                        + "\nStage: " + current.getString("odyssey_workflow_phase", "crafting").replace('_', ' ')
                         + "\nVerified recipe steps: " + current.getInt("odyssey_workflow_step")
                         + " / " + current.getInt("odyssey_workflow_steps")
                         + "\nStatus: " + current.getString("odyssey_workflow_reason", "awaiting_server_confirmation")
