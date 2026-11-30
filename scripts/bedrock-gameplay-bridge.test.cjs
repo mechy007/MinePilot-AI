@@ -2076,6 +2076,7 @@ test('crafting-table setup moves table to hotbar, selects it, places it and open
   };
   const terrain = {
     reset() {},
+    levelChunk() {},
     blockObservation(d, x, y, z) {
       if (x === 1 && y === 63 && z === 0) return { fresh: true, name: 'minecraft:stone' };
       if (x === 1 && y === 64 && z === 0) return { fresh: true, name: placed ? 'minecraft:crafting_table' : 'minecraft:air' };
