@@ -440,6 +440,7 @@ class BedrockGameplayBridge {
     stopLocalAutopilot(this, 'new_world_session');
     this.gameplayAgent?.stop('new_world_session');
     this.cancelPendingBlockPlacement('new_world_session');
+    this.cancelCraftingTableSetup('new_world_session');
     cancelBedrockOdysseyCraftWorkflow(this, 'new_world_session');
     this.cancelPendingCraft('new_world_session');
     this.cancelResourceGather('new_world_session');
@@ -2496,7 +2497,8 @@ class BedrockGameplayBridge {
       const opened = this.containerOpenExecutor.snapshot().last;
       if (this.hasOpenCraftingTable() && opened?.requestId === state.openRequestId &&
           opened.status === 'ok' && opened.serverOpenVerified === true) {
-        state.status = 'completed'; state.phase = 'verified'; state.reason = 'crafting_table_placed_and_server_window_open_verified';
+        state.status = 'completed'; state.phase = 'verified'; state.verified = true;
+        state.reason = 'crafting_table_placed_and_server_window_open_verified';
         state.completedAt = this.clock(); return this.craftingTableSetupSnapshot();
       }
       if (opened?.requestId === state.openRequestId && opened.status !== 'ok')
@@ -2887,6 +2889,7 @@ class BedrockGameplayBridge {
       this.manualActionLeaseToken = null;
     }
     this.cancelPendingBlockPlacement('session_closed');
+    this.cancelCraftingTableSetup('session_closed');
     cancelBedrockOdysseyDependencyWorkflow(this, 'session_closed');
     cancelBedrockOdysseyExecution(this, 'session_closed');
     cancelBedrockOdysseyCraftWorkflow(this, 'session_closed');
