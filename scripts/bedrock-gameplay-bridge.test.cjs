@@ -2095,7 +2095,7 @@ test('crafting-table setup moves table to hotbar, selects it, places it and open
   const bridge = new BedrockGameplayBridge(client, {
     clock: () => now, terrain,
     inventoryLedger: { playerInventory: () => ({ ...inventory, observedAt: now }), reset() {}, snapshot: () => ({ generation: 1 }) },
-    layerThree: { hotbarItems: () => hotbar, reset() {}, observeInventorySlot() {}, observeInventory() {} },
+    layerThree: { hotbarItems: () => hotbar, snapshot() { return {}; }, reset() {}, observeInventorySlot() {}, observeInventory() {} },
     gameplayTransactions, survivalPlacement, containerOpenExecutor
   }).start();
   initialized(client, bridge);
