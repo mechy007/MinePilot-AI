@@ -72,7 +72,7 @@ test('follow keeps elevated targets as bounded 3-D route goals while safety gate
   assert.ok(preview.nextPoint);
   assert.ok(preview.nextPoint.y > world.position.y);
   assert.ok(preview.nextPoint.x > world.position.x);
-  assert.ok(preview.distance > 0);
+  assert.ok((preview.distance ?? 0) > 0);
   assert.equal(planner.preview({ ...world, safetyHold: true }).status, 'paused_by_safety');
   assert.equal(planner.preview({ ...world, chunks: 0 }).status, 'awaiting_world');
   assert.equal(planner.preview({ ...world, position: null }).status, 'awaiting_world');
