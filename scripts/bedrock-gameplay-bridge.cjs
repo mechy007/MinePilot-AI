@@ -2913,9 +2913,9 @@ class BedrockGameplayBridge {
       if (movementSnapshot && Number.isFinite(movementSnapshot.lastServerAckAt) &&
           movementSnapshot.lastServerAckAt > dispatchedAt && finitePosition(this.position))
         this.confirmPendingManualMovement(this.position, movementSnapshot.lastServerAckAt);
-    } else if (!waiting) {
+    } else {
       this.actionTimeManager.complete(requestId, {
-        status: result?.status ?? 'rejected', serverConfirmed: false
+        status: waiting ? 'waiting' : (result?.status ?? 'rejected'), serverConfirmed: false
       });
     }
     this.lastManualInputRequestId = requestId;
