@@ -22,6 +22,7 @@ const { BedrockContainerOpenExecutor } = require('./bedrock-container-open.cjs')
 const { getBedrockSkillCoordinator } = require('./bedrock-skill-coordinator.cjs');
 const { buildFirstPersonScene } = require('./bedrock-first-person-scene.cjs');
 const { BedrockTerrainCheck } = require('./bedrock-terrain-check.cjs');
+const { BedrockBlockBreakExecutor } = require('./bedrock-block-break.cjs');
 const { gameplaySkillManifest, tickLearningEngine, tickBedrockSkillEcosystem, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, odysseyCapabilityStates, startBedrockNativeSkill, executeBedrockNativeObservation, planBedrockNativeOdysseySkill } = require('./bedrock-skill-manifest.cjs');
 const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skill-system.cjs');
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
@@ -67,6 +68,7 @@ class BedrockGameplayBridge {
       throw new TypeError('Bedrock client is required');
     }
     this.client = client;
+    this.clock = options.clock ?? Date.now;
     this.commandPath = options.commandPath ?? null;
     this.receiptPath = options.receiptPath ?? null;
     this.manualInputPath = options.manualInputPath ?? null;
@@ -103,13 +105,13 @@ class BedrockGameplayBridge {
     this.blockNetworkIdsAreHashes = false;
     this.serverCustomBlockPropertiesCount = 0;
     this.autonomy = options.autonomy ?? null;
-    this.blockBreaker = options.blockBreaker ?? null;
-    if (typeof this.movement?.setBlockExecutor === 'function')
+    this.blockBreaker = options.blockBreaker ??
+      (this.movement && this.terrain ? new BedrockBlockBreakExecutor({ clock: this.clock }) : null);
+    if (typeof this.movement?.setBlockExecutor === 'function' && this.blockBreaker)
       this.movement.setBlockExecutor(this.blockBreaker);
     this.lifeSenses = options.lifeSenses ?? null;
     this.intelligence = options.intelligence ?? null;
     this.gameplayAgent = options.gameplayAgent ?? null;
-    this.clock = options.clock ?? Date.now;
     this.setInterval = options.setInterval ?? setInterval;
     this.clearInterval = options.clearInterval ?? clearInterval;
     this.spawned = false;
@@ -2160,6 +2162,35 @@ class BedrockGameplayBridge {
   cancelPendingBlockPlacement(reason = 'cancelled') {
     if (this.pendingBlockPlacement) return this.finishBlockPlacement('rejected', reason);
     return false;
+  }
+
+  findNearbyResourceTarget(resource, options = {}) {
+    if (resource !== 'wood' || this.closed || !this.spawned ||
+        !this.position || this.dimension == null ||
+        typeof this.terrain?.blockObservation !== 'function') return null;
+    const radius = Number.isInteger(options.radius) ? Math.max(1, Math.min(4, options.radius)) : 4;
+    const maxAgeMs = Number.isInteger(options.maxAgeMs)
+      ? Math.max(250, Math.min(10000, options.maxAgeMs)) : 5000;
+    const center = this.position;
+    const baseX = Math.floor(center.x), baseY = Math.floor(center.y), baseZ = Math.floor(center.z);
+    const candidates = [];
+    for (let x = baseX - radius; x <= baseX + radius; x++) {
+      for (let z = baseZ - radius; z <= baseZ + radius; z++) {
+        for (let y = baseY - 2; y <= baseY + 3; y++) {
+          const observation = this.terrain.blockObservation(this.dimension, x, y, z, maxAgeMs);
+          if (observation?.fresh !== true ||
+              typeof observation.name !== 'string' ||
+              !/^minecraft:(?:stripped_)?(?:oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|crimson|warped)_(?:log|wood|stem|hyphae)$/.test(observation.name))
+            continue;
+          const distance = Math.hypot(x + 0.5 - center.x, y + 0.5 - center.y, z + 0.5 - center.z);
+          if (!Number.isFinite(distance) || distance > 4.5) continue;
+          candidates.push({ position: { x, y, z }, distance, name: observation.name });
+        }
+      }
+    }
+    candidates.sort((a, b) => a.distance - b.distance ||
+      a.position.y - b.position.y || a.position.x - b.position.x || a.position.z - b.position.z);
+    return candidates.length ? { ...candidates[0].position } : null;
   }
 
   resourceDropCandidates(resource, blockName) {
