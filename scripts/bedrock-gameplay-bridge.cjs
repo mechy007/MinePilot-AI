@@ -2410,25 +2410,51 @@ class BedrockGameplayBridge {
     const hotbar = inventory.items.filter(item => Number.isInteger(item.slot) && item.slot >= 0 && item.slot <= 8);
     const heldTable = hotbar.find(item => item.itemName === 'minecraft:crafting_table' && item.count > 0);
     const emptySlot = hotbar.find(item => item.empty === true || item.count === 0);
-    if (!heldTable && !emptySlot)
-      return { status: 'blocked', accepted: false, reason: 'empty_hotbar_slot_required_for_crafting_table' };
     const requestId = 'table-setup-' + Math.floor(this.clock()).toString(36) + '-' + Math.floor(Math.random() * 0xffffff).toString(36);
     this.craftingTableSetup = { status: 'running', phase: 'preparing_hotbar', reason: 'crafting_table_setup_started',
       requestId, startedAt: this.clock(), deadline: this.clock() + 45000, itemName: 'minecraft:crafting_table',
-      sourceSlot: table.slot, hotbarSlot: heldTable?.slot ?? emptySlot.slot, position: null,
-      transferRequestId: null, placementRequestId: null, openRequestId: null };
-    if (!heldTable) {
-      const transferRequestId = requestId + '-move';
-      const address = slot => ({ window_id: inventory.windowId, container: { ...inventory.container }, slot });
-      const moved = this.gameplayTransactions.startTransfer(transferRequestId, address(table.slot),
-        address(emptySlot.slot), 1, true);
-      if (moved.status !== 'accepted') return this.failCraftingTableSetup(moved.reason ?? 'crafting_table_hotbar_transfer_failed');
-      this.craftingTableSetup.phase = 'awaiting_hotbar_transfer';
-      this.craftingTableSetup.transferRequestId = transferRequestId;
-      return { status: 'accepted', accepted: true, reason: 'moving_crafting_table_to_hotbar', awaitingServerConfirmation: true };
-    }
-    return this.beginCraftingTableSelection();
+      sourceSlot: table.slot, hotbarSlot: heldTable?.slot ?? emptySlot?.slot ?? null, position: null,
+      transferRequestId: null, displacementRequestId: null, displacedSlot: null,
+      displacementInventorySlot: null, placementRequestId: null, openRequestId: null };
+    if (heldTable) return this.beginCraftingTableSelection();
+    if (emptySlot) return this.moveCraftingTableToHotbar(inventory, table.slot, emptySlot.slot, requestId + '-move');
+    const selected = this.selectedHotbarSlot;
+    const displaced = hotbar.find(item => item.slot !== selected && item.empty !== true && item.count > 0 &&
+      Number.isInteger(item.networkId) && item.networkId > 0);
+    const inventorySpace = inventory.items.find(item => Number.isInteger(item.slot) &&
+      item.slot >= 9 && item.slot <= 35 && (item.empty === true || item.count === 0));
+    if (!Number.isInteger(selected) || !displaced || !inventorySpace)
+      return this.failCraftingTableSetup('free_inventory_slot_and_server_confirmed_hotbar_selection_required_to_rearrange_hotbar');
+    this.craftingTableSetup.hotbarSlot = displaced.slot;
+    this.craftingTableSetup.displacedSlot = displaced.slot;
+    this.craftingTableSetup.displacementInventorySlot = inventorySpace.slot;
+    const displacementId = requestId + '-free-slot';
+    const moved = this.startCraftingTableTransfer(displaced.slot, inventorySpace.slot, displacementId, inventory);
+    if (moved.status !== 'accepted') return this.failCraftingTableSetup(moved.reason ?? 'hotbar_displacement_transfer_failed');
+    this.craftingTableSetup.displacementRequestId = displacementId;
+    this.craftingTableSetup.phase = 'awaiting_hotbar_displacement';
+    return { status: 'accepted', accepted: true, reason: 'moving_non_selected_hotbar_item_to_free_slot', awaitingServerConfirmation: true };
   }
+  startCraftingTableTransfer(sourceSlot, destinationSlot, requestId, knownInventory = null) {
+    const inventory = knownInventory ?? this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
+    if (!inventory?.known || !inventory.fresh || !inventory.fullSnapshotFresh ||
+        inventory.registryKnown !== true || inventory.unresolvedItemCount !== 0 || inventory.slotCount !== 36 ||
+        !Number.isInteger(sourceSlot) || !Number.isInteger(destinationSlot) ||
+        sourceSlot < 0 || sourceSlot > 35 || destinationSlot < 0 || destinationSlot > 35)
+      return { status: 'blocked', reason: 'fresh_resolved_player_inventory_required_for_hotbar_transfer' };
+    const address = slot => ({ window_id: inventory.windowId, container: { ...inventory.container }, slot });
+    return this.gameplayTransactions.startTransfer(requestId, address(sourceSlot), address(destinationSlot), 1, true);
+  }
+  moveCraftingTableToHotbar(inventory, sourceSlot, destinationSlot, requestId) {
+    const moved = this.startCraftingTableTransfer(sourceSlot, destinationSlot, requestId, inventory);
+    if (moved.status !== 'accepted') return this.failCraftingTableSetup(moved.reason ?? 'crafting_table_hotbar_transfer_failed');
+    this.craftingTableSetup.phase = 'awaiting_hotbar_transfer';
+    this.craftingTableSetup.transferRequestId = requestId;
+    this.craftingTableSetup.hotbarSlot = destinationSlot;
+    return { status: 'accepted', accepted: true, reason: 'moving_crafting_table_to_hotbar', awaitingServerConfirmation: true };
+  }
+  beginCraftingTableSelection() {
+
   beginCraftingTableSelection() {
     const state = this.craftingTableSetup;
     const result = this.selectHotbarItem('minecraft:crafting_table');
@@ -2460,6 +2486,20 @@ class BedrockGameplayBridge {
     if (!state || state.status !== 'running') return this.craftingTableSetupSnapshot();
     if (this.closed || !this.spawned || this.clock() > state.deadline)
       return this.failCraftingTableSetup(this.closed || !this.spawned ? 'bedrock_world_session_unavailable' : 'crafting_table_setup_timeout');
+    if (state.phase === 'awaiting_hotbar_displacement') {
+      const tx = this.gameplayTransactions.snapshot().last;
+      if (tx?.requestId === state.displacementRequestId && tx.status === 'ok' && tx.postconditionVerified === true) {
+        const inventory = this.inventoryLedger.playerInventory({ maxAgeMs: 10000 });
+        const table = inventory.items.find(item => item.itemName === state.itemName && item.count > 0);
+        const destination = inventory.items.find(item => item.slot === state.hotbarSlot);
+        if (!table || destination?.empty !== true)
+          return this.failCraftingTableSetup('fresh_inventory_did_not_confirm_freed_hotbar_slot');
+        return this.moveCraftingTableToHotbar(inventory, table.slot, state.hotbarSlot, state.requestId + '-move');
+      }
+      if (!this.gameplayTransactions.snapshot().pending && tx?.requestId === state.displacementRequestId && tx.status !== 'ok')
+        return this.failCraftingTableSetup(tx.reason ?? 'hotbar_displacement_not_verified');
+      return this.craftingTableSetupSnapshot();
+    }
     if (state.phase === 'awaiting_hotbar_transfer') {
       const tx = this.gameplayTransactions.snapshot().last;
       if (tx?.requestId === state.transferRequestId && tx.status === 'ok' && tx.postconditionVerified === true)
