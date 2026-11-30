@@ -2103,6 +2103,7 @@ test('crafting-table setup moves table to hotbar, selects it, places it and open
   bridge.lastServerPositionAt = now;
   bridge.positionUsable = () => true;
   bridge.playerGameMode = 'survival';
+  bridge.itemStackNetManager = true;
   const started = bridge.startCraftingTableSetup();
   assert.equal(started.status, 'accepted');
   assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_transfer');
