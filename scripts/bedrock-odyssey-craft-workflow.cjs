@@ -98,7 +98,6 @@ function buildCraftPlan(skillId, world, args = {}) {
   const canSupplyIngredient = ingredient => {
     const have = available.get(ingredient.name) ?? 0;
     if (have >= ingredient.count) return true;
-    const missing = ingredient.count - have;
     if (/^minecraft:[a-z0-9_]+_planks$/.test(ingredient.name)) {
       const stem = ingredient.name.slice('minecraft:'.length, -'_planks'.length);
       const rawNames = ['_log', '_wood', '_stem', '_hyphae'].map(suffix =>
