@@ -1069,13 +1069,23 @@ public final class DashboardActivity extends Activity {
                 return;
             }
             String displayName = skillId.substring("odyssey_".length()).replace('_', ' ');
-            new android.app.AlertDialog.Builder(this)
-                    .setTitle("Bedrock compatibility · " + displayName)
-                    .setMessage("This is a read-only compatibility preview for an ODYSSEY skill migrated into MinePilot's native Bedrock registry. It checks declared prerequisites, Bedrock capability gaps and dependency information. It does not execute Minecraft actions. Unsupported or unverified actions remain blocked.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Preview", (dialog, which) ->
-                            requestGameplay("native_skill_start", true, null, null, 0, skillId))
-                    .show();
+            android.app.AlertDialog.Builder skillDialog = new android.app.AlertDialog.Builder(this)
+                    .setTitle("Bedrock skill · " + displayName)
+                    .setNegativeButton("Cancel", null);
+            boolean craftingSkill = skillId.startsWith("odyssey_craft_") ||
+                    skillId.startsWith("odyssey_make_");
+            if (craftingSkill) {
+                skillDialog.setMessage("Run this as a bounded Bedrock crafting workflow. MinePilot will use only exact recipes received from the server, current authoritative inventory, and the verified craft transaction. It can recursively craft prerequisites when their ingredients are already available. Missing raw resources and unsupported 3×3 or specialist-station recipes remain blocked; it will not invent items or claim a craft without server acknowledgement and an inventory change.")
+                        .setNeutralButton("Preview", (dialog, which) ->
+                                requestGameplay("native_skill_start", true, null, null, 0, skillId))
+                        .setPositiveButton("Run verified workflow", (dialog, which) ->
+                                requestGameplay("native_skill_start", true, null, null, 0, skillId, true));
+            } else {
+                skillDialog.setMessage("This is a read-only compatibility preview for an ODYSSEY skill migrated into MinePilot's native Bedrock registry. It checks declared prerequisites, Bedrock capability gaps and dependency information. This skill does not yet have a complete Bedrock end-to-end executor.")
+                        .setPositiveButton("Preview", (dialog, which) ->
+                                requestGameplay("native_skill_start", true, null, null, 0, skillId));
+            }
+            skillDialog.show();
             return;
         }
         String title;
@@ -2063,6 +2073,11 @@ public final class DashboardActivity extends Activity {
 
     private void requestGameplay(String action, boolean confirmed, String playerName,
                                  String itemName, int itemCount, String taskId) {
+        requestGameplay(action, confirmed, playerName, itemName, itemCount, taskId, false);
+    }
+
+    private void requestGameplay(String action, boolean confirmed, String playerName,
+                                 String itemName, int itemCount, String taskId, boolean executeOdyssey) {
         String session = worldSessionId;
         if (session.isEmpty()) return;
         Bundle extras = new Bundle();
@@ -2081,6 +2096,7 @@ public final class DashboardActivity extends Activity {
             if ("native_skill_start".equals(action)) extras.putString("skill_id", taskId);
             else extras.putString("task_id", taskId);
         }
+        if (executeOdyssey && "native_skill_start".equals(action)) extras.putBoolean("execute", true);
         int generation = worldViewGeneration;
         worldReader.execute(() -> {
             org.json.JSONObject sent = new org.json.JSONObject();
@@ -2088,7 +2104,8 @@ public final class DashboardActivity extends Activity {
                 sent.put("action", action).put("confirmed", confirmed)
                         .put("hasPlayerTarget", playerName != null)
                         .put("item", itemName == null ? "" : itemName)
-                        .put("itemCount", itemCount).put("hasTaskId", taskId != null);
+                        .put("itemCount", itemCount).put("hasTaskId", taskId != null)
+                        .put("executeOdyssey", executeOdyssey);
             } catch (org.json.JSONException ignored) {}
             RuntimeLog.record(this, "app_command_sent", sent);
             Bundle receipt = worldRequest("gameplay", session, extras);
