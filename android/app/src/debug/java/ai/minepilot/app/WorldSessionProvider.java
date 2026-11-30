@@ -1002,7 +1002,11 @@ public final class WorldSessionProvider extends ContentProvider {
             if ("native_skill_start".equals(action)) {
                 String skillId = extras.getString("skill_id", "");
                 if (!skillId.matches("[a-z][a-z0-9_]{2,47}")) return;
-                command.put("skillId", skillId).put("confirmed", true);
+                boolean execute = extras.getBoolean("execute", false);
+                if (execute && !(skillId.startsWith("odyssey_craft_") ||
+                        skillId.startsWith("odyssey_make_"))) return;
+                command.put("skillId", skillId).put("confirmed", true)
+                        .put("execute", execute);
                 if ("wood_gathering".equals(skillId) || "stone_gathering".equals(skillId)) {
                     String source = extras.getString("block_position", "").trim();
                     String[] coordinates = source.split(",", -1);
