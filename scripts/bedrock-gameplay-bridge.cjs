@@ -2517,12 +2517,12 @@ class BedrockGameplayBridge {
         ? command.requestId : '',
       status: completedPlacement?.status ?? result.status,
       reason: completedPlacement?.reason ?? result.reason,
-      dispatchAccepted: result.status === 'accepted' || result.status === 'ok',
-      executionStage: result.status === 'rejected' ? 'rejected'
+      dispatchAccepted: result.accepted === true || result.status === 'accepted' || result.status === 'ok',
+      executionStage: result.status === 'rejected' || result.status === 'failed' ? 'rejected'
         : result.status === 'preview' ? 'preview_only'
         : result.status === 'blocked' ? 'blocked'
         : command?.action === 'manual_move' ? 'movement_controls_applied'
-        : result.status === 'accepted' ? 'dispatched' : 'completed',
+        : result.status === 'running' || result.status === 'accepted' ? 'dispatched' : 'completed',
       ...(command?.action === 'manual_move' ? {
         serverConfirmation: 'correction_only_if_prediction_differs'
       } : {}),
@@ -2542,7 +2542,8 @@ class BedrockGameplayBridge {
         verifiedBy: result.verifiedBy, readOnly: true, executed: false
       } : {}),
       ...(command?.action === 'native_skill_start' &&
-          typeof command.skillId === 'string' && command.skillId.startsWith('odyssey_') ? {
+          typeof command.skillId === 'string' && command.skillId.startsWith('odyssey_') &&
+          command.execute !== true ? {
         odysseyPreview: {
           skillId: typeof result.nativeSkillId === 'string' ? result.nativeSkillId : command.skillId,
           status: typeof result.status === 'string' ? result.status : 'blocked',
@@ -2553,6 +2554,18 @@ class BedrockGameplayBridge {
             : [],
           executable: false,
           dispatchAllowed: false
+        }
+      } : {}),
+      ...(command?.action === 'native_skill_start' && command.execute === true ? {
+        odysseyWorkflow: {
+          status: typeof result.status === 'string' ? result.status : 'failed',
+          workflowId: typeof result.workflowId === 'string' ? result.workflowId : null,
+          skillId: typeof result.skillId === 'string' ? result.skillId : command.skillId,
+          resultItem: typeof result.resultItem === 'string' ? result.resultItem : null,
+          stepIndex: Number.isInteger(result.stepIndex) ? result.stepIndex : 0,
+          stepCount: Number.isInteger(result.stepCount) ? result.stepCount : 0,
+          reason: typeof result.reason === 'string' ? result.reason.slice(0, 120) : 'workflow_result_unavailable',
+          executable: result.accepted === true
         }
       } : {})
     };
