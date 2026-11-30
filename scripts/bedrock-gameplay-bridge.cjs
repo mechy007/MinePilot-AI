@@ -15,6 +15,7 @@ const { planBedrockOdysseyDependencyWorkflow, startBedrockOdysseyDependencyWorkf
   tickBedrockOdysseyDependencyWorkflow, cancelBedrockOdysseyDependencyWorkflow,
   snapshotBedrockOdysseyDependencyWorkflow, summarizeBedrockOdysseyDependencyEngine } =
   require('./bedrock-odyssey-dependency-engine.cjs');
+const { cancelBedrockOdysseyExecution } = require('./bedrock-odyssey-execution-engine.cjs');
 const { normalizeBedrockBlockId, validateBedrockBlockPosition, isBedrockAirBlock, buildBedrockSetBlockCommand } = require('./bedrock-block-placement.cjs');
 const { BedrockStackRequestManager } = require('./bedrock-stack-request-manager.cjs');
 const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
@@ -1769,24 +1770,27 @@ class BedrockGameplayBridge {
         return executeBedrockNativeObservation(this, raw.skillId, raw.args ?? {});
       if (raw.skillId === 'wood_gathering' || raw.skillId === 'stone_gathering')
         return this.startResourceGather(raw.skillId, raw.args?.position, raw.confirmed === true);
-      // Skill taps remain read-only previews unless the Android UI explicitly
-      // sends execute=true. The first composite runner is deliberately limited
-      // to craft/make workflows backed by exact server recipe data and the
-      // existing acknowledged inventory transaction executor.
+      // Skill taps remain read-only previews unless Android explicitly sends
+      // execute=true. Confirmed Run requests pass through the dependency planner,
+      // which schedules only registered Bedrock-native executors and verifies
+      // each prerequisite before advancing.
       if (typeof raw.skillId === 'string' && raw.skillId.startsWith('odyssey_')) {
         const args = raw.args && typeof raw.args === 'object' && !Array.isArray(raw.args)
           ? raw.args : {};
         const executeRequested = raw.execute === true || args.execute === true;
-        if (executeRequested)
-          return startBedrockOdysseyDependencyWorkflow(this, raw.skillId, args, {
+        if (executeRequested) {
+          const execution = startBedrockOdysseyDependencyWorkflow(this, raw.skillId, args, {
             confirmed: raw.confirmed === true
           });
+          const executable = execution.accepted === true || execution.status === 'completed';
+          return { ...execution, executable, dispatchAllowed: executable };
+        }
         const skillId = raw.skillId.slice('odyssey_'.length);
         const manifest = evaluateCapabilities(this);
         const compatibility = planBedrockNativeOdysseySkill(skillId, odysseyCapabilityStates(this, manifest));
         const executionPlan = planBedrockOdysseyDependencyWorkflow(this, skillId, args);
         return { ...compatibility, status: 'preview', canStart: executionPlan.canStart === true,
-          executor: executionPlan.executor ?? null, executionPlan,
+          executor: executionPlan.executor ?? executionPlan.firstStep?.skillId ?? null, executionPlan,
           // Preview is strictly non-mutating. canStart describes whether a later
           // confirmed Run request would pass the current live preflight.
           executable: false, dispatchAllowed: false };
@@ -2699,6 +2703,7 @@ class BedrockGameplayBridge {
       this.manualActionLeaseToken = null;
     }
     this.cancelPendingBlockPlacement('session_closed');
+    cancelBedrockOdysseyDependencyWorkflow(this, 'session_closed');
     cancelBedrockOdysseyExecution(this, 'session_closed');
     cancelBedrockOdysseyCraftWorkflow(this, 'session_closed');
     this.cancelPendingCraft('session_closed');
