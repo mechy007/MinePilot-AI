@@ -110,7 +110,7 @@ const DEFINITIONS = Object.freeze([
 const ROADMAP = Object.freeze([
   { id: 'container_open', family: 'inventory', status: 'partial', reason: 'One supported Bedrock block-use request waits for the exact server ContainerOpen event' },
   { id: 'container_transfer', family: 'inventory', status: 'partial', reason: 'Single empty-slot transfers require a live server-open window and acknowledged source/destination inventory postconditions' },
-  { id: 'craft_items', family: 'crafting', status: 'partial', reason: 'One explicit server-authoritative 2x2 recipe is experimental; bulk crafting, 3x3 recipes, tags, variants and specialist stations remain unavailable' },
+  { id: 'craft_items', family: 'crafting', status: 'partial', reason: 'Serialized ODYSSEY craft/make workflows resolve recursive prerequisites and verify each exact server recipe transaction; missing raw-resource mining, unsupported variants, 3x3 recipes and specialist stations remain unavailable' },
   { id: 'eat_food', family: 'survival', status: 'partial', reason: 'One confirmed allowlisted food consume is experimental; automatic food selection and recovery policy remain unavailable' },
   { id: 'combat', family: 'combat', status: 'unsupported', reason: 'Bedrock attack action and authoritative hit verification not implemented' },
   { id: 'place_blocks', family: 'building', status: 'partial', reason: 'One survival block-use placement is experimental and requires both server block and inventory verification; blueprints and multi-block construction remain unavailable' },
