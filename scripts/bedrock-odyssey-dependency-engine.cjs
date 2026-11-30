@@ -396,6 +396,24 @@ function dispatchNext(world, state) {
       state.stepIndex++;
       continue;
     }
+    if (step.skillId === 'craft_wooden_pickaxe' &&
+        typeof world.hasOpenCraftingTable === 'function' && !world.hasOpenCraftingTable()) {
+      const setup = world.startCraftingTableSetup?.() ??
+        { status: 'blocked', reason: 'verified_crafting_table_setup_executor_unavailable' };
+      if (setup.status === 'completed' && setup.verified === true && world.hasOpenCraftingTable()) {
+        step.reason = 'crafting_table_session_already_verified';
+      } else if (setup.status === 'accepted' || setup.status === 'running') {
+        state.activeStep = { skillId: 'prepare_crafting_table_session', requiredCount: 1, attempts: 1 };
+        state.activeExecutor = 'verified_crafting_table_setup';
+        state.phase = 'preparing_crafting_table_session';
+        state.reason = setup.reason ?? 'crafting_table_setup_running';
+        return snapshot(world);
+      } else {
+        step.status = 'blocked'; step.reason = setup.reason ?? 'crafting_table_setup_blocked';
+        state.goalBlocker = step.reason; state.goalCanComplete = false;
+        return finish(world, state, 'blocked', 'crafting_table_setup_failed:' + step.reason);
+      }
+    }
     const plan = planBedrockOdysseyExecution(world, step.skillId, step.args);
     if (plan.canStart !== true) {
       if (step.root) {
@@ -492,9 +510,23 @@ function tickBedrockOdysseyDependencyWorkflow(world) {
     cancelBedrockOdysseyExecution(world, 'dependency_workflow_time_budget_exceeded');
     return finish(world, state, 'failed', 'dependency_workflow_time_budget_exceeded');
   }
+  if (state.activeStep?.skillId === 'prepare_crafting_table_session') {
+    const setup = world.tickCraftingTableSetup?.() ??
+      { status: 'blocked', reason: 'verified_crafting_table_setup_executor_unavailable' };
+    if (setup.status === 'running' || setup.status === 'accepted') {
+      state.phase = 'preparing_crafting_table_session'; state.reason = setup.reason ?? 'crafting_table_setup_running';
+      return snapshot(world);
+    }
+    if (setup.status === 'completed' && setup.verified === true && world.hasOpenCraftingTable?.() === true) {
+      state.activeStep = null; state.activeExecutor = null; state.goalCanComplete = true;
+      state.goalBlocker = null; state.reason = 'crafting_table_session_verified';
+      return dispatchNext(world, state);
+    }
+    return finish(world, state, 'blocked', 'crafting_table_setup_failed:' +
+      (setup.reason ?? 'server_open_crafting_table_not_verified'));
+  }
   const child = tickBedrockOdysseyExecution(world);
-  const step = state.steps[state.stepIndex];
-  if (!step) return dispatchNext(world, state);
+  const step = state.steps[state.stepIndex];  if (!step) return dispatchNext(world, state);
   if (child.status === 'running' || child.status === 'accepted') {
     state.phase = step.root ? 'executing_goal' : 'executing_dependency';
     state.reason = child.reason ?? 'awaiting_server_confirmation';
@@ -535,6 +567,7 @@ function tickBedrockOdysseyDependencyWorkflow(world) {
 function cancelBedrockOdysseyDependencyWorkflow(world, reason = 'user_cancelled') {
   const state = world && RUNS.get(world);
   if (!state || state.status !== 'running') return false;
+  world.cancelCraftingTableSetup?.(reason);
   cancelBedrockOdysseyExecution(world, reason);
   finish(world, state, 'cancelled', reason);
   return true;
