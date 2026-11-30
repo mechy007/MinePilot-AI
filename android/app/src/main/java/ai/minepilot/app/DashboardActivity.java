@@ -1540,9 +1540,9 @@ public final class DashboardActivity extends Activity {
             } else if (odysseyWorkflowRunning) {
                 learningState.setText("ODYSSEY WORKFLOW RUNNING · "
                         + current.getString("odyssey_workflow_skill", "crafting").replace('_', ' ')
-                        + "\\nVerified recipe steps: " + current.getInt("odyssey_workflow_step")
+                        + "\nVerified recipe steps: " + current.getInt("odyssey_workflow_step")
                         + " / " + current.getInt("odyssey_workflow_steps")
-                        + "\\nStatus: " + current.getString("odyssey_workflow_reason", "awaiting_server_confirmation")
+                        + "\nStatus: " + current.getString("odyssey_workflow_reason", "awaiting_server_confirmation")
                         .replace('_', ' '));
             } else if (learningActive) {
                 learningState.setText("RUNNING · " + current.getString("learning_active_title", "Learning task")
@@ -1565,7 +1565,7 @@ public final class DashboardActivity extends Activity {
                         .replace('_', ' '));
             }
         }
-        if (learningState != null && playing) {
+        if (learningState != null && playing && !odysseyWorkflowRunning) {
             String autopilotReason = current.getString("learning_autopilot_reason", "disabled");
             if (learningAutopilotEnabled && !learningActive) {
                 learningState.setText("AUTOPILOT ARMED · Waiting for a supported task"
