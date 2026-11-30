@@ -56,6 +56,19 @@ test('crafting-table workflow resolves log -> four planks -> crafting table in d
   assert.equal(plan.steps[0].outputExpected, 4);
 });
 
+test('wood-specific crafting-table recipe is selected from the observed log variant', () => {
+  const world = makeWorld([{ itemName: 'minecraft:oak_log', count: 1 }]);
+  world.recipeCatalog.recipes.push(
+    { supported: true, id: 'spruce_planks', networkId: 21, resultItem: 'minecraft:spruce_planks',
+      resultCount: 4, ingredients: [{ name: 'minecraft:spruce_log', count: 1 }] },
+    { supported: true, id: 'spruce_crafting_table', networkId: 22, resultItem: 'minecraft:crafting_table',
+      resultCount: 1, ingredients: [{ name: 'minecraft:spruce_planks', count: 4 }] }
+  );
+  const plan = buildCraftPlan('craft_crafting_table', world);
+  assert.equal(plan.status, 'ready');
+  assert.deepEqual(plan.steps.map(step => step.recipeId), ['oak_planks', 'crafting_table']);
+});
+
 test('stick workflow consumes two planks and produces four sticks', () => {
   const world = makeWorld([{ itemName: 'minecraft:oak_planks', count: 2 }]);
   const plan = buildCraftPlan('craft_sticks', world);
