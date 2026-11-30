@@ -152,12 +152,19 @@ public final class WorldSessionProvider extends ContentProvider {
                     String workflowPhase = odysseyWorkflow.optString("phase", "crafting");
                     if (workflowPhase.matches("[a-z_]{2,24}"))
                         result.putString("odyssey_workflow_phase", workflowPhase);
-                    if (workflowReason.matches("[a-z_]{1,96}"))
+                    if (workflowReason.matches("[a-zA-Z0-9_:.-]{1,120}"))
                         result.putString("odyssey_workflow_reason", workflowReason);
                     result.putInt("odyssey_workflow_step",
                             Math.max(0, Math.min(32, odysseyWorkflow.optInt("stepIndex", 0))));
                     result.putInt("odyssey_workflow_steps",
                             Math.max(0, Math.min(32, odysseyWorkflow.optInt("stepCount", 0))));
+                }
+                JSONObject odysseyExecution = gameplay.optJSONObject("odysseyExecution");
+                if (odysseyExecution != null) {
+                    result.putInt("odyssey_executor_backed",
+                            Math.max(0, Math.min(183, odysseyExecution.optInt("executorBackedCount", 0))));
+                    result.putInt("odyssey_no_executor",
+                            Math.max(0, Math.min(183, odysseyExecution.optInt("noExecutorRegisteredCount", 0))));
                 }
                 JSONObject containerSessions = gameplay.optJSONObject("containerSessions");
                 if (containerSessions != null) {
@@ -1022,8 +1029,6 @@ public final class WorldSessionProvider extends ContentProvider {
                 String skillId = extras.getString("skill_id", "");
                 if (!skillId.matches("[a-z][a-z0-9_]{2,47}")) return;
                 boolean execute = extras.getBoolean("execute", false);
-                if (execute && !(skillId.startsWith("odyssey_craft_") ||
-                        skillId.startsWith("odyssey_make_"))) return;
                 command.put("skillId", skillId).put("confirmed", true)
                         .put("execute", execute);
                 if ("wood_gathering".equals(skillId) || "stone_gathering".equals(skillId)) {

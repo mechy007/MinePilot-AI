@@ -11,6 +11,10 @@ const { executeBedrockObservation } = require('./bedrock-odyssey-observation-exe
 const { startBedrockOdysseyCraftWorkflow, tickBedrockOdysseyCraftWorkflow,
   cancelBedrockOdysseyCraftWorkflow, snapshotBedrockOdysseyCraftWorkflow } =
   require('./bedrock-odyssey-craft-workflow.cjs');
+const { planBedrockOdysseyExecution, startBedrockOdysseyExecution,
+  tickBedrockOdysseyExecution, cancelBedrockOdysseyExecution,
+  snapshotBedrockOdysseyExecution, summarizeBedrockOdysseyExecution } =
+  require('./bedrock-odyssey-execution-engine.cjs');
 const { normalizeBedrockBlockId, validateBedrockBlockPosition, isBedrockAirBlock, buildBedrockSetBlockCommand } = require('./bedrock-block-placement.cjs');
 const { BedrockStackRequestManager } = require('./bedrock-stack-request-manager.cjs');
 const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
@@ -1540,7 +1544,8 @@ class BedrockGameplayBridge {
       crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe.id,
         resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted,
         requestId: this.pendingCraft.requestId } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
-      odysseyWorkflow: snapshotBedrockOdysseyCraftWorkflow(this),
+      odysseyWorkflow: snapshotBedrockOdysseyExecution(this),
+      odysseyExecution: summarizeBedrockOdysseyExecution(),
       resourceGathering: this.pendingResourceGather ? {
         state: 'awaiting_server_confirmation', status: 'awaiting_server_confirmation',
         resource: this.pendingResourceGather.resource,
@@ -1771,23 +1776,29 @@ class BedrockGameplayBridge {
       if (typeof raw.skillId === 'string' && raw.skillId.startsWith('odyssey_')) {
         const args = raw.args && typeof raw.args === 'object' && !Array.isArray(raw.args)
           ? raw.args : {};
-        if (raw.execute === true || args.execute === true) {
-          return startBedrockOdysseyCraftWorkflow(this, raw.skillId, args, {
+        const executeRequested = raw.execute === true || args.execute === true;
+        if (executeRequested)
+          return startBedrockOdysseyExecution(this, raw.skillId, args, {
             confirmed: raw.confirmed === true
           });
-        }
         const skillId = raw.skillId.slice('odyssey_'.length);
         const manifest = evaluateCapabilities(this);
-        return planBedrockNativeOdysseySkill(skillId, odysseyCapabilityStates(this, manifest));
+        const compatibility = planBedrockNativeOdysseySkill(skillId, odysseyCapabilityStates(this, manifest));
+        const executionPlan = planBedrockOdysseyExecution(this, skillId, args);
+        return { ...compatibility, status: 'preview', canStart: executionPlan.canStart === true,
+          executor: executionPlan.executor ?? null, executionPlan,
+          executable: executionPlan.canStart === true, dispatchAllowed: executionPlan.canStart === true };
       }
       return startBedrockNativeSkill(this, evaluateCapabilities(this), learningEngineFor(this),
         raw.skillId, { confirmed: raw.confirmed });
     }
     if (raw.action === 'learning_stop') {
-      const workflowStopped = cancelBedrockOdysseyCraftWorkflow(this, 'learning_user_stopped');
+      const workflowStopped = cancelBedrockOdysseyExecution(this, 'learning_user_stopped');
+      const legacyWorkflowStopped = workflowStopped ? false :
+        cancelBedrockOdysseyCraftWorkflow(this, 'learning_user_stopped');
       const learningResult = stopLearningTask(this, 'learning_user_stopped');
-      return workflowStopped
-        ? { status: 'accepted', reason: 'odyssey_crafting_workflow_cancelled' }
+      return workflowStopped || legacyWorkflowStopped
+        ? { status: 'accepted', reason: 'odyssey_workflow_cancelled' }
         : learningResult;
     }
     if (raw.action === 'learning_autopilot_start') {
@@ -2331,6 +2342,7 @@ class BedrockGameplayBridge {
 
   cancelResourceGather(reason = 'cancelled') {
     if (!this.pendingResourceGather) return false;
+    this.blockBreaker?.abort?.(reason);
     return this.finishResourceGather('stopped', reason);
   }
 
@@ -2395,8 +2407,7 @@ class BedrockGameplayBridge {
     const inventory = this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
     if (!inventory || inventory.known !== true || inventory.fresh !== true ||
         inventory.fullSnapshotFresh !== true || inventory.generation !== pending.inventoryGeneration ||
-        !Number.isInteger(inventory.revision) || inventory.revision <= pending.inventoryRevision ||
-        !Number.isFinite(inventory.observedAt) || inventory.observedAt <= pending.startedAt) return false;
+        !Number.isInteger(inventory.revision) || inventory.revision <= pending.inventoryRevision) return false;
     const outputAfter = sumItem(inventory, pending.resultItem);
     const outputVerified = outputAfter >= pending.outputBefore + pending.outputExpected;
     const ingredientsVerified = pending.recipe.ingredients.every(item =>
@@ -2446,7 +2457,7 @@ class BedrockGameplayBridge {
     // runner has its own request correlation and only advances on server proof.
     let failed = false;
     try { tickBedrockSkillEcosystem(this); } catch { failed = true; }
-    try { tickBedrockOdysseyCraftWorkflow(this); } catch { failed = true; }
+    try { tickBedrockOdysseyExecution(this); } catch { failed = true; }
     this.learningTickStatus = failed
       ? { state: 'error', reason: 'learning_or_odyssey_tick_failed' }
       : { state: 'healthy', reason: 'runtime_tick_ok' };
@@ -2577,7 +2588,7 @@ class BedrockGameplayBridge {
       } : {}),
       ...(command?.action === 'native_skill_start' &&
           typeof command.skillId === 'string' && command.skillId.startsWith('odyssey_') &&
-          command.execute !== true ? {
+          !(command.execute === true || command.args?.execute === true) ? {
         odysseyPreview: {
           skillId: typeof result.nativeSkillId === 'string' ? result.nativeSkillId : command.skillId,
           status: typeof result.status === 'string' ? result.status : 'blocked',
@@ -2587,10 +2598,11 @@ class BedrockGameplayBridge {
             ? result.remainingGaps.slice(0, 16).filter(item => typeof item === 'string').map(item => item.slice(0, 96))
             : [],
           executable: false,
-          dispatchAllowed: false
+          dispatchAllowed: result.canStart === true
         }
       } : {}),
-      ...(command?.action === 'native_skill_start' && command.execute === true ? {
+      ...(command?.action === 'native_skill_start' &&
+          (command.execute === true || command.args?.execute === true) ? {
         odysseyWorkflow: {
           status: typeof result.status === 'string' ? result.status : 'failed',
           workflowId: typeof result.workflowId === 'string' ? result.workflowId : null,
@@ -2599,7 +2611,9 @@ class BedrockGameplayBridge {
           stepIndex: Number.isInteger(result.stepIndex) ? result.stepIndex : 0,
           stepCount: Number.isInteger(result.stepCount) ? result.stepCount : 0,
           reason: typeof result.reason === 'string' ? result.reason.slice(0, 120) : 'workflow_result_unavailable',
-          executable: result.accepted === true
+          executable: result.accepted === true || result.status === 'completed',
+          executor: typeof result.executor === 'string' ? result.executor : null,
+          phase: typeof result.phase === 'string' ? result.phase : 'starting'
         }
       } : {})
     };
@@ -2672,6 +2686,7 @@ class BedrockGameplayBridge {
       this.manualActionLeaseToken = null;
     }
     this.cancelPendingBlockPlacement('session_closed');
+    cancelBedrockOdysseyExecution(this, 'session_closed');
     cancelBedrockOdysseyCraftWorkflow(this, 'session_closed');
     this.cancelPendingCraft('session_closed');
     this.cancelResourceGather('session_closed');

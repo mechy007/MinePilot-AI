@@ -192,6 +192,34 @@ test('ODYSSEY native skill requests return a Bedrock compatibility preview witho
   bridge.stop();
 });
 
+test('ODYSSEY execution dispatcher waits for server equipment confirmation before completing an equip skill', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client, { clock: () => 10000 }).start();
+  initialized(client, bridge);
+  bridge.layerThree = {
+    reset() {}, snapshot: () => ({}),
+    hotbarItems: () => ({ known: true, observedAt: 10000, slots: [
+      { slot: 3, itemName: 'minecraft:iron_axe', count: 1, networkId: 42 }
+    ] })
+  };
+  const result = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'odyssey-equip-axe',
+    action: 'native_skill_start', skillId: 'odyssey_equip_axe_or_craft_one',
+    confirmed: true, execute: true, args: {}
+  });
+  assert.equal(result.status, 'accepted');
+  assert.equal(result.accepted, true);
+  assert.equal(result.awaitingServerConfirmation, true);
+  assert.equal(bridge.snapshot().odysseyWorkflow.status, 'running');
+  client.emit('mob_equipment', {
+    runtime_entity_id: 123n, selected_slot: 3, slot: 3, item: { network_id: 42, count: 1 }
+  });
+  bridge.tickLearning();
+  assert.equal(bridge.snapshot().odysseyWorkflow.status, 'completed');
+  assert.equal(bridge.snapshot().odysseyWorkflow.verified, true);
+  bridge.stop();
+});
+
 test('Bedrock gameplay bridge routes confirmed food and container transaction primitives to the verifier', () => {
   const client = new Client();
   const calls = [];
@@ -1459,7 +1487,7 @@ test('Bedrock crafting completes when the server confirms output through slot de
   await Promise.resolve();
   now = 1010;
   currentInventory = {
-    ...currentInventory, revision: 11, observedAt: now,
+    ...currentInventory, revision: 11, observedAt: 1000,
     items: [
       { slot: 0, itemName: 'minecraft:oak_log', count: 0, empty: true },
       { slot: 1, itemName: 'minecraft:oak_planks', count: 4, empty: false }

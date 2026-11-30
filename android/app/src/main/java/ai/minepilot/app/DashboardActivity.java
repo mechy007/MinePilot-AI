@@ -1075,15 +1075,17 @@ public final class DashboardActivity extends Activity {
             boolean craftingSkill = skillId.startsWith("odyssey_craft_") ||
                     skillId.startsWith("odyssey_make_");
             if (craftingSkill) {
-                skillDialog.setMessage("Run this as a bounded Bedrock crafting workflow. MinePilot will use only exact recipes received from the server, current authoritative inventory, and the verified craft transaction. It can recursively craft prerequisites when their ingredients are already available. Missing raw resources and unsupported 3×3 or specialist-station recipes remain blocked; it will not invent items or claim a craft without server acknowledgement and an inventory change.")
+                skillDialog.setMessage("Run this as a bounded Bedrock crafting workflow. MinePilot will use only exact recipes received from the server, current authoritative inventory, and the verified craft transaction. When the recipe specifically needs wood, it may break up to four freshly observed nearby logs and will verify each pickup. It can recursively craft prerequisites when their ingredients are already available. Missing non-wood resources and unsupported 3×3 or specialist-station recipes remain blocked; it will not invent items or claim a craft without server acknowledgement and an inventory change.")
                         .setNeutralButton("Preview", (dialog, which) ->
                                 requestGameplay("native_skill_start", true, null, null, 0, skillId))
                         .setPositiveButton("Run verified workflow", (dialog, which) ->
                                 requestGameplay("native_skill_start", true, null, null, 0, skillId, true));
             } else {
-                skillDialog.setMessage("This is a read-only compatibility preview for an ODYSSEY skill migrated into MinePilot's native Bedrock registry. It checks declared prerequisites, Bedrock capability gaps and dependency information. This skill does not yet have a complete Bedrock end-to-end executor.")
-                        .setPositiveButton("Preview", (dialog, which) ->
-                                requestGameplay("native_skill_start", true, null, null, 0, skillId));
+                skillDialog.setMessage("MinePilot will check this skill against the live Bedrock executor registry and its current prerequisites. Only a verified executor path will start; unsupported actions remain blocked with a reason. For resource skills, required target coordinates must already be supplied by an autonomous planner.")
+                        .setNeutralButton("Preview", (dialog, which) ->
+                                requestGameplay("native_skill_start", true, null, null, 0, skillId))
+                        .setPositiveButton("Run supported executor", (dialog, which) ->
+                                requestGameplay("native_skill_start", true, null, null, 0, skillId, true));
             }
             skillDialog.show();
             return;
@@ -1531,8 +1533,12 @@ public final class DashboardActivity extends Activity {
         }
         learningNextTaskId = current.getString("learning_next_task_id", "");
         boolean learningActive = playing && current.getBoolean("learning_active", false);
-        boolean odysseyWorkflowRunning = playing &&
-                "running".equals(current.getString("odyssey_workflow_status", ""));
+        String odysseyWorkflowStatus = current.getString("odyssey_workflow_status", "");
+        boolean odysseyWorkflowRunning = playing && "running".equals(odysseyWorkflowStatus);
+        boolean odysseyWorkflowTerminal = playing &&
+                ("completed".equals(odysseyWorkflowStatus) || "failed".equals(odysseyWorkflowStatus) ||
+                 "cancelled".equals(odysseyWorkflowStatus) || "interrupted".equals(odysseyWorkflowStatus) ||
+                 "blocked".equals(odysseyWorkflowStatus) || "rejected".equals(odysseyWorkflowStatus));
         learningAutopilotEnabled = playing && current.getBoolean("learning_autopilot_enabled", false);
         if (learningState != null) {
             if (!playing) {
@@ -1544,6 +1550,12 @@ public final class DashboardActivity extends Activity {
                         + "\nVerified recipe steps: " + current.getInt("odyssey_workflow_step")
                         + " / " + current.getInt("odyssey_workflow_steps")
                         + "\nStatus: " + current.getString("odyssey_workflow_reason", "awaiting_server_confirmation")
+                        .replace('_', ' '));
+            } else if (odysseyWorkflowTerminal) {
+                learningState.setText("ODYSSEY WORKFLOW · "
+                        + odysseyWorkflowStatus.toUpperCase(java.util.Locale.ROOT)
+                        + " · " + current.getString("odyssey_workflow_skill", "skill").replace('_', ' ')
+                        + "\nResult: " + current.getString("odyssey_workflow_reason", odysseyWorkflowStatus)
                         .replace('_', ' '));
             } else if (learningActive) {
                 learningState.setText("RUNNING · " + current.getString("learning_active_title", "Learning task")
@@ -1566,7 +1578,7 @@ public final class DashboardActivity extends Activity {
                         .replace('_', ' '));
             }
         }
-        if (learningState != null && playing && !odysseyWorkflowRunning) {
+        if (learningState != null && playing && !odysseyWorkflowRunning && !odysseyWorkflowTerminal) {
             String autopilotReason = current.getString("learning_autopilot_reason", "disabled");
             if (learningAutopilotEnabled && !learningActive) {
                 learningState.setText("AUTOPILOT ARMED · Waiting for a supported task"
@@ -1589,6 +1601,11 @@ public final class DashboardActivity extends Activity {
                     + current.getInt("odyssey_partial") + " partial · "
                     + current.getInt("odyssey_manual") + " manual · "
                     + current.getInt("odyssey_blocked") + " blocked");
+            if (current.containsKey("odyssey_executor_backed")) {
+                learningState.append("\nExecution handlers: " + current.getInt("odyssey_executor_backed")
+                        + " registered · " + current.getInt("odyssey_no_executor")
+                        + " awaiting Bedrock executors");
+            }
         }
         if (learningStart != null) learningStart.setVisibility(
                 playing && !learningActive && !odysseyWorkflowRunning &&

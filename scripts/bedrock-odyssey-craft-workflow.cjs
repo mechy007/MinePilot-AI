@@ -278,15 +278,10 @@ function startBedrockOdysseyCraftWorkflow(world, skillId, args = {}, options = {
   let phase = 'crafting';
   let resourceTarget = null;
   if (plan.status !== 'ready') {
-    const inventory = world.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
-    const counts = validateInventory(inventory) ? inventoryCounts(inventory) : new Map();
-    const hasWoodInputs = [...counts.entries()].some(([name, count]) => count > 0 &&
-      (/^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(name) ||
-       /^minecraft:[a-z0-9_]+_planks$/.test(name)));
     const missingRawWood = /^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(plan.missingItem ?? '');
     const needsWoodVariant = plan.reason === 'matching_log_or_explicit_plank_variant_required';
     const canAcquireWood = ['craft', 'make'].includes(SKILLS.get(normalizeSkillId(skillId))?.family) &&
-      (!hasWoodInputs || missingRawWood || needsWoodVariant) &&
+      (missingRawWood || needsWoodVariant) &&
       typeof world.findNearbyResourceTarget === 'function' &&
       typeof world.startResourceGather === 'function';
     if (!canAcquireWood) return { ...plan, executable: false };

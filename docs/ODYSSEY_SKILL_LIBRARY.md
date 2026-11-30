@@ -131,3 +131,12 @@ It does **not** yet make all 94 craft-family entries executable: the current rec
 The other ODYSSEY families still need their own Bedrock-native end-to-end executors and verifiers. In particular, combat, breeding, fishing, farming, shearing, smelting/cooking, bucket use, vehicle control, broad resource harvesting, armor/offhand equipment and multi-block building must not be advertised as executable until their Bedrock transaction and postcondition paths are implemented and tested. The registry remains 183 entries, but the full 183/183 completion target is still open.
 
 CI tests exercise recursive recipe planning, the 2-step crafting-table chain, request correlation, serial dispatch, verified completion, explicit confirmation and unsupported-family rejection. These automated tests do not replace a live Minecraft Bedrock Android-world test.
+
+
+## Native execution engine status
+
+MinePilot routes all 183 ODYSSEY composition IDs through one native Bedrock execution planner and dispatcher. A registered handler is not the same as a skill being runnable in every world: each start is preflighted against the authenticated session, current server observations, inventory and recipe data, tool availability, and any action-specific arguments.
+
+The initial concrete handlers cover the bounded crafting workflow for craft/make entries, server-confirmed hotbar selection for axe/hoe/pickaxe/sword acquisition entries, and one-block cobblestone gathering for the cobblestone mining/collection entries. The dispatcher exposes 103 catalog entries with a concrete handler registered; the remaining 80 currently have no native executor. Live plans can still be blocked by missing prerequisites or unavailable server data.
+
+Combat, animal feeding/breeding, fishing, cooking, smelting, farming, shearing, vehicles, water/bucket use, armor/shield equipment, generic collection, and multi-block construction remain fail-closed until their Bedrock transactions and verifiable postconditions are implemented. A registered handler does not certify real Android gameplay; test in a Bedrock friend-world before treating a skill as operational.
