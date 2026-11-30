@@ -4,7 +4,7 @@ const { BedrockOpenWorldLearningEngine } = require('./bedrock-open-world-skills.
 const {
   evaluateOdysseySkill, listOdysseySkills, planOdysseySkill, summarizeOdysseyLibrary
 } = require('./bedrock-odyssey-skill-library.cjs');
-const { bedrockNativeSkillCatalog, startBedrockNativeSkill, executeBedrockNativeObservation } = require('./bedrock-native-skill-system.cjs');
+const { bedrockNativeSkillCatalog, startBedrockNativeSkill, executeBedrockNativeObservation, planBedrockNativeOdysseySkill } = require('./bedrock-native-skill-system.cjs');
 const { skillProgressionSnapshot } = require('./bedrock-skill-progression.cjs');
 const { buildBedrockSkillEcosystem, tickBedrockSkillWorkflow, skillWorkflowSnapshot } = require('./bedrock-skill-ecosystem.cjs');
 
@@ -169,7 +169,7 @@ function gameplaySkillManifest(world) {
   const odysseyCapabilities = odysseyCapabilityStates(world, manifest);
   return {
     ...manifest,
-    nativeSkillLibrary: bedrockNativeSkillCatalog(world, manifest, engine),
+    nativeSkillLibrary: bedrockNativeSkillCatalog(world, manifest, engine, odysseyCapabilities),
     skillProgression: skillProgressionSnapshot({ worldReady: manifest.worldReady, navigationReady: manifest.localNavigationReady }),
     skillEcosystem: buildBedrockSkillEcosystem(world, manifest, engine),
     activeSkillWorkflow: skillWorkflowSnapshot(world),
@@ -248,5 +248,6 @@ module.exports = {
   listOdysseySkills,
   planOdysseySkill,
   startBedrockNativeSkill,
-  executeBedrockNativeObservation
+  executeBedrockNativeObservation,
+  planBedrockNativeOdysseySkill
 };

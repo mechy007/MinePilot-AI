@@ -5,6 +5,14 @@ import android.graphics.drawable.GradientDrawable;
 import android.widget.LinearLayout;
 import android.widget.Button;
 import android.widget.TextView;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /** Dedicated renderer for the bot capability/skills screen. */
 public final class SkillsScreen {
@@ -84,6 +92,111 @@ public final class SkillsScreen {
                 "Requires fresh server inventory and entity observations. Drop retrieval is observation-led and only completes after an authoritative inventory change.");
         skill(context, body, "Mining, crafting and block placement", "LEVEL 2 · GATED", MinePilotTheme.WARNING,
                 "Single-target transactions remain experimental: confirmation, permissions, bounded actions and server-confirmed postconditions are required. Bulk building and farming remain unavailable.");
+        renderOdysseySkills(context, body, actions);
+    }
+
+    /** Renders the complete upstream composition catalogue as native Bedrock previews. */
+    private static void renderOdysseySkills(Context context, LinearLayout body, WorkflowActions actions) {
+        section(context, body, "ODYSSEY · 183 native Bedrock skill entries");
+        body.addView(text(context,
+                "All original skill IDs and descriptions are preserved. These cards preview compatibility only; unsupported actions remain blocked until a Bedrock executor and server-verified result exist.",
+                13, MinePilotTheme.TEXT_SECONDARY, false));
+        JSONObject root;
+        try (InputStream stream = context.getAssets().open("odyssey_native_skill_catalog.json");
+             BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            StringBuilder json = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) json.append(line);
+            root = new JSONObject(json.toString());
+        } catch (Exception error) {
+            body.addView(text(context, "ODYSSEY skill catalogue could not be loaded. Reinstall the current app build.",
+                    13, MinePilotTheme.WARNING, false));
+            return;
+        }
+        JSONArray skills = root.optJSONArray("skills");
+        if (skills == null || skills.length() != 183) {
+            body.addView(text(context, "ODYSSEY catalogue validation failed. Expected 183 skill entries.",
+                    13, MinePilotTheme.WARNING, false));
+            return;
+        }
+        Map<String, JSONArray> grouped = new LinkedHashMap<>();
+        for (int index = 0; index < skills.length(); index++) {
+            JSONObject item = skills.optJSONObject(index);
+            if (item == null) continue;
+            String family = item.optString("family", "other");
+            JSONArray familySkills = grouped.get(family);
+            if (familySkills == null) {
+                familySkills = new JSONArray();
+                grouped.put(family, familySkills);
+            }
+            familySkills.put(item);
+        }
+        for (Map.Entry<String, JSONArray> entry : grouped.entrySet()) {
+            JSONArray familySkills = entry.getValue();
+            Button toggle = new Button(context);
+            toggle.setText(entry.getKey().replace('_', ' ').toUpperCase()
+                    + " · " + familySkills.length() + " SKILLS · TAP TO EXPAND");
+            LinearLayout.LayoutParams headerParams = new LinearLayout.LayoutParams(-1, -2);
+            headerParams.bottomMargin = dp(context, 4);
+            body.addView(toggle, headerParams);
+            LinearLayout cards = new LinearLayout(context);
+            cards.setOrientation(LinearLayout.VERTICAL);
+            cards.setVisibility(android.view.View.GONE);
+            toggle.setOnClickListener(view -> {
+                boolean opening = cards.getVisibility() != android.view.View.VISIBLE;
+                cards.setVisibility(opening ? android.view.View.VISIBLE : android.view.View.GONE);
+                toggle.setText(entry.getKey().replace('_', ' ').toUpperCase()
+                        + " · " + familySkills.length() + " SKILLS · " + (opening ? "COLLAPSE" : "EXPAND"));
+                if (opening && cards.getChildCount() == 0) {
+                    for (int i = 0; i < familySkills.length(); i++) {
+                        JSONObject item = familySkills.optJSONObject(i);
+                        if (item != null) odysseySkillCard(context, cards, actions, item);
+                    }
+                }
+            });
+            body.addView(cards);
+        }
+    }
+
+    private static void odysseySkillCard(Context context, LinearLayout body,
+            WorkflowActions actions, JSONObject item) {
+        LinearLayout panel = new LinearLayout(context);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(context, 13), dp(context, 11), dp(context, 13), dp(context, 11));
+        panel.setBackground(MinePilotTheme.surface(context, MinePilotTheme.SURFACE, 12));
+        panel.addView(text(context, "REGISTERED · BEDROCK PREVIEW ONLY",
+                10, MinePilotTheme.WARNING, true));
+        String title = item.optString("title", item.optString("upstreamId", "ODYSSEY skill"));
+        TextView heading = text(context, title, 16, MinePilotTheme.TEXT_PRIMARY, true);
+        heading.setPadding(0, dp(context, 4), 0, dp(context, 4));
+        panel.addView(heading);
+        panel.addView(text(context, item.optString("description", ""),
+                12, MinePilotTheme.TEXT_SECONDARY, false));
+        panel.addView(text(context, item.optString("upstreamId", ""),
+                10, MinePilotTheme.TEXT_SECONDARY, false));
+        JSONArray prerequisites = item.optJSONArray("dependencies");
+        JSONArray capabilities = item.optJSONArray("requiredCapabilities");
+        String prerequisiteText = prerequisites == null || prerequisites.length() == 0
+                ? "No catalogued skill prerequisite"
+                : prerequisites.length() + " skill prerequisite(s)";
+        String capabilityText = capabilities == null || capabilities.length() == 0
+                ? "Capability checks still apply"
+                : "Bedrock requirements: " + joinJsonArray(capabilities);
+        panel.addView(text(context, prerequisiteText + " · " + capabilityText,
+                11, MinePilotTheme.TEXT_SECONDARY, false));
+        Button preview = new Button(context);
+        preview.setText("Preview Bedrock compatibility");
+        preview.setEnabled(actions != null);
+        String skillId = item.optString("id", "");
+        preview.setOnClickListener(view -> {
+            if (actions != null && skillId.startsWith("odyssey_")) actions.onStartRequested(skillId);
+        });
+        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(-1, -2);
+        buttonParams.topMargin = dp(context, 6);
+        panel.addView(preview, buttonParams);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(context, 7);
+        body.addView(panel, params);
     }
 
     private static void hero(Context context, LinearLayout body, String eyebrow, String title, String detail) {
@@ -160,6 +273,15 @@ public final class SkillsScreen {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = dp(context, 9);
         body.addView(panel, params);
+    }
+
+    private static String joinJsonArray(JSONArray values) {
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < values.length(); i++) {
+            if (i > 0) result.append(", ");
+            result.append(values.optString(i, "unknown"));
+        }
+        return result.toString();
     }
 
     private static void skill(Context context, LinearLayout body, String name,

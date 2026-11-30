@@ -49,6 +49,12 @@ test('catalog is explicitly Bedrock-native and never advertises Java runtime exe
   assert.equal(catalog.policy.javaEditionRuntime, false);
   assert.equal(catalog.policy.mineflayerRuntime, false);
   assert.ok(catalog.skills.length >= 10);
+  assert.equal(catalog.odyssey.total, 183);
+  assert.equal(catalog.odyssey.catalogIncludedInStatus, false);
+  assert.equal(Object.hasOwn(catalog.odyssey, 'skills'), false);
+  assert.equal(catalog.odyssey.crossConnectedSkillCount, 183);
+  assert.equal(catalog.odyssey.executableCount, 0);
+  assert.equal(catalog.odyssey.policy.externalOdysseyAutopilot, false);
   assert.equal(catalog.skills.find(skill => skill.id === 'place_single_block').status, 'manual_experimental');
   assert.ok(catalog.skills.every(skill => skill.edition === 'bedrock'));
   assert.equal(catalog.progression.liveWorldConnected, true);

@@ -1,0 +1,97 @@
+# ODYSSEY to MinePilot Bedrock-native migration
+
+## Scope and ownership
+
+MinePilot now projects all 183 ODYSSEY compositional skill definitions into its own Bedrock-native registry. Each entry uses the stable **odyssey_<upstream_id>** identifier and retains the original ID, category, description, primitive requirements, source API requirements and dependency list.
+
+The registry is a migration and compatibility layer, not an execution unlock. It does not import upstream JavaScript, launch Mineflayer, run an ODYSSEY autopilot, or execute generated code. The Android Skills screen groups all 183 entries by their 16 source families and offers a read-only Bedrock compatibility preview.
+
+The **odyssey_native_skill_catalog.json** Android asset is a presentation catalogue. The runtime registry is built from **bedrock-odyssey-skill-catalog.json** and **bedrock-odyssey-native-integration.cjs**; the asset is never trusted as an execution authority.
+
+## Family migration and cross-connections
+
+The 16 families have explicit input/output contracts:
+
+- **breed** consumes inventory, animal observations and safety state; publishes breeding and product evidence.
+- **catch** consumes rod, water, route and safety evidence; publishes verified fish inventory.
+- **collect** consumes block/entity observations, routes, inventory baselines and tools; publishes resource deltas.
+- **cook** consumes raw food and furnace/fuel state; publishes cooked-food inventory evidence.
+- **craft** consumes Bedrock recipe data, ingredients and station state; publishes crafted outputs and equipment/material availability.
+- **deposit** consumes inventory and container state; publishes transfer receipts and capacity changes.
+- **equip** consumes inventory and durability evidence; publishes confirmed equipment state.
+- **hoe** consumes hoe, soil and safe-position evidence; publishes farmland state.
+- **kill** consumes target, threat, weapon, health and route evidence; publishes defeat and loot evidence.
+- **make** consumes ingredients and Bedrock recipe data; publishes food/item output evidence.
+- **mine** consumes target block, dimension, reachability, tool tier and inventory baseline; publishes block and inventory deltas.
+- **place** consumes item stack, target cell and support-face evidence; publishes server-observed block placement.
+- **plant** consumes seeds and farmland/crop observations; publishes crop-state evidence.
+- **shear** consumes shears and sheep observations; publishes wool inventory delta.
+- **smelt** consumes input, fuel and furnace slots; publishes output inventory/container delta.
+- **takeAndMove** consumes vehicle, rail/terrain and route observations; publishes vehicle and position state.
+
+Each composition also retains its original skill dependencies, translated to native **odyssey_<id>** links. Cross-family contracts describe the shared artifacts that skills consume and publish. They do not, by themselves, authorize actions.
+
+## Bedrock API and primitive replacement
+
+The source API surface is mapped to MinePilot-owned contracts:
+
+| ODYSSEY API | MinePilot Bedrock replacement | Current status |
+|---|---|---|
+| inventory | Bedrock inventory ledger with freshness/revision checks | Read-only evidence available |
+| world_query | Decoded Bedrock terrain/entity observations | Partial; unknown/stale data rejected |
+| pathfinder | Existing bounded gameplay agent and shared navigation | Experimental; server-position verified |
+| equip | Server-confirmed hotbar/equipment transactions | Partial; four hotbar tools supported |
+| place_block | Guarded Bedrock block-placement path | Partial; single operator-only path, not survival placement |
+| item_use | Bedrock item-use transaction | Blocked pending host acknowledgement and postconditions |
+
+All 20 source primitive names have explicit MinePilot action contracts. Current read-only observation and bounded navigation paths reuse the authenticated Bedrock session. Mining and 2x2 crafting remain limited/experimental. Cooking, smelting, armor equipment, animal feeding, combat, generic placement and planting remain blocked without dedicated executors.
+
+## Safety and dispatch policy
+
+- No ODYSSEY upstream executable source or Mineflayer dependency is packaged.
+- The external ODYSSEY autopilot is not enabled or invoked.
+- The native registry and app use **odyssey_<id>** identifiers. Preview requests return a dependency/capability plan only.
+- The composition plan's executable and dispatchAllowed flags remain false until a native composition executor and every required action verifier are present.
+- Unsupported capability families fail closed even if a caller supplies a ready value.
+- One Bedrock action owner must arbitrate manual movement, navigation and gameplay tasks.
+- Stale, unknown, cross-dimension or incomplete evidence cannot satisfy preconditions or postconditions.
+
+## Current best candidates
+
+These four catalog entries have the smallest direct gap from the current Bedrock capability model:
+
+- **mine_wood_log**
+- **mine_cobblestone**
+- **mine_coal_ore**
+- **mine_five_coal_ores**
+
+They still depend on experimental mining/navigation and authoritative inventory verification. None is represented as end-to-end executable by this migration layer.
+
+## Gaps that still require actual executors
+
+1. **Mining and gathering:** bounded target discovery over decoded loaded chunks, quantity missions, capacity checks, post-break inventory verification and cancellation/reselection.
+2. **Equipment:** armor/offhand moves, complete tool tier checks, durability planning and replacement reservations.
+3. **Crafting:** general recipe planning, ingredient reservation, crafting-table open/close lifecycle, 3x3 stack transactions and output verification.
+4. **Furnace and cooking:** container lifecycle, fuel accounting, asynchronous smelting/cooking and exact output verification.
+5. **Item use and buckets:** one-shot request/acknowledgement handling, target/range checks and server-confirmed item/world/vitals changes.
+6. **Combat and Guardian:** fresh hostile classification, target ownership/range, weapon/shield choice, authoritative hit/defeat evidence, retreat and owner-rejoin policies.
+7. **Placement and building:** survival-mode item placement, support-face checks, blueprint dependency ordering, material reservations and resumable block verification.
+8. **Farming and animals:** tilling, crop lifecycle, breeding, feeding, shearing and animal-product verification.
+9. **Fishing:** rod use, water/line state, catch event and inventory verification.
+10. **Storage:** container open/close, protected-item rules, transactional transfers, sorting and capacity forecasting.
+11. **Vehicles and advanced navigation:** vehicle state, safe boarding/dismount, dimension-aware route planning, ladders, fluids and fall-risk recovery.
+12. **World memory and specialist work:** persistent dimension-scoped maps, structures/biomes, redstone, trading, enchanting and brewing where supported by the Bedrock host.
+
+## Acceptance gate for marking a skill usable
+
+A skill can move from registered/preview-only to executable only when all of these are true:
+
+1. Every primitive and transitive dependency has a concrete Bedrock executor.
+2. Its action uses the existing authenticated client and single action-owner lease.
+3. Preflight checks fresh dimension-scoped world, inventory, entity and tool evidence.
+4. Every request is bounded, correlated, idempotent where possible, and cancellable with safe input release.
+5. The relevant Bedrock protocol response and a separate server-observed world/inventory/equipment/vitals postcondition are verified.
+6. Deterministic unit/contract tests cover success, stale evidence, rejection, timeout, interruption, reconnect and duplicate events.
+7. The skill passes live Android Minecraft Bedrock private-world acceptance tests.
+
+Until these gates pass, the app may show the skill and its compatibility report, but it must continue to label its gameplay action as blocked or preview-only.

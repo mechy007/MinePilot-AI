@@ -104,3 +104,9 @@ This does not move tools from main inventory, equip armor, or make a full equipm
 MinePilot now has a narrow Bedrock 1.26.60 item-stack request manager. It is enabled only when StartGame explicitly advertises `enable_item_stack_net_manager: true`; legacy or unknown modes cannot send these requests. It correlates one in-flight request at a time with `item_stack_response`, uses the protocol-2225 legacy action IDs, validates every slot/count/recipe identifier, rejects server errors, and times out or cancels on disconnect. Its current action allowlist is intentionally limited to `take`, `place`, `swap`, and `craft_recipe`; destructive drop/destroy and item-use actions are not exposed.
 
 This manager is protocol infrastructure, not yet a skill executor. No ODYSSEY crafting, armor, container, food, or bucket skill is marked ready from the presence of the manager alone. Each future action must add a server-observed slot model, transaction planning, matching response handling, and independent inventory/world postcondition verification.
+
+## Full Bedrock-native skill registry migration
+
+The 183 ODYSSEY compositions are now projected into a MinePilot-owned registry using stable `odyssey_<skill_id>` identifiers. The Android Skills screen groups them by all 16 upstream families and exposes read-only compatibility previews. Each entry preserves its requirements, upstream dependency links, primitive contract mappings, Bedrock API replacement notes, cross-family input/output artifacts and outstanding gaps.
+
+This registry does not enable an ODYSSEY autopilot or import Mineflayer code. Composite dispatch remains disabled until all transitive dependencies have Bedrock-native executors and verified server postconditions. See [ODYSSEY_BEDROCK_NATIVE_MIGRATION.md](ODYSSEY_BEDROCK_NATIVE_MIGRATION.md) for the full migration map, missing systems and acceptance gates.

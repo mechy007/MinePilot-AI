@@ -10,6 +10,7 @@ const { executeBedrockObservation } = require('./bedrock-odyssey-observation-exe
 const { evaluateBedrockSkillWorkflow, startBedrockSkillWorkflow } = require('./bedrock-skill-ecosystem.cjs');
 const { getBedrockSkillCoordinator } = require('./bedrock-skill-coordinator.cjs');
 const { planBedrockResourceProgression } = require('./bedrock-resource-progression.cjs');
+const { summarizeBedrockNativeOdysseyCatalog, planBedrockNativeOdysseySkill } = require('./bedrock-odyssey-native-integration.cjs');
 
 const VERSION = 'minepilot.bedrock-skills.v5';
 
@@ -202,7 +203,7 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
     canStart: true, confirmationRequired: true };
 }
 
-function bedrockNativeSkillCatalog(world, manifest, engine = null) {
+function bedrockNativeSkillCatalog(world, manifest, engine = null, odysseyCapabilities = {}) {
   const now = typeof world?.clock === 'function' ? world.clock() : Date.now();
   const skills = DEFINITIONS.map(definition => {
     const evaluated = evaluateBedrockSkill(definition, world, manifest, engine);
@@ -223,6 +224,10 @@ function bedrockNativeSkillCatalog(world, manifest, engine = null) {
       navigationReady: manifest?.localNavigationReady === true
     }),
     skills,
+    // All 183 ODYSSEY compositions are represented as MinePilot-owned Bedrock
+    // registry entries. Unsupported execution remains gated until a concrete
+    // Bedrock executor and authoritative postcondition are registered.
+    odyssey: summarizeBedrockNativeOdysseyCatalog(odysseyCapabilities),
     roadmap: ROADMAP.map(item => ({ ...item })),
     policy: {
       javaEditionRuntime: false,
@@ -283,5 +288,6 @@ function startBedrockNativeSkill(world, manifest, engine, skillId, options = {})
 
 module.exports = {
   VERSION, DEFINITIONS, ROADMAP, bedrockNativeSkillCatalog,
-  evaluateBedrockSkill, executeBedrockNativeObservation, startBedrockNativeSkill
+  evaluateBedrockSkill, executeBedrockNativeObservation, startBedrockNativeSkill,
+  planBedrockNativeOdysseySkill
 };

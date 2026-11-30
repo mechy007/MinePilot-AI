@@ -66,6 +66,25 @@ test('manual move commands reach the active controller and release through the s
   bridge.stop();
 });
 
+test('ODYSSEY native skill requests return a Bedrock compatibility preview without dispatching gameplay', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client).start();
+  initialized(client, bridge);
+  // Isolate the compatibility route from the separate UI readiness preview gate.
+  bridge.layerEight = null;
+  const beforePackets = client.sent.length;
+  const result = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'odyssey-preview',
+    action: 'native_skill_start', confirmed: true, skillId: 'odyssey_mine_coal_ore'
+  });
+  assert.equal(result.nativeSkillId, 'odyssey_mine_coal_ore');
+  assert.equal(result.execution, 'bedrock_native_composition_preview_only');
+  assert.equal(result.executable, false);
+  assert.equal(result.dispatchAllowed, false);
+  assert.equal(client.sent.length, beforePackets, 'preview must not send Minecraft gameplay packets');
+  bridge.stop();
+});
+
 test('rotation-only MovePlayer packets never rewrite position or clear movement prediction', () => {
   const client = new Client();
   let rotations = 0, observed = 0, teleports = 0;
