@@ -51,7 +51,7 @@ function fixture() {
 
   const timers = {
     setInterval(fn) { pulse = fn; return 1; },
-    clearInterval() {}
+    clearInterval() { pulse = null; }
   };
   const movement = new BedrockMovementController(client, {
     clock: () => now, timers, terrain, collisionData: collisionFixture(),
