@@ -1075,7 +1075,7 @@ public final class DashboardActivity extends Activity {
             boolean craftingSkill = skillId.startsWith("odyssey_craft_") ||
                     skillId.startsWith("odyssey_make_");
             if (craftingSkill) {
-                skillDialog.setMessage("Run this as a dependency-aware Bedrock workflow. MinePilot checks the declared prerequisite graph, current authoritative inventory and exact server recipes, then executes supported dependencies in order. It may gather compatible nearby wood and craft intermediate items; every world change and inventory result must be verified. Unsupported 3×3, specialist-station or non-implemented actions remain blocked with a reason.")
+                skillDialog.setMessage("Run this as a dependency-aware Bedrock workflow. MinePilot checks the prerequisite graph, fresh authoritative inventory and exact server recipes, then executes supported dependencies in order. It may gather up to four nearby logs for a single crafting dependency and craft intermediate items; every world change and inventory result must be verified. Exact 3×3 recipes are supported only while a nearby crafting table is confirmed open by the server. The workflow does not yet place and open a crafted table automatically, so it will stop with a clear blocker until that session exists. Specialist-station and other non-implemented actions remain blocked.")
                         .setNeutralButton("Preview", (dialog, which) ->
                                 requestGameplay("native_skill_start", true, null, null, 0, skillId))
                         .setPositiveButton("Run verified workflow", (dialog, which) ->
