@@ -72,3 +72,21 @@ assert.ok(movementFlags.includes('vertical_collision') && movementFlags.includes
 assert.deepEqual(movement.move_vector, { x: 1, z: 0 });
 assert.deepEqual(movement.analogue_move_vector, { x: 1, z: 0 });
 assert.deepEqual(movement.raw_move_vector, { x: 1, z: 0 });
+
+// Cancellation must use Bedrock's AbortDestroyBlock enum in the same
+// PlayerAuthInput packet/tick, not a separate locally-only stop state.
+const abortInput = serializer.createPacketBuffer({
+  name: 'player_auth_input',
+  params: {
+    ...movement,
+    input_data: [...movementFlags, 'block_action'],
+    block_action: [{
+      action: 'abort_break',
+      position: { x: 33, y: 70, z: -18 },
+      face: 1
+    }]
+  }
+});
+assert.ok(Buffer.isBuffer(abortInput));
+assert.ok(abortInput.length > input.length,
+  'AbortDestroyBlock is present in the serialized PlayerAuthInput packet');
