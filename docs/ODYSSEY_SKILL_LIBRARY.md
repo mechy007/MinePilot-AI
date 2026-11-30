@@ -110,3 +110,22 @@ This manager is protocol infrastructure, not yet a skill executor. No ODYSSEY cr
 The 183 ODYSSEY compositions are now projected into a MinePilot-owned registry using stable `odyssey_<skill_id>` identifiers. The Android Skills screen groups them by all 16 upstream families and exposes read-only compatibility previews. Each entry preserves its requirements, upstream dependency links, primitive contract mappings, Bedrock API replacement notes, cross-family input/output artifacts and outstanding gaps.
 
 This registry does not enable an ODYSSEY autopilot or import Mineflayer code. Composite dispatch remains disabled until all transitive dependencies have Bedrock-native executors and verified server postconditions. See [ODYSSEY_BEDROCK_NATIVE_MIGRATION.md](ODYSSEY_BEDROCK_NATIVE_MIGRATION.md) for the full migration map, missing systems and acceptance gates.
+
+## End-to-end execution status
+
+The 183-entry ODYSSEY catalogue is not the same thing as 183 executable Bedrock workflows. The native Bedrock runtime must have a concrete executor for every primitive, a dependency planner, and server-observed postconditions before a composition can be called executable.
+
+The first explicit composite execution path is the **verified crafting workflow** in `scripts/bedrock-odyssey-craft-workflow.cjs`. It is invoked from a separate Run action in the Android Skills UI; preview remains the default action. The workflow:
+
+- accepts only ODYSSEY `craft_*` and `make_*` entries;
+- uses the live Bedrock recipe catalogue and a fresh, fully resolved authoritative player-inventory snapshot;
+- recursively schedules prerequisite recipes in dependency order, including the log → four matching planks → crafting-table chain when those server recipes and the raw log are already present;
+- serializes transactions through the existing Bedrock craft executor, correlating every request ID;
+- advances only after both the server craft response and the expected inventory increase/ingredient decrease have been verified;
+- stops on missing raw materials, an unsupported recipe, ambiguous recipe identity, stale inventory, a failed acknowledgement, world/dimension change, or user cancellation.
+
+This is a real but intentionally bounded vertical slice. It does **not** yet make all 94 craft-family entries executable: the current recipe normalizer only accepts supported exact-ingredient recipes fitting the player 2×2 grid. It does not automate mining to obtain missing logs, 3×3 crafting-table recipes, furnace/specialist stations, or placement of crafted items. A skill that cannot be satisfied by the live supported recipe data remains blocked.
+
+The other ODYSSEY families still need their own Bedrock-native end-to-end executors and verifiers. In particular, combat, breeding, fishing, farming, shearing, smelting/cooking, bucket use, vehicle control, broad resource harvesting, armor/offhand equipment and multi-block building must not be advertised as executable until their Bedrock transaction and postcondition paths are implemented and tested. The registry remains 183 entries, but the full 183/183 completion target is still open.
+
+CI tests exercise recursive recipe planning, the 2-step crafting-table chain, request correlation, serial dispatch, verified completion, explicit confirmation and unsupported-family rejection. These automated tests do not replace a live Minecraft Bedrock Android-world test.
