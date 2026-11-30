@@ -140,6 +140,22 @@ public final class WorldSessionProvider extends ContentProvider {
                         gameplay.optBoolean("blockNetworkIdsAreHashes", false));
                 result.putInt("server_custom_block_properties",
                         Math.max(0, Math.min(1024, gameplay.optInt("serverCustomBlockPropertiesCount", 0))));
+                JSONObject odysseyWorkflow = gameplay.optJSONObject("odysseyWorkflow");
+                if (odysseyWorkflow != null) {
+                    String workflowStatus = odysseyWorkflow.optString("status", "");
+                    String workflowSkill = odysseyWorkflow.optString("skillId", "");
+                    String workflowReason = odysseyWorkflow.optString("reason", "");
+                    if (workflowStatus.matches("[a-z_]{2,24}"))
+                        result.putString("odyssey_workflow_status", workflowStatus);
+                    if (workflowSkill.matches("[a-z][a-z0-9_]{2,47}"))
+                        result.putString("odyssey_workflow_skill", workflowSkill);
+                    if (workflowReason.matches("[a-z_]{1,96}"))
+                        result.putString("odyssey_workflow_reason", workflowReason);
+                    result.putInt("odyssey_workflow_step",
+                            Math.max(0, Math.min(32, odysseyWorkflow.optInt("stepIndex", 0))));
+                    result.putInt("odyssey_workflow_steps",
+                            Math.max(0, Math.min(32, odysseyWorkflow.optInt("stepCount", 0))));
+                }
                 JSONObject containerSessions = gameplay.optJSONObject("containerSessions");
                 if (containerSessions != null) {
                     result.putInt("container_open_count",
