@@ -1,0 +1,222 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { CATALOG } = require('./bedrock-odyssey-skill-library.cjs');
+const {
+  dependencyOrder,
+  planBedrockOdysseyDependencyWorkflow,
+  startBedrockOdysseyDependencyWorkflow,
+  tickBedrockOdysseyDependencyWorkflow,
+  cancelBedrockOdysseyDependencyWorkflow,
+  summarizeBedrockOdysseyDependencyEngine
+} = require('./bedrock-odyssey-dependency-engine.cjs');
+
+function makeWorld() {
+  let now = 1000;
+  let targetNumber = 0;
+  let inventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, generation: 1, revision: 1, observedAt: now, items: []
+  };
+  let currentTarget = null;
+  const craftCalls = [];
+  const world = {
+    clock: () => now,
+    setNow(value) { now = value; },
+    spawned: true, closed: false, dimension: 0, itemStackNetManager: true,
+    position: { x: 0.5, y: 64, z: 0.5 },
+    positionUsable: () => true,
+    inventoryLedger: {
+      playerInventory: () => ({ ...inventory, observedAt: now,
+        items: inventory.items.map(item => ({ ...item })) })
+    },
+    setInventory(itemName, count) {
+      inventory = {
+        ...inventory, revision: inventory.revision + 1, observedAt: now,
+        items: count > 0 ? [{ empty: false, slot: 0, itemName, count }] : []
+      };
+    },
+    recipeCatalog: {
+      recipes: [
+        {
+          supported: true, id: 'pale_oak_planks', networkId: 201,
+          resultItem: 'minecraft:pale_oak_planks', resultCount: 4,
+          ingredients: [{ name: 'minecraft:pale_oak_log', count: 1 }]
+        },
+        {
+          supported: true, id: 'pale_oak_sticks', networkId: 202,
+          resultItem: 'minecraft:stick', resultCount: 4,
+          ingredients: [{ name: 'minecraft:pale_oak_planks', count: 2 }]
+        },
+        {
+          supported: true, id: 'pale_oak_crafting_table', networkId: 203,
+          resultItem: 'minecraft:crafting_table', resultCount: 1,
+          ingredients: [{ name: 'minecraft:pale_oak_planks', count: 4 }]
+        }
+      ]
+    },
+    findNearbyResourceTarget(resource, options = {}) {
+      if (resource !== 'wood') return null;
+      if (options.blockName && options.blockName !== 'minecraft:pale_oak_log') return null;
+      targetNumber++;
+      return { x: 1 + (targetNumber % 3), y: 64, z: 0 };
+    },
+    terrain: {
+      blockObservation() {
+        return { fresh: true, name: 'minecraft:pale_oak_log' };
+      }
+    },
+    startResourceGather(skillId, position, confirmed) {
+      assert.equal(skillId, 'wood_gathering');
+      assert.equal(confirmed, true);
+      currentTarget = { ...position };
+      world.lastResourceGather = {
+        status: 'awaiting_server_confirmation', resource: 'wood',
+        position: { ...position }, inventoryVerified: false
+      };
+      return { status: 'accepted', reason: 'wood_gather_started' };
+    },
+    cancelResourceGather(reason) {
+      world.cancelledGather = reason;
+      if (currentTarget) world.lastResourceGather = {
+        status: 'stopped', resource: 'wood', position: { ...currentTarget }, reason
+      };
+      return true;
+    },
+    blockBreaker: { abort(reason) { world.breakAborted = reason; } },
+    pendingCraft: null,
+    stackRequests: { snapshot: () => ({ pending: null }) },
+    startCraftRecipe(request, args) {
+      craftCalls.push({ request: { ...request }, args: { ...args } });
+      return { status: 'accepted', requestId: request.requestId };
+    },
+    get currentTarget() { return currentTarget; },
+    get craftCalls() { return craftCalls; }
+  };
+  return world;
+}
+
+test('all 183 catalog dependency closures are present and acyclic', () => {
+  assert.equal(CATALOG.compositions.length, 183);
+  for (const skill of CATALOG.compositions) {
+    const graph = dependencyOrder(skill.id);
+    assert.equal(graph.isValid, true, skill.id + ': ' + JSON.stringify(graph));
+    assert.equal(graph.order[graph.order.length - 1], skill.id);
+    for (const dependency of skill.dependencies) {
+      assert.ok(graph.order.indexOf(dependency) < graph.order.indexOf(skill.id),
+        dependency + ' must precede ' + skill.id);
+    }
+  }
+});
+
+test('dependency engine summary reports the native catalog and real executor coverage', () => {
+  const summary = summarizeBedrockOdysseyDependencyEngine();
+  assert.equal(summary.skillCount, 183);
+  assert.equal(summary.executorBackedCount, 104);
+  assert.equal(summary.noExecutorRegisteredCount, 79);
+  assert.equal(summary.sequentialExecution, true);
+  assert.equal(summary.verifiedPostconditionsRequired, true);
+  assert.equal(summary.failClosedOnMissingExecutor, true);
+});
+
+test('wooden-pickaxe planning exposes the actual first prerequisite and known material budget', () => {
+  const world = makeWorld();
+  const plan = planBedrockOdysseyDependencyWorkflow(world, 'craft_wooden_pickaxe');
+  assert.equal(plan.canStart, true);
+  assert.equal(plan.strategy, 'dependency_graph');
+  assert.equal(plan.firstStep.skillId, 'mine_wood_log');
+  assert.equal(plan.goalCanComplete, false);
+  assert.ok(plan.steps.some(step => step.skillId === 'craft_wooden_planks' && step.requiredCount === 9));
+  assert.ok(plan.steps.some(step => step.skillId === 'craft_crafting_table' && step.requiredCount === 1));
+  assert.ok(plan.steps.some(step => step.skillId === 'craft_sticks' && step.requiredCount === 2));
+  assert.ok(plan.goalBlocker);
+});
+
+test('Run requires confirmation and starts only the first verified wood dependency', () => {
+  const world = makeWorld();
+  const preview = startBedrockOdysseyDependencyWorkflow(world, 'craft_wooden_pickaxe', {}, {});
+  assert.equal(preview.reason, 'confirmation_required');
+  assert.equal(world.currentTarget, null);
+  const started = startBedrockOdysseyDependencyWorkflow(world, 'craft_wooden_pickaxe', {}, { confirmed: true });
+  assert.equal(started.status, 'running');
+  assert.equal(started.dependencyAware, true);
+  assert.equal(started.activeStep.skillId, 'mine_wood_log');
+  assert.equal(world.lastResourceGather.resource, 'wood');
+  assert.equal(world.currentTarget !== null, true);
+  assert.equal(world.craftCalls.length, 0);
+});
+
+test('the scheduler repeats only verified wood gathers until the required quantity, then plans planks', () => {
+  const world = makeWorld();
+  const started = startBedrockOdysseyDependencyWorkflow(world, 'craft_wooden_pickaxe', {}, { confirmed: true });
+  assert.equal(started.status, 'running');
+
+  for (let count = 1; count <= 3; count++) {
+    world.setNow(1000 + count * 1000);
+    world.setInventory('minecraft:pale_oak_log', count);
+    world.lastResourceGather = {
+      status: 'collected', resource: 'wood',
+      position: { ...world.currentTarget }, inventoryVerified: true,
+      completedAt: world.clock()
+    };
+    const next = tickBedrockOdysseyDependencyWorkflow(world);
+    if (count < 3) {
+      assert.equal(next.status, 'running');
+      assert.equal(next.activeStep.skillId, 'mine_wood_log');
+      assert.equal(world.craftCalls.length, 0);
+    } else {
+      assert.equal(next.status, 'running');
+      assert.equal(next.activeStep.skillId, 'craft_wooden_planks');
+      assert.equal(world.craftCalls.length, 1);
+      assert.equal(world.craftCalls[0].args.resultItem, 'minecraft:pale_oak_planks');
+      assert.equal(world.craftCalls[0].args.timesCrafted, 3);
+    }
+  }
+});
+
+
+test('a resource target that disappears between planning and dispatch is rejected, not accepted', () => {
+  const world = makeWorld();
+  let observations = 0;
+  world.findNearbyResourceTarget = resource => {
+    if (resource !== 'wood') return null;
+    observations++;
+    return observations <= 2 ? { x: 2, y: 64, z: 0 } : null;
+  };
+  const result = startBedrockOdysseyDependencyWorkflow(
+    world, 'craft_wooden_pickaxe', {}, { confirmed: true }
+  );
+  assert.equal(observations >= 3, true);
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.accepted, false);
+  assert.equal(world.lastResourceGather, undefined);
+});
+
+test('missing nearby resource blocks a dependency workflow without sending gameplay commands', () => {
+  const world = makeWorld();
+  world.findNearbyResourceTarget = () => null;
+  const plan = planBedrockOdysseyDependencyWorkflow(world, 'craft_wooden_pickaxe');
+  assert.equal(plan.canStart, false);
+  assert.equal(plan.blockedStep, 'mine_wood_log');
+  assert.equal(plan.reason, 'fresh_nearby_wood_target_required');
+  assert.equal(world.currentTarget, null);
+  assert.equal(world.craftCalls.length, 0);
+});
+
+test('cancelling a dependency workflow aborts the active wood transaction', () => {
+  const world = makeWorld();
+  const started = startBedrockOdysseyDependencyWorkflow(world, 'craft_wooden_pickaxe', {}, { confirmed: true });
+  assert.equal(started.status, 'running');
+  assert.equal(cancelBedrockOdysseyDependencyWorkflow(world, 'user_cancelled'), true);
+  assert.equal(world.cancelledGather, 'user_cancelled');
+  assert.equal(world.breakAborted, 'user_cancelled');
+  assert.equal(tickBedrockOdysseyDependencyWorkflow(world).status, 'cancelled');
+});
+
+test('a skill without a native Bedrock executor remains blocked instead of trusting catalog metadata', () => {
+  const world = makeWorld();
+  const plan = planBedrockOdysseyDependencyWorkflow(world, 'kill_one_cow');
+  assert.equal(plan.canStart, false);
+  assert.equal(plan.reason, 'bedrock_executor_not_registered');
+});

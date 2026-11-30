@@ -52,7 +52,8 @@ function targetForSkill(skill, inventory, args = {}) {
         /^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(name))
       .sort(([a], [b]) => a.localeCompare(b));
     if (!logs.length) return null;
-    return logs[0][0].replace(/_(?:log|wood|stem|hyphae)$/, '_planks');
+    const matchingLog = logs[0][0].replace(/^minecraft:stripped_/, 'minecraft:');
+    return matchingLog.replace(/_(?:log|wood|stem|hyphae)$/, '_planks');
   }
 
   let item = skill.id.replace(/^craft_/, '').replace(/^make_/, '');
@@ -285,7 +286,10 @@ function startBedrockOdysseyCraftWorkflow(world, skillId, args = {}, options = {
       typeof world.findNearbyResourceTarget === 'function' &&
       typeof world.startResourceGather === 'function';
     if (!canAcquireWood) return { ...plan, executable: false };
-    resourceTarget = world.findNearbyResourceTarget('wood');
+    const preferredBlockName = missingRawWood ? plan.missingItem :
+      (typeof args.blockName === 'string' ? args.blockName : null);
+    resourceTarget = world.findNearbyResourceTarget('wood',
+      preferredBlockName ? { blockName: preferredBlockName } : {});
     if (!resourceTarget)
       return { ...plan, status: 'blocked', reason: 'no_fresh_verified_wood_log_within_interaction_range',
         executable: false };
@@ -339,7 +343,8 @@ function tickBedrockOdysseyCraftWorkflow(world) {
       if (plan.status !== 'ready') {
         const needsAnotherLog = /^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(plan.missingItem ?? '');
         if (needsAnotherLog && state.gatherCount < 4) {
-          const nextTarget = world.findNearbyResourceTarget?.('wood');
+          const nextTarget = world.findNearbyResourceTarget?.('wood',
+            { blockName: plan.missingItem });
           if (nextTarget) {
             const gathering = world.startResourceGather?.('wood_gathering', nextTarget, true);
             if (gathering?.status === 'accepted') {

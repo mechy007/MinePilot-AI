@@ -58,6 +58,19 @@ test('crafting-table workflow resolves log -> four planks -> crafting table in d
   assert.equal(plan.steps[0].outputExpected, 4);
 });
 
+
+test('stripped wood logs resolve to the matching unstripped planks family', () => {
+  const world = makeWorld([{ itemName: 'minecraft:stripped_mangrove_log', count: 1 }]);
+  world.recipeCatalog.recipes.unshift({
+    supported: true, id: 'mangrove_planks', networkId: 31,
+    resultItem: 'minecraft:mangrove_planks', resultCount: 4,
+    ingredients: [{ name: 'minecraft:stripped_mangrove_log', count: 1 }]
+  });
+  const plan = buildCraftPlan('craft_wooden_planks', world);
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.resultItem, 'minecraft:mangrove_planks');
+});
+
 test('wood-specific crafting-table recipe is selected from the observed log variant', () => {
   const world = makeWorld([{ itemName: 'minecraft:oak_log', count: 1 }]);
   world.recipeCatalog.recipes.push(
@@ -105,8 +118,11 @@ test('crafting workflow refuses to invent missing raw resources', () => {
 test('crafting workflow gathers a nearby verified log before planning the starter recipe chain', () => {
   const world = makeWorld([]);
   let gatherCalls = 0;
-  world.findNearbyResourceTarget = resource => resource === 'wood'
-    ? { x: 8, y: 64, z: 8 } : null;
+  let selectedOptions = null;
+  world.findNearbyResourceTarget = (resource, options) => {
+    selectedOptions = options;
+    return resource === 'wood' ? { x: 8, y: 64, z: 8 } : null;
+  };
   world.startResourceGather = (skillId, position, confirmed) => {
     gatherCalls++;
     assert.equal(skillId, 'wood_gathering');
@@ -121,6 +137,7 @@ test('crafting workflow gathers a nearby verified log before planning the starte
   assert.equal(started.status, 'running');
   assert.equal(started.phase, 'gathering');
   assert.equal(gatherCalls, 1);
+  assert.deepEqual(selectedOptions, { blockName: 'minecraft:oak_log' });
   assert.equal(world.calls.length, 0, 'crafting must wait for verified resource acquisition');
 
   const inventory = world.inventoryLedger.playerInventory();

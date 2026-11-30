@@ -159,14 +159,23 @@ test('nearby resource discovery separates fresh wood logs from fresh stone block
     blockObservation(dimension, x, y, z, maxAgeMs) {
       assert.equal(dimension, 0);
       assert.equal(maxAgeMs, 5000);
+      if (x === 7 && y === 64 && z === 10)
+        return { fresh: true, name: 'minecraft:stripped_mangrove_log' };
       if (x === 9 && y === 64 && z === 10)
-        return { fresh: true, name: 'minecraft:oak_log' };
+        return { fresh: true, name: 'minecraft:pale_oak_log' };
       if (x === 8 && y === 64 && z === 10)
         return { fresh: false, name: 'minecraft:birch_log' };
       return { fresh: true, name: 'minecraft:stone' };
     }
   };
-  assert.deepEqual(bridge.findNearbyResourceTarget('wood'), { x: 9, y: 64, z: 10 });
+  assert.deepEqual(bridge.findNearbyResourceTarget('wood'), { x: 7, y: 64, z: 10 });
+  assert.deepEqual(bridge.findNearbyResourceTarget('wood', { blockName: 'minecraft:pale_oak_log' }),
+    { x: 9, y: 64, z: 10 });
+  assert.deepEqual(bridge.findNearbyResourceTarget('wood', { blockName: 'minecraft:stripped_mangrove_log' }),
+    { x: 7, y: 64, z: 10 });
+  assert.deepEqual(bridge.resourceDropCandidates('wood', 'minecraft:pale_oak_log'), ['minecraft:pale_oak_log']);
+  assert.deepEqual(bridge.resourceDropCandidates('wood', 'minecraft:stripped_mangrove_log'),
+    ['minecraft:stripped_mangrove_log']);
   assert.deepEqual(bridge.findNearbyResourceTarget('stone'), { x: 8, y: 63, z: 10 });
   bridge.position = null;
   assert.equal(bridge.findNearbyResourceTarget('wood'), null);

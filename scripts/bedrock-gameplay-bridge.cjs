@@ -11,10 +11,10 @@ const { executeBedrockObservation } = require('./bedrock-odyssey-observation-exe
 const { startBedrockOdysseyCraftWorkflow, tickBedrockOdysseyCraftWorkflow,
   cancelBedrockOdysseyCraftWorkflow, snapshotBedrockOdysseyCraftWorkflow } =
   require('./bedrock-odyssey-craft-workflow.cjs');
-const { planBedrockOdysseyExecution, startBedrockOdysseyExecution,
-  tickBedrockOdysseyExecution, cancelBedrockOdysseyExecution,
-  snapshotBedrockOdysseyExecution, summarizeBedrockOdysseyExecution } =
-  require('./bedrock-odyssey-execution-engine.cjs');
+const { planBedrockOdysseyDependencyWorkflow, startBedrockOdysseyDependencyWorkflow,
+  tickBedrockOdysseyDependencyWorkflow, cancelBedrockOdysseyDependencyWorkflow,
+  snapshotBedrockOdysseyDependencyWorkflow, summarizeBedrockOdysseyDependencyEngine } =
+  require('./bedrock-odyssey-dependency-engine.cjs');
 const { normalizeBedrockBlockId, validateBedrockBlockPosition, isBedrockAirBlock, buildBedrockSetBlockCommand } = require('./bedrock-block-placement.cjs');
 const { BedrockStackRequestManager } = require('./bedrock-stack-request-manager.cjs');
 const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
@@ -1544,8 +1544,8 @@ class BedrockGameplayBridge {
       crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe.id,
         resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted,
         requestId: this.pendingCraft.requestId } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
-      odysseyWorkflow: snapshotBedrockOdysseyExecution(this),
-      odysseyExecution: summarizeBedrockOdysseyExecution(),
+      odysseyWorkflow: snapshotBedrockOdysseyDependencyWorkflow(this),
+      odysseyExecution: summarizeBedrockOdysseyDependencyEngine(),
       resourceGathering: this.pendingResourceGather ? {
         state: 'awaiting_server_confirmation', status: 'awaiting_server_confirmation',
         resource: this.pendingResourceGather.resource,
@@ -1778,13 +1778,13 @@ class BedrockGameplayBridge {
           ? raw.args : {};
         const executeRequested = raw.execute === true || args.execute === true;
         if (executeRequested)
-          return startBedrockOdysseyExecution(this, raw.skillId, args, {
+          return startBedrockOdysseyDependencyWorkflow(this, raw.skillId, args, {
             confirmed: raw.confirmed === true
           });
         const skillId = raw.skillId.slice('odyssey_'.length);
         const manifest = evaluateCapabilities(this);
         const compatibility = planBedrockNativeOdysseySkill(skillId, odysseyCapabilityStates(this, manifest));
-        const executionPlan = planBedrockOdysseyExecution(this, skillId, args);
+        const executionPlan = planBedrockOdysseyDependencyWorkflow(this, skillId, args);
         return { ...compatibility, status: 'preview', canStart: executionPlan.canStart === true,
           executor: executionPlan.executor ?? null, executionPlan,
           // Preview is strictly non-mutating. canStart describes whether a later
@@ -1795,7 +1795,7 @@ class BedrockGameplayBridge {
         raw.skillId, { confirmed: raw.confirmed });
     }
     if (raw.action === 'learning_stop') {
-      const workflowStopped = cancelBedrockOdysseyExecution(this, 'learning_user_stopped');
+      const workflowStopped = cancelBedrockOdysseyDependencyWorkflow(this, 'learning_user_stopped');
       const legacyWorkflowStopped = workflowStopped ? false :
         cancelBedrockOdysseyCraftWorkflow(this, 'learning_user_stopped');
       const learningResult = stopLearningTask(this, 'learning_user_stopped');
@@ -2194,7 +2194,8 @@ class BedrockGameplayBridge {
           if (observation?.fresh !== true || typeof observation.name !== 'string')
             continue;
           const isTarget = resource === 'wood'
-            ? /^minecraft:(?:stripped_)?(?:oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|crimson|warped)_(?:log|wood|stem|hyphae)$/.test(observation.name)
+            ? /^minecraft:(?:stripped_)?[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(observation.name) &&
+              (typeof options.blockName !== 'string' || observation.name === options.blockName)
             : observation.name === 'minecraft:stone';
           if (!isTarget) continue;
           const distance = Math.hypot(x + 0.5 - center.x, y + 0.5 - center.y, z + 0.5 - center.z);
@@ -2210,7 +2211,7 @@ class BedrockGameplayBridge {
 
   resourceDropCandidates(resource, blockName) {
     if (resource === 'wood') {
-      const woodBlock = /^minecraft:(?:stripped_)?(?:oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|crimson|warped)_(?:log|wood|stem|hyphae)$/;
+      const woodBlock = /^minecraft:(?:stripped_)?[a-z0-9_]+_(?:log|wood|stem|hyphae)$/;
       return woodBlock.test(blockName) ? [blockName] : null;
     }
     const stoneBlocks = new Set([
@@ -2461,7 +2462,7 @@ class BedrockGameplayBridge {
     // runner has its own request correlation and only advances on server proof.
     let failed = false;
     try { tickBedrockSkillEcosystem(this); } catch { failed = true; }
-    try { tickBedrockOdysseyExecution(this); } catch { failed = true; }
+    try { tickBedrockOdysseyDependencyWorkflow(this); } catch { failed = true; }
     this.learningTickStatus = failed
       ? { state: 'error', reason: 'learning_or_odyssey_tick_failed' }
       : { state: 'healthy', reason: 'runtime_tick_ok' };
@@ -2616,8 +2617,16 @@ class BedrockGameplayBridge {
           stepCount: Number.isInteger(result.stepCount) ? result.stepCount : 0,
           reason: typeof result.reason === 'string' ? result.reason.slice(0, 120) : 'workflow_result_unavailable',
           executable: result.accepted === true || result.status === 'completed',
-          executor: typeof result.executor === 'string' ? result.executor : null,
-          phase: typeof result.phase === 'string' ? result.phase : 'starting'
+          executor: typeof result.executor === 'string' ? result.executor
+            : typeof result.firstStep?.skillId === 'string' ? result.firstStep.skillId : null,
+          phase: typeof result.phase === 'string' ? result.phase : 'starting',
+          dependenciesCompleted: Number.isInteger(result.dependenciesCompleted) ? result.dependenciesCompleted : 0,
+          dependenciesSkipped: Number.isInteger(result.dependenciesSkipped) ? result.dependenciesSkipped : 0,
+          goalCanComplete: result.goalCanComplete === true,
+          goalBlocker: typeof result.goalBlocker === 'string' ? result.goalBlocker.slice(0, 120) : null,
+          activeStep: result.activeStep && typeof result.activeStep.skillId === 'string'
+            ? { skillId: result.activeStep.skillId, requiredCount: result.activeStep.requiredCount,
+                attempts: result.activeStep.attempts } : null
         }
       } : {})
     };

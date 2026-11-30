@@ -53,11 +53,12 @@ test('execution registry covers every catalogue ID and reports handler coverage 
   const summary = summarizeBedrockOdysseyExecution();
   assert.equal(CATALOG.compositions.length, 183);
   assert.equal(summary.total, 183);
-  assert.equal(summary.executorBackedCount, 103);
-  assert.equal(summary.noExecutorRegisteredCount, 80);
+  assert.equal(summary.executorBackedCount, 104);
+  assert.equal(summary.noExecutorRegisteredCount, 79);
   assert.equal(summary.handlerCounts.verified_craft_workflow, 97);
   assert.equal(summary.handlerCounts.verified_hotbar_equipment, 4);
   assert.equal(summary.handlerCounts.verified_stone_gather_transaction, 2);
+  assert.equal(summary.handlerCounts.verified_wood_gather_transaction, 1);
   assert.equal(summary.verifiedPostconditionsRequired, true);
 });
 
@@ -111,6 +112,57 @@ test('cancelling a cobblestone gather stops its resource transaction', () => {
   assert.equal(world.cancelledGather, 'test_stop');
   assert.equal(world.breakAborted, 'test_stop');
   assert.equal(tickBedrockOdysseyExecution(world).status, 'cancelled');
+});
+
+
+test('mine_wood_log uses any fresh Bedrock wood family and verifies the inventory pickup', () => {
+  const world = baseWorld();
+  const position = { x: 1, y: 64, z: 0 };
+  world.findNearbyResourceTarget = (resource, options = {}) => {
+    assert.equal(resource, 'wood');
+    assert.equal(options.blockName, undefined);
+    return position;
+  };
+  world.terrain.blockObservation = () => ({ fresh: true, name: 'minecraft:pale_oak_log' });
+  world.startResourceGather = (skillId, target, confirmed) => {
+    assert.equal(skillId, 'wood_gathering');
+    assert.deepEqual(target, position);
+    assert.equal(confirmed, true);
+    world.lastResourceGather = {
+      status: 'awaiting_server_confirmation', resource: 'wood',
+      position: { ...target }, inventoryVerified: false
+    };
+    return { status: 'accepted', reason: 'wood_gather_started' };
+  };
+  const plan = planBedrockOdysseyExecution(world, 'mine_wood_log', {});
+  assert.equal(plan.canStart, true);
+  assert.equal(plan.observedBlock, 'minecraft:pale_oak_log');
+  const started = startBedrockOdysseyExecution(world, 'mine_wood_log', {}, { confirmed: true });
+  assert.equal(started.status, 'accepted');
+  assert.equal(started.observedBlock, 'minecraft:pale_oak_log');
+  assert.equal(tickBedrockOdysseyExecution(world).status, 'running');
+  world.lastResourceGather = {
+    status: 'collected', resource: 'wood', position: { ...position },
+    inventoryVerified: true, completedAt: 1500
+  };
+  const completed = tickBedrockOdysseyExecution(world);
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.verified, true);
+});
+
+test('mine_wood_log preserves an explicitly selected wood variant', () => {
+  const world = baseWorld();
+  const position = { x: 1, y: 64, z: 0 };
+  world.findNearbyResourceTarget = (resource, options = {}) => {
+    assert.equal(options.blockName, 'minecraft:stripped_mangrove_log');
+    return position;
+  };
+  world.terrain.blockObservation = () => ({ fresh: true, name: 'minecraft:stripped_mangrove_log' });
+  const plan = planBedrockOdysseyExecution(world, 'mine_wood_log', {
+    blockName: 'minecraft:stripped_mangrove_log'
+  });
+  assert.equal(plan.canStart, true);
+  assert.equal(plan.observedBlock, 'minecraft:stripped_mangrove_log');
 });
 
 test('stone skills reject unknown targets rather than mining arbitrary blocks', () => {

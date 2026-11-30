@@ -1,0 +1,578 @@
+'use strict';
+
+const { randomUUID } = require('node:crypto');
+const { CATALOG } = require('./bedrock-odyssey-skill-library.cjs');
+const {
+  handlerFor,
+  planBedrockOdysseyExecution,
+  startBedrockOdysseyExecution,
+  tickBedrockOdysseyExecution,
+  cancelBedrockOdysseyExecution,
+  snapshotBedrockOdysseyExecution,
+  summarizeBedrockOdysseyExecution
+} = require('./bedrock-odyssey-execution-engine.cjs');
+const { validateInventory } = require('./bedrock-recipe-catalog.cjs');
+
+const BY_ID = new Map(CATALOG.compositions.map(skill => [skill.id, skill]));
+const RUNS = new WeakMap();
+const TERMINAL = new Set(['completed', 'blocked', 'failed', 'cancelled', 'interrupted']);
+const MAX_GRAPH_NODES = 183;
+const MAX_RUN_MS = 180000;
+const MAX_STEP_ATTEMPTS = 8;
+const ITEM_ID = /^minecraft:[a-z0-9_./-]{1,80}$/;
+const LOG_ITEM = /^minecraft:(?:stripped_)?[a-z0-9_]+_(?:log|wood|stem|hyphae)$/;
+const PLANK_ITEM = /^minecraft:[a-z0-9_]+_planks$/;
+
+const ITEM_ALIASES = Object.freeze({
+  golden_pick_axe: 'golden_pickaxe',
+  goldenchestplate: 'golden_chestplate',
+  ladders: 'ladder',
+  sticks: 'stick',
+  torches: 'torch',
+  cookies: 'cookie'
+});
+
+const SKILL_OUTPUTS = Object.freeze({
+  mine_cobblestone: 'minecraft:cobblestone',
+  collect_cobblestone: 'minecraft:cobblestone',
+  mine_coal_ore: 'minecraft:coal',
+  mine_five_coal_ores: 'minecraft:coal',
+  mine_iron_ore: 'minecraft:raw_iron',
+  mine_five_iron_ores: 'minecraft:raw_iron',
+  mine_copper_ore: 'minecraft:raw_copper',
+  mine_gold_ore: 'minecraft:raw_gold',
+  mine_diamond: 'minecraft:diamond',
+  mine_emerald: 'minecraft:emerald',
+  mine_redstone_ore: 'minecraft:redstone',
+  mine_lapis_lazuli_ore: 'minecraft:lapis_lazuli',
+  mine_amethyst_cluster: 'minecraft:amethyst_shard',
+  mine_flint: 'minecraft:flint',
+  collect_bamboo: 'minecraft:bamboo',
+  collect_beetroots: 'minecraft:beetroot',
+  collect_cactus_blocks: 'minecraft:cactus',
+  collect_carrots: 'minecraft:carrot',
+  collect_cocoa_beans: 'minecraft:cocoa_beans',
+  collect_dirt: 'minecraft:dirt',
+  collect_flowers: 'minecraft:poppy',
+  collect_melon: 'minecraft:melon',
+  collect_melon_seeds: 'minecraft:melon_seeds',
+  collect_potatoes: 'minecraft:potato',
+  collect_pumpkin: 'minecraft:pumpkin',
+  collect_pumpkin_seeds: 'minecraft:pumpkin_seeds',
+  collect_sand: 'minecraft:sand',
+  collect_sandstone: 'minecraft:sandstone',
+  collect_sugar_cane: 'minecraft:sugar_cane',
+  collect_wheat: 'minecraft:wheat',
+  collect_wheat_seeds: 'minecraft:wheat_seeds',
+  kill_one_cow: 'minecraft:beef',
+  kill_one_chicken: 'minecraft:chicken',
+  kill_one_pig: 'minecraft:porkchop',
+  kill_one_sheep: 'minecraft:mutton',
+  kill_one_creeper: 'minecraft:gunpowder',
+  kill_one_skeleton: 'minecraft:bone',
+  kill_one_spider: 'minecraft:string',
+  kill_one_zombie: 'minecraft:rotten_flesh',
+  kill_one_slime: 'minecraft:slime_ball',
+  smelt_all_raw_iron: 'minecraft:iron_ingot',
+  smelt_five_raw_iron: 'minecraft:iron_ingot',
+  smelt_all_raw_copper: 'minecraft:copper_ingot',
+  smelt_all_raw_gold: 'minecraft:gold_ingot',
+  smelt_cactus_into_green_dye: 'minecraft:green_dye',
+  smelt_sand_into_glass: 'minecraft:glass',
+  cook_beef: 'minecraft:cooked_beef',
+  cook_chicken: 'minecraft:cooked_chicken',
+  cook_mutton: 'minecraft:cooked_mutton',
+  cook_porkchop: 'minecraft:cooked_porkchop'
+});
+
+// These quantities are the known starter-survival recipe chain, not guesses
+// applied to every skill. They include the 4 planks for a table, 2 for sticks,
+// and 3 for the wooden pickaxe itself.
+const GOAL_REQUIREMENTS = Object.freeze({
+  craft_wooden_planks: Object.freeze({ mine_wood_log: 1 }),
+  craft_crafting_table: Object.freeze({ mine_wood_log: 1, craft_wooden_planks: 4 }),
+  craft_sticks: Object.freeze({ mine_wood_log: 1, craft_wooden_planks: 2 }),
+  craft_wooden_pickaxe: Object.freeze({
+    mine_wood_log: 3, craft_wooden_planks: 9,
+    craft_crafting_table: 1, craft_sticks: 2
+  }),
+  mine_cobblestone: Object.freeze({
+    mine_wood_log: 3, craft_wooden_planks: 9,
+    craft_crafting_table: 1, craft_sticks: 2,
+    craft_wooden_pickaxe: 1, equip_pickaxe_or_craft_one: 1
+  }),
+  collect_cobblestone: Object.freeze({
+    mine_wood_log: 3, craft_wooden_planks: 9,
+    craft_crafting_table: 1, craft_sticks: 2,
+    craft_wooden_pickaxe: 1, equip_pickaxe_or_craft_one: 1
+  }),
+  craft_stone_pickaxe: Object.freeze({
+    mine_wood_log: 3, craft_wooden_planks: 9,
+    craft_crafting_table: 1, craft_sticks: 2,
+    craft_wooden_pickaxe: 1, equip_pickaxe_or_craft_one: 1,
+    mine_cobblestone: 3
+  })
+});
+
+function normalizeId(value) {
+  return typeof value === 'string' && value.startsWith('odyssey_')
+    ? value.slice('odyssey_'.length) : value;
+}
+function clockOf(world) {
+  return typeof world?.clock === 'function' ? world.clock() : Date.now();
+}
+function inventoryOf(world) {
+  const inventory = world?.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
+  return validateInventory(inventory) ? inventory : null;
+}
+function inventoryCounts(inventory) {
+  const counts = new Map();
+  for (const item of inventory?.items ?? []) {
+    if (!item || item.empty === true || typeof item.itemName !== 'string' ||
+        !Number.isInteger(item.count) || item.count < 1) continue;
+    counts.set(item.itemName, (counts.get(item.itemName) ?? 0) + item.count);
+  }
+  return counts;
+}
+function sumMatching(counts, pattern) {
+  let total = 0;
+  for (const [name, count] of counts) if (pattern.test(name)) total += count;
+  return total;
+}
+function resultItemForSkill(skillId, args = {}) {
+  if (typeof args.resultItem === 'string' && ITEM_ID.test(args.resultItem))
+    return args.resultItem;
+  if (skillId === 'craft_wooden_planks') return null;
+  if (SKILL_OUTPUTS[skillId]) return SKILL_OUTPUTS[skillId];
+  const skill = BY_ID.get(skillId);
+  if (!skill || !['craft', 'make'].includes(skill.family)) return null;
+  let item = skillId.replace(/^craft_/, '').replace(/^make_/, '');
+  item = ITEM_ALIASES[item] ?? item;
+  if (skillId === 'make_bread') item = 'bread';
+  if (skillId === 'make_cookies') item = 'cookie';
+  if (skillId === 'make_sugar') item = 'sugar';
+  const result = 'minecraft:' + item;
+  return ITEM_ID.test(result) ? result : null;
+}
+function outputSpecForSkill(skillId, args = {}) {
+  if (skillId === 'mine_wood_log') return { kind: 'wood', blockName: args.blockName ?? null };
+  if (skillId === 'craft_wooden_planks' && !args.resultItem)
+    return { kind: 'pattern', pattern: PLANK_ITEM };
+  if (skillId.startsWith('equip_')) {
+    const suffix = skillId.includes('pickaxe') ? '_pickaxe'
+      : skillId.includes('axe') ? '_axe'
+        : skillId.includes('hoe') ? '_hoe'
+          : skillId.includes('sword') ? '_sword' : null;
+    return suffix ? { kind: 'verified_hotbar', suffix } : null;
+  }
+  const itemName = resultItemForSkill(skillId, args);
+  return itemName ? { kind: 'item', itemName } : null;
+}
+function outputCount(world, skillId, args = {}) {
+  const inventory = inventoryOf(world);
+  if (!inventory) return null;
+  const counts = inventoryCounts(inventory);
+  const spec = outputSpecForSkill(skillId, args);
+  if (!spec) return null;
+  if (spec.kind === 'item') return counts.get(spec.itemName) ?? 0;
+  if (spec.kind === 'pattern') return sumMatching(counts, spec.pattern);
+  if (spec.kind === 'wood') {
+    if (spec.blockName) {
+      const exact = counts.get(spec.blockName) ?? 0;
+      const base = spec.blockName.replace(/^minecraft:stripped_/, 'minecraft:');
+      const planks = base.replace(/_(?:log|wood|stem|hyphae)$/, '_planks');
+      return exact + Math.floor((counts.get(planks) ?? 0) / 4);
+    }
+    const logs = sumMatching(counts, LOG_ITEM);
+    const planks = sumMatching(counts, PLANK_ITEM);
+    return logs + Math.floor(planks / 4);
+  }
+  if (spec.kind === 'verified_hotbar') {
+    const hotbar = world.layerThree?.hotbarItems?.();
+    const now = clockOf(world);
+    if (hotbar?.known !== true || !Array.isArray(hotbar.slots) ||
+        !Number.isFinite(hotbar.observedAt) || now < hotbar.observedAt ||
+        now - hotbar.observedAt > 10000) return 0;
+    const selection = world.hotbarSelectionSnapshot?.().last;
+    return selection?.status === 'verified' &&
+      typeof selection.itemName === 'string' && selection.itemName.endsWith(spec.suffix) ? 1 : 0;
+  }
+  return null;
+}
+function isSatisfied(world, skillId, requiredCount = 1, args = {}) {
+  const count = outputCount(world, skillId, args);
+  return count !== null && count >= requiredCount;
+}
+function dependencyOrder(skillId) {
+  const order = [], missing = [], cycles = [];
+  const marks = new Map();
+  function visit(id) {
+    if (marks.get(id) === 2) return;
+    if (marks.get(id) === 1) { cycles.push(id); return; }
+    const skill = BY_ID.get(id);
+    if (!skill) { missing.push(id); return; }
+    if (order.length + marks.size > MAX_GRAPH_NODES) {
+      missing.push('dependency_graph_node_limit');
+      return;
+    }
+    marks.set(id, 1);
+    for (const dependency of skill.dependencies ?? []) visit(dependency);
+    marks.set(id, 2);
+    order.push(id);
+  }
+  visit(skillId);
+  return {
+    order, missing: [...new Set(missing)], cycles: [...new Set(cycles)],
+    isValid: missing.length === 0 && cycles.length === 0 && order.includes(skillId)
+  };
+}
+function requiredCountsFor(rootSkillId, rootCount = 1) {
+  const counts = new Map([[rootSkillId, rootCount]]);
+  for (const [skillId, count] of Object.entries(GOAL_REQUIREMENTS[rootSkillId] ?? {}))
+    counts.set(skillId, count);
+  return counts;
+}
+function childArgs(skillId, requiredCount, rootSkillId, rootArgs, preferredWoodBlock) {
+  if (skillId === rootSkillId) return { ...rootArgs };
+  const family = BY_ID.get(skillId)?.family;
+  const args = {};
+  if (['craft', 'make'].includes(family)) args.count = requiredCount;
+  if (skillId === 'mine_wood_log' && preferredWoodBlock) args.blockName = preferredWoodBlock;
+  return args;
+}
+function snapshot(world) {
+  const state = world && RUNS.get(world);
+  if (!state) return snapshotBedrockOdysseyExecution(world);
+  return {
+    status: state.status,
+    phase: state.phase,
+    workflowId: state.workflowId,
+    skillId: state.skillId,
+    resultItem: state.resultItem,
+    stepIndex: state.stepIndex,
+    stepCount: state.steps.length,
+    reason: state.reason,
+    executor: state.activeExecutor ?? state.lastExecutor ?? 'dependency_orchestrator',
+    activeStep: state.activeStep ? { ...state.activeStep } : null,
+    dependenciesCompleted: state.dependenciesCompleted,
+    dependenciesSkipped: state.dependenciesSkipped,
+    goalCanComplete: state.goalCanComplete,
+    goalBlocker: state.goalBlocker ?? null,
+    startedAt: state.startedAt,
+    completedAt: state.completedAt,
+    steps: state.steps.slice(0, MAX_GRAPH_NODES).map(step => ({
+      skillId: step.skillId, requiredCount: step.requiredCount,
+      status: step.status, attempts: step.attempts,
+      reason: step.reason ?? null
+    }))
+  };
+}
+function planBedrockOdysseyDependencyWorkflow(world, skillId, args = {}) {
+  const id = normalizeId(skillId);
+  const skill = BY_ID.get(id);
+  if (!skill) return { status: 'blocked', canStart: false, skillId: id, reason: 'unknown_odyssey_skill' };
+  if (!world || world.closed || world.spawned !== true)
+    return { status: 'blocked', canStart: false, skillId: id, reason: 'authenticated_bedrock_world_required' };
+  const rootCount = Number.isInteger(args.count) ? Math.max(1, Math.min(64, args.count)) : 1;
+  const rootPlan = planBedrockOdysseyExecution(world, id, args);
+  const repeatedNonCraft = rootCount > 1 && !['craft', 'make'].includes(skill.family);
+  if (rootPlan.canStart === true && !repeatedNonCraft) {
+    return {
+      status: 'ready', canStart: true, strategy: 'verified_single_skill_executor',
+      dependencyAware: true, skillId: id, executor: rootPlan.executor,
+      rootPlan, steps: [{ skillId: id, requiredCount: rootCount, status: 'ready' }],
+      goalCanComplete: true, reason: 'root_skill_executor_is_ready'
+    };
+  }
+  const graph = dependencyOrder(id);
+  if (!graph.isValid) return {
+    status: 'blocked', canStart: false, strategy: 'dependency_graph',
+    skillId: id, dependencyOrder: graph.order, missingDependencies: graph.missing,
+    dependencyCycles: graph.cycles, reason: 'dependency_graph_invalid'
+  };
+  if (!graph.order.length) return {
+    status: 'blocked', canStart: false, skillId: id,
+    reason: rootPlan.reason ?? 'skill_has_no_executable_dependency_path'
+  };
+  if (graph.order.length === 1 && !repeatedNonCraft) return {
+    status: 'blocked', canStart: false, strategy: 'dependency_graph',
+    skillId: id, rootPlan, reason: rootPlan.reason ?? 'root_executor_not_ready'
+  };
+
+  const requiredCounts = requiredCountsFor(id, rootCount);
+  const inventory = inventoryOf(world);
+  if (!inventory) return {
+    status: 'blocked', canStart: false, strategy: 'dependency_graph',
+    skillId: id, reason: 'fresh_resolved_server_inventory_required'
+  };
+  const steps = graph.order.map(nodeId => {
+    const requiredCount = requiredCounts.get(nodeId) ?? 1;
+    const nodeArgs = childArgs(nodeId, requiredCount, id, args);
+    const satisfied = isSatisfied(world, nodeId, requiredCount, nodeArgs);
+    return {
+      skillId: nodeId, requiredCount, args: nodeArgs,
+      status: satisfied ? 'satisfied' : 'pending',
+      attempts: 0, reason: satisfied ? 'authoritative_inventory_or_equipment_already_satisfies_dependency' : null,
+      root: nodeId === id
+    };
+  });
+  const first = steps.find(step => step.status !== 'satisfied');
+  if (!first) return {
+    status: 'ready', canStart: true, strategy: 'already_satisfied',
+    dependencyAware: true, skillId: id, rootPlan,
+    steps: steps.map(step => ({ skillId: step.skillId, requiredCount: step.requiredCount, status: step.status })),
+    goalCanComplete: true, reason: 'goal_and_all_dependencies_already_satisfied'
+  };
+  if (first.root && rootPlan.canStart === true && repeatedNonCraft) {
+    return {
+      status: 'ready', canStart: true, strategy: 'dependency_graph',
+      dependencyAware: true, skillId: id, rootPlan,
+      steps: steps.map(step => ({ skillId: step.skillId, requiredCount: step.requiredCount,
+        status: step.status === 'satisfied' ? 'satisfied' : 'ready' })),
+      goalCanComplete: true, reason: 'repeatable_root_executor_is_ready'
+    };
+  }
+  if (first.root) return {
+    status: 'blocked', canStart: false, strategy: 'dependency_graph',
+    dependencyAware: true, skillId: id, rootPlan,
+    steps: steps.map(step => ({ skillId: step.skillId, requiredCount: step.requiredCount, status: step.status })),
+    goalCanComplete: false, goalBlocker: rootPlan.reason ?? 'root_executor_not_ready',
+    reason: rootPlan.reason ?? 'all_dependencies_satisfied_but_goal_executor_not_ready'
+  };
+  const firstPlan = planBedrockOdysseyExecution(world, first.skillId, first.args);
+  if (firstPlan.canStart !== true) return {
+    status: 'blocked', canStart: false, strategy: 'dependency_graph',
+    dependencyAware: true, skillId: id, rootPlan,
+    steps: steps.map((step, index) => ({
+      skillId: step.skillId, requiredCount: step.requiredCount,
+      status: step === first ? 'blocked' : step.status === 'satisfied' ? 'satisfied' : 'deferred'
+    })),
+    blockedStep: first.skillId,
+    reason: firstPlan.reason ?? 'first_unsatisfied_dependency_not_executable',
+    executionPlan: firstPlan
+  };
+  if (first.skillId === 'mine_wood_log' && typeof firstPlan.observedBlock === 'string') {
+    first.args.blockName = firstPlan.observedBlock;
+    first.preferredWoodBlock = firstPlan.observedBlock;
+  }
+  return {
+    status: 'ready', canStart: true, strategy: 'dependency_graph',
+    dependencyAware: true, skillId: id, rootPlan,
+    steps: steps.map((step, index) => ({
+      skillId: step.skillId, requiredCount: step.requiredCount,
+      status: step.status === 'satisfied' ? 'satisfied'
+        : step === first ? 'ready' : 'deferred',
+      ...(step.preferredWoodBlock ? { blockName: step.preferredWoodBlock } : {})
+    })),
+    firstStep: { skillId: first.skillId, requiredCount: first.requiredCount },
+    goalCanComplete: rootPlan.canStart === true,
+    goalBlocker: rootPlan.canStart === true ? null : rootPlan.reason,
+    reason: 'dependency_chain_has_a_verified_first_step'
+  };
+}
+
+function finish(world, state, status, reason) {
+  state.status = status;
+  state.phase = status;
+  state.reason = typeof reason === 'string' ? reason.slice(0, 120) : 'workflow_ended';
+  state.completedAt = clockOf(world);
+  state.activeStep = null;
+  state.activeExecutor = null;
+  return snapshot(world);
+}
+function dispatchNext(world, state) {
+  if (state.status !== 'running') return snapshot(world);
+  if (world.closed || world.spawned !== true)
+    return finish(world, state, 'interrupted', 'bedrock_world_session_unavailable');
+  if (clockOf(world) - state.startedAt > MAX_RUN_MS)
+    return finish(world, state, 'failed', 'dependency_workflow_time_budget_exceeded');
+
+  while (state.stepIndex < state.steps.length) {
+    const step = state.steps[state.stepIndex];
+    if (isSatisfied(world, step.skillId, step.requiredCount, step.args)) {
+      step.status = 'satisfied';
+      step.reason = 'authoritative_postcondition_already_met';
+      if (!step.root) state.dependenciesSkipped++;
+      state.stepIndex++;
+      continue;
+    }
+    const plan = planBedrockOdysseyExecution(world, step.skillId, step.args);
+    if (plan.canStart !== true) {
+      if (step.root) {
+        state.goalBlocker = plan.reason ?? 'goal_executor_not_ready';
+        state.goalCanComplete = false;
+        return finish(world, state, 'blocked', state.goalBlocker);
+      }
+      step.status = 'blocked';
+      step.reason = plan.reason ?? 'dependency_executor_not_ready';
+      return finish(world, state, 'blocked', 'dependency_blocked:' + step.skillId + ':' + step.reason);
+    }
+    if (step.skillId === 'mine_wood_log' && typeof plan.observedBlock === 'string' && !step.args.blockName)
+      step.args.blockName = plan.observedBlock;
+
+    step.attempts++;
+    if (step.attempts > MAX_STEP_ATTEMPTS)
+      return finish(world, state, 'failed', 'dependency_step_attempt_limit:' + step.skillId);
+    const result = startBedrockOdysseyExecution(world, step.skillId, step.args, { confirmed: true });
+    if (result.status === 'completed' && result.verified === true) {
+      if (!isSatisfied(world, step.skillId, step.requiredCount, step.args))
+        return finish(world, state, 'failed', 'executor_completed_without_required_dependency_output:' + step.skillId);
+      step.status = 'completed';
+      step.reason = result.reason ?? 'server_verified';
+      if (!step.root) state.dependenciesCompleted++;
+      state.lastExecutor = result.executor ?? plan.executor;
+      state.stepIndex++;
+      continue;
+    }
+    if (result.accepted === true || result.status === 'accepted' || result.status === 'running') {
+      step.status = 'running';
+      step.reason = result.reason ?? 'awaiting_server_verification';
+      state.activeStep = { skillId: step.skillId, requiredCount: step.requiredCount, attempts: step.attempts };
+      state.activeExecutor = result.executor ?? plan.executor;
+      state.phase = step.root ? 'executing_goal' : 'executing_dependency';
+      state.reason = 'running_dependency_step:' + step.skillId;
+      return snapshot(world);
+    }
+    step.status = 'blocked';
+    step.reason = result.reason ?? plan.reason ?? 'dependency_start_rejected';
+    return finish(world, state, result.status === 'failed' ? 'failed' : 'blocked',
+      'dependency_start_failed:' + step.skillId + ':' + step.reason);
+  }
+  return finish(world, state, 'completed', 'goal_and_all_dependency_postconditions_verified');
+}
+
+function startBedrockOdysseyDependencyWorkflow(world, skillId, args = {}, options = {}) {
+  if (options.confirmed !== true)
+    return { status: 'rejected', accepted: false, reason: 'confirmation_required' };
+  if (RUNS.get(world)?.status === 'running')
+    return { status: 'rejected', accepted: false, reason: 'dependency_workflow_already_running' };
+  const plan = planBedrockOdysseyDependencyWorkflow(world, skillId, args);
+  if (plan.canStart !== true)
+    return { ...plan, accepted: false };
+  if (plan.strategy === 'verified_single_skill_executor')
+    return startBedrockOdysseyExecution(world, normalizeId(skillId), args, { confirmed: true });
+  if (plan.strategy === 'already_satisfied')
+    return { status: 'completed', accepted: true, verified: true, skillId: normalizeId(skillId),
+      reason: plan.reason, stepCount: plan.steps.length, stepIndex: plan.steps.length };
+  const graph = dependencyOrder(normalizeId(skillId));
+  const requiredCounts = requiredCountsFor(normalizeId(skillId),
+    Number.isInteger(args.count) ? Math.max(1, Math.min(64, args.count)) : 1);
+  const steps = graph.order.map(nodeId => ({
+    skillId: nodeId,
+    requiredCount: requiredCounts.get(nodeId) ?? 1,
+    args: childArgs(nodeId, requiredCounts.get(nodeId) ?? 1, normalizeId(skillId), args,
+      nodeId === 'mine_wood_log' ? plan.steps?.find(item => item.skillId === nodeId)?.blockName : null),
+    status: 'pending', attempts: 0, reason: null, root: nodeId === normalizeId(skillId)
+  }));
+  const state = {
+    status: 'running', phase: 'dependency_planning',
+    workflowId: 'odyssey-dependency-' + randomUUID(),
+    skillId: normalizeId(skillId),
+    resultItem: resultItemForSkill(normalizeId(skillId), args),
+    steps, stepIndex: 0, activeStep: null, activeExecutor: null,
+    lastExecutor: null, dependenciesCompleted: 0, dependenciesSkipped: 0,
+    goalCanComplete: plan.goalCanComplete === true,
+    goalBlocker: plan.goalBlocker ?? null,
+    startedAt: clockOf(world), completedAt: null,
+    reason: 'dependency_workflow_started'
+  };
+  RUNS.set(world, state);
+  const initial = dispatchNext(world, state);
+  return { ...initial, accepted: initial.status === 'running' || initial.status === 'completed', dependencyAware: true };
+}
+
+function tickBedrockOdysseyDependencyWorkflow(world) {
+  const state = world && RUNS.get(world);
+  if (!state || state.status !== 'running') return state ? snapshot(world) : tickBedrockOdysseyExecution(world);
+  if (world.closed || world.spawned !== true) {
+    cancelBedrockOdysseyExecution(world, 'bedrock_world_session_unavailable');
+    return finish(world, state, 'interrupted', 'bedrock_world_session_unavailable');
+  }
+  if (clockOf(world) - state.startedAt > MAX_RUN_MS) {
+    cancelBedrockOdysseyExecution(world, 'dependency_workflow_time_budget_exceeded');
+    return finish(world, state, 'failed', 'dependency_workflow_time_budget_exceeded');
+  }
+  const child = tickBedrockOdysseyExecution(world);
+  const step = state.steps[state.stepIndex];
+  if (!step) return dispatchNext(world, state);
+  if (child.status === 'running' || child.status === 'accepted') {
+    state.phase = step.root ? 'executing_goal' : 'executing_dependency';
+    state.reason = child.reason ?? 'awaiting_server_confirmation';
+    return snapshot(world);
+  }
+  if (child.status === 'completed' && child.verified === true) {
+    if (!isSatisfied(world, step.skillId, step.requiredCount, step.args)) {
+      if (step.attempts < MAX_STEP_ATTEMPTS) {
+        step.status = 'pending';
+        step.reason = 'verified_unit_collected_more_output_required';
+        state.activeStep = null;
+        state.activeExecutor = null;
+        state.reason = 'repeating_dependency_for_required_quantity:' + step.skillId;
+        return dispatchNext(world, state);
+      }
+      return finish(world, state, 'failed', 'dependency_output_quantity_not_met:' + step.skillId);
+    }
+    step.status = 'completed';
+    step.reason = child.reason ?? 'server_postcondition_verified';
+    if (!step.root) state.dependenciesCompleted++;
+    state.lastExecutor = child.executor ?? state.activeExecutor;
+    state.activeStep = null;
+    state.activeExecutor = null;
+    state.stepIndex++;
+    return dispatchNext(world, state);
+  }
+  if (['failed', 'blocked', 'cancelled', 'interrupted', 'rejected'].includes(child.status)) {
+    step.status = child.status === 'rejected' ? 'blocked' : child.status;
+    step.reason = child.reason ?? 'dependency_executor_terminal';
+    return finish(world, state, child.status === 'interrupted' ? 'interrupted'
+      : child.status === 'cancelled' ? 'cancelled'
+        : child.status === 'failed' ? 'failed' : 'blocked',
+      'dependency_executor_' + step.status + ':' + step.skillId + ':' + step.reason);
+  }
+  return snapshot(world);
+}
+
+function cancelBedrockOdysseyDependencyWorkflow(world, reason = 'user_cancelled') {
+  const state = world && RUNS.get(world);
+  if (!state || state.status !== 'running') return false;
+  cancelBedrockOdysseyExecution(world, reason);
+  finish(world, state, 'cancelled', reason);
+  return true;
+}
+function summarizeBedrockOdysseyDependencyEngine() {
+  const base = summarizeBedrockOdysseyExecution();
+  let edges = 0, rootsWithDependencies = 0, maxDependencies = 0;
+  for (const skill of CATALOG.compositions) {
+    const count = (skill.dependencies ?? []).length;
+    edges += count;
+    if (count) rootsWithDependencies++;
+    maxDependencies = Math.max(maxDependencies, count);
+  }
+  return {
+    version: 'minepilot.odyssey-dependency-engine.v1',
+    skillCount: CATALOG.compositions.length,
+    dependencyEdges: edges,
+    skillsWithDependencies: rootsWithDependencies,
+    maxDirectDependencies: maxDependencies,
+    executorBackedCount: base.executorBackedCount,
+    noExecutorRegisteredCount: base.noExecutorRegisteredCount,
+    verifiedPostconditionsRequired: true,
+    sequentialExecution: true,
+    failClosedOnMissingExecutor: true,
+    arbitraryCodeExecution: false
+  };
+}
+
+module.exports = {
+  GOAL_REQUIREMENTS,
+  dependencyOrder,
+  outputSpecForSkill,
+  outputCount,
+  isSatisfied,
+  planBedrockOdysseyDependencyWorkflow,
+  startBedrockOdysseyDependencyWorkflow,
+  tickBedrockOdysseyDependencyWorkflow,
+  cancelBedrockOdysseyDependencyWorkflow,
+  snapshotBedrockOdysseyDependencyWorkflow: snapshot,
+  summarizeBedrockOdysseyDependencyEngine
+};

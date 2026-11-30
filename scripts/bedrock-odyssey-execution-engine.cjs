@@ -26,6 +26,7 @@ const EQUIP_SKILLS = Object.freeze({
   equip_sword_or_craft_one: 'equipSword'
 });
 const STONE_SKILLS = new Set(['mine_cobblestone', 'collect_cobblestone']);
+const WOOD_SKILLS = new Set(['mine_wood_log']);
 const STONE_BLOCKS = new Set([
   'minecraft:stone', 'minecraft:deepslate', 'minecraft:cobblestone',
   'minecraft:cobbled_deepslate', 'minecraft:granite', 'minecraft:diorite',
@@ -53,6 +54,7 @@ function handlerFor(skill) {
   if (!skill) return null;
   if (skill.family === 'craft' || skill.family === 'make') return 'verified_craft_workflow';
   if (EQUIP_SKILLS[skill.id]) return 'verified_hotbar_equipment';
+  if (WOOD_SKILLS.has(skill.id)) return 'verified_wood_gather_transaction';
   if (STONE_SKILLS.has(skill.id)) return 'verified_stone_gather_transaction';
   return null;
 }
@@ -119,6 +121,43 @@ function planBedrockOdysseyExecution(world, skillId, args = {}) {
     };
   }
 
+  if (handler === 'verified_wood_gather_transaction') {
+    const p = args.position && ['x', 'y', 'z'].every(k => Number.isInteger(args.position[k]))
+      ? args.position : world.findNearbyResourceTarget?.('wood',
+        typeof args.blockName === 'string' ? { blockName: args.blockName } : {});
+    if (!p || !['x', 'y', 'z'].every(k => Number.isInteger(p[k])))
+      return blocked(skill, 'fresh_nearby_wood_target_required', { executor: handler });
+    if (typeof world.terrain?.blockObservation !== 'function' || !Number.isInteger(world.dimension))
+      return blocked(skill, 'decoded_bedrock_terrain_required', { executor: handler });
+    const observation = world.terrain.blockObservation(
+      world.dimension, p.x, p.y, p.z, MAX_OBSERVATION_AGE_MS
+    );
+    const normalizedWoodName = typeof observation?.name === 'string'
+      ? observation.name.replace(/^minecraft:stripped_/, 'minecraft:') : null;
+    if (observation?.fresh !== true ||
+        !/^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(normalizedWoodName ?? '') ||
+        (typeof args.blockName === 'string' && observation.name !== args.blockName))
+      return blocked(skill, 'fresh_supported_wood_block_required', {
+        executor: handler, observedBlock: observation?.name ?? null
+      });
+    if (!world.position || world.positionUsable?.() !== true)
+      return blocked(skill, 'fresh_server_position_required', { executor: handler });
+    const distance = Math.hypot(
+      p.x + 0.5 - world.position.x, p.y + 0.5 - world.position.y,
+      p.z + 0.5 - world.position.z
+    );
+    if (!Number.isFinite(distance) || distance > 4.5)
+      return blocked(skill, 'wood_target_out_of_interaction_range', { executor: handler, distance });
+    if (typeof world.startResourceGather !== 'function')
+      return blocked(skill, 'verified_resource_gather_executor_unavailable', { executor: handler });
+    return {
+      status: 'ready', canStart: true, executable: true, executor: handler,
+      skillId: skill.id, family: skill.family, resource: 'wood',
+      position: { ...p }, observedBlock: observation.name,
+      reason: 'fresh_nearby_wood_and_server_position_verified'
+    };
+  }
+
   if (handler === 'verified_stone_gather_transaction') {
     const p = args.position && ['x', 'y', 'z'].every(k => Number.isInteger(args.position[k]))
       ? args.position : world.findNearbyResourceTarget?.('stone');
@@ -165,7 +204,8 @@ function snapshotBedrockOdysseyExecution(world) {
     const craft = snapshotBedrockOdysseyCraftWorkflow(world);
     return {
       ...craft, skillId: state.skillId, executor: state.executor,
-      phase: craft.phase ?? state.phase ?? 'crafting'
+      phase: craft.phase ?? state.phase ?? 'crafting',
+      verified: craft.status === 'completed'
     };
   }
   return {
@@ -239,6 +279,22 @@ function startBedrockOdysseyExecution(world, skillId, args = {}, options = {}) {
       awaitingServerConfirmation: true, reason: state.reason };
   }
 
+  if (plan.executor === 'verified_wood_gather_transaction') {
+    const result = world.startResourceGather('wood_gathering', plan.position, true);
+    if (result.status !== 'accepted')
+      return { ...result, accepted: false, executable: false, skillId: skill.id };
+    const state = {
+      mode: 'wood', executor: plan.executor, skillId: skill.id, family: skill.family,
+      workflowId: 'odyssey-exec-' + randomUUID(),
+      status: 'running', phase: 'gathering', reason: result.reason,
+      position: { ...plan.position }, blockName: plan.observedBlock,
+      startedAt: now, completedAt: null, verified: false
+    };
+    RUNS.set(world, state);
+    return { ...result, accepted: true, executable: true, skillId: skill.id, executor: plan.executor,
+      observedBlock: plan.observedBlock };
+  }
+
   if (plan.executor === 'verified_stone_gather_transaction') {
     const result = world.startResourceGather('stone_gathering', plan.position, true);
     if (result.status === 'blocked' && result.toolSelection?.status === 'accepted') {
@@ -276,7 +332,7 @@ function tickBedrockOdysseyExecution(world) {
     state.phase = 'interrupted';
     state.reason = 'bedrock_world_session_unavailable';
     state.completedAt = nowOf(world);
-    if (state.mode === 'stone') world.cancelResourceGather?.(state.reason);
+    if (state.mode === 'stone' || state.mode === 'wood') world.cancelResourceGather?.(state.reason);
     if (state.mode === 'craft') cancelBedrockOdysseyCraftWorkflow(world, state.reason);
     return snapshotBedrockOdysseyExecution(world);
   }
@@ -306,6 +362,26 @@ function tickBedrockOdysseyExecution(world) {
       state.phase = 'failed';
       state.reason = selection.reason ?? 'server_equipment_confirmation_failed';
       state.completedAt = nowOf(world);
+    }
+    return snapshotBedrockOdysseyExecution(world);
+  }
+
+  if (state.mode === 'wood') {
+    const gather = world.lastResourceGather;
+    if (gather?.resource === 'wood' && gather.position &&
+        ['x', 'y', 'z'].every(k => gather.position[k] === state.position[k])) {
+      if (gather.status === 'collected' && gather.inventoryVerified === true) {
+        state.status = 'completed';
+        state.phase = 'verified';
+        state.reason = 'server_block_change_and_wood_inventory_increase_verified';
+        state.verified = true;
+        state.completedAt = gather.completedAt ?? nowOf(world);
+      } else if (['incomplete', 'stopped', 'rejected'].includes(gather.status)) {
+        state.status = 'failed';
+        state.phase = 'failed';
+        state.reason = gather.reason ?? 'wood_resource_gather_failed';
+        state.completedAt = nowOf(world);
+      }
     }
     return snapshotBedrockOdysseyExecution(world);
   }
@@ -360,7 +436,7 @@ function cancelBedrockOdysseyExecution(world, reason = 'user_cancelled') {
   const state = world && RUNS.get(world);
   if (!state || TERMINAL.has(state.status)) return false;
   if (state.mode === 'craft') cancelBedrockOdysseyCraftWorkflow(world, reason);
-  if (state.mode === 'stone') {
+  if (state.mode === 'stone' || state.mode === 'wood') {
     world.cancelResourceGather?.(reason);
     world.blockBreaker?.abort?.(reason);
   }
@@ -388,6 +464,7 @@ function summarizeBedrockOdysseyExecution() {
     total: CATALOG.compositions.length,
     executorBackedCount,
     noExecutorRegisteredCount: CATALOG.compositions.length - executorBackedCount,
+    registeredHandlerCoverage: executorBackedCount,
     // Handler counts are not a claim that skills can run in every world.
     // Use planBedrockOdysseyExecution for live preconditions.
     handlerCounts, familyCounts,
@@ -398,7 +475,7 @@ function summarizeBedrockOdysseyExecution() {
 }
 
 module.exports = {
-  EQUIP_SKILLS, STONE_SKILLS,
+  EQUIP_SKILLS, STONE_SKILLS, WOOD_SKILLS,
   handlerFor,
   planBedrockOdysseyExecution,
   startBedrockOdysseyExecution,

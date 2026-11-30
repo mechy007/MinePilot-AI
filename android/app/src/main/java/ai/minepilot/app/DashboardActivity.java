@@ -1075,16 +1075,16 @@ public final class DashboardActivity extends Activity {
             boolean craftingSkill = skillId.startsWith("odyssey_craft_") ||
                     skillId.startsWith("odyssey_make_");
             if (craftingSkill) {
-                skillDialog.setMessage("Run this as a bounded Bedrock crafting workflow. MinePilot will use only exact recipes received from the server, current authoritative inventory, and the verified craft transaction. When the recipe specifically needs wood, it may break up to four freshly observed nearby logs and will verify each pickup. It can recursively craft prerequisites when their ingredients are already available. Missing non-wood resources and unsupported 3×3 or specialist-station recipes remain blocked; it will not invent items or claim a craft without server acknowledgement and an inventory change.")
+                skillDialog.setMessage("Run this as a dependency-aware Bedrock workflow. MinePilot checks the declared prerequisite graph, current authoritative inventory and exact server recipes, then executes supported dependencies in order. It may gather compatible nearby wood and craft intermediate items; every world change and inventory result must be verified. Unsupported 3×3, specialist-station or non-implemented actions remain blocked with a reason.")
                         .setNeutralButton("Preview", (dialog, which) ->
                                 requestGameplay("native_skill_start", true, null, null, 0, skillId))
                         .setPositiveButton("Run verified workflow", (dialog, which) ->
                                 requestGameplay("native_skill_start", true, null, null, 0, skillId, true));
             } else {
-                skillDialog.setMessage("MinePilot will check this skill against the live Bedrock executor registry and its current prerequisites. Only a verified executor path will start; unsupported actions remain blocked with a reason. For resource skills, required target coordinates must already be supplied by an autonomous planner.")
+                skillDialog.setMessage("MinePilot will resolve this skill's dependency graph and current Bedrock prerequisites. Run may gather resources, craft supported intermediates and execute verified dependencies in order. Actions without a native Bedrock executor, server recipe or required station remain blocked; Preview is read-only.")
                         .setNeutralButton("Preview", (dialog, which) ->
                                 requestGameplay("native_skill_start", true, null, null, 0, skillId))
-                        .setPositiveButton("Run supported executor", (dialog, which) ->
+                        .setPositiveButton("Run dependency workflow", (dialog, which) ->
                                 requestGameplay("native_skill_start", true, null, null, 0, skillId, true));
             }
             skillDialog.show();
@@ -1547,7 +1547,7 @@ public final class DashboardActivity extends Activity {
                 learningState.setText("ODYSSEY WORKFLOW RUNNING · "
                         + current.getString("odyssey_workflow_skill", "crafting").replace('_', ' ')
                         + "\nStage: " + current.getString("odyssey_workflow_phase", "crafting").replace('_', ' ')
-                        + "\nVerified recipe steps: " + current.getInt("odyssey_workflow_step")
+                        + "\nDependency steps: " + current.getInt("odyssey_workflow_step")
                         + " / " + current.getInt("odyssey_workflow_steps")
                         + "\nStatus: " + current.getString("odyssey_workflow_reason", "awaiting_server_confirmation")
                         .replace('_', ' '));
