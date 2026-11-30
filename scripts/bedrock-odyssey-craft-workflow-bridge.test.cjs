@@ -29,7 +29,8 @@ test('explicit ODYSSEY crafting dispatch starts a recursive Bedrock workflow; pr
       known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
       unresolvedItemCount: 0, generation: 1, revision: 1, observedAt: Date.now(),
       items: [{ empty: false, slot: 0, itemName: 'minecraft:oak_log', count: 1 }]
-    })
+    }),
+    snapshot: () => ({ player: { known: true, fresh: true, items: [] }, windows: [] })
   };
   bridge.recipeCatalog = { recipes: [
     { supported: true, id: 'oak_planks', networkId: 11, resultItem: 'minecraft:oak_planks',
