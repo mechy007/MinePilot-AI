@@ -24,7 +24,8 @@ function fixture() {
     } }) },
     lifeSenses: {}, intelligence: {}, clock: () => 1000,
     inventoryLedger: { playerInventory: () => ({
-      known: true, fresh: true, registryKnown: true, unresolvedItemCount: 0
+      known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true, unresolvedItemCount: 0,
+      observedAt: 1000, revision: 12, generation: 1, items: []
     }) }
   };
   const manifest = {
@@ -100,6 +101,7 @@ test('native composite dispatch maps only to existing Bedrock learning tasks and
   assert.equal(startBedrockNativeSkill(world, manifest, engine, 'safe_exploration', { confirmed: true }).status, 'accepted');
   assert.equal(received[2], 'safe_exploration');
   assert.equal(received[3].confirmed, true);
+  assert.ok(world.skillCoordinator.events.some(event=>event.type==='skill.started'));
 });
 
 test('read-only and experimental skills cannot be routed through composite task dispatch', () => {
@@ -219,4 +221,21 @@ test('wood and stone gathering skills require explicit confirmation and remain b
     assert.equal(startBedrockNativeSkill(world, manifest, null, id, { confirmed: false }).reason,
       'confirmation_required');
   }
+});
+
+test('resource progression is a read-only cross-skill plan and blocks mining until the crafting-table pickaxe chain exists', () => {
+  const { world, manifest } = fixture();
+  const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS
+    .find(item => item.id === 'plan_resource_progression');
+  assert.equal(definition.mode, 'read_only');
+  assert.equal(evaluateBedrockSkill(definition, world, manifest).status, 'ready');
+  const result = executeBedrockNativeObservation(world, 'plan_resource_progression', {
+    goalId: 'mine_cobblestone'
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.executable, false);
+  assert.ok(result.steps.some(item => item.type === 'craft_crafting_table'));
+  assert.ok(result.steps.some(item => item.type === 'craft_wooden_pickaxe'));
+  assert.equal(world.skillCoordinator.read('resource.progression').status, 'ok');
+  assert.ok(world.skillCoordinator.events.some(event => event.type === 'skill.progression.planned'));
 });

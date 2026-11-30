@@ -47,3 +47,30 @@ Recipe knowledge is not a claim that every recipe can currently be executed. Exi
 - Pickaxe selection confirmation for stone gathering.
 - User confirmation for every one-block gather request.
 - One movement owner; manual movement and safety holds continue to preempt or stop the action.
+
+## Dependency-aware mining progression
+
+The native `plan_resource_progression` observation joins mining, inventory,
+recipe knowledge, navigation prerequisites and the shared skill coordinator.
+It supports the goals `mine_wood_log`, `mine_cobblestone`, `mine_coal_ore`
+and `mine_five_coal_ores`.
+
+Wood logs are hand-gatherable. Stone-family blocks and coal ore require a
+server-observed pickaxe. If none exists, the planner calculates the starter
+material chain: logs -> planks -> sticks + crafting table -> wooden pickaxe.
+It accounts for the full material budget (3 pickaxe planks, 4 table planks and
+2 stick planks unless the corresponding items/station are already observed).
+It then gates target approach, pickaxe equipment confirmation, mining and the
+authoritative inventory delta. Each plan is published to the shared
+`resource.progression` evidence key and emits a
+`skill.progression.planned` event, allowing other skills to consume the same
+inventory revision and dimension-scoped plan.
+
+**Important execution boundary:** this is a dependency-aware preview, not a
+claim that the whole chain can currently execute autonomously. The existing
+craft transaction supports only server-observed recipes fitting the player
+2x2 grid. MinePilot still needs a Bedrock crafting-table placement/open
+transaction and a verified 3x3 crafting-table recipe transaction before it
+can create the wooden pickaxe automatically. Until those exist, stone and coal
+plans without a pickaxe remain blocked. The planner never skips that
+prerequisite, fabricates a recipe network ID, or marks a mining goal complete.

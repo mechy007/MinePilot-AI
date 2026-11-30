@@ -71,9 +71,15 @@ test('the dependency graph connects every progression skill to the shared world 
   assert.ok(graph.edges.some(edge => edge.from === 'recipe_knowledge' && edge.to === 'single_recipe_crafting'));
   assert.ok(graph.edges.some(edge => edge.from === 'wood_gathering' && edge.to === 'inventory_observation'));
   assert.ok(graph.edges.some(edge => edge.from === 'stone_gathering' && edge.to === 'inventory_observation'));
+  assert.ok(graph.nodes.some(node => node.id === 'resource_progression'));
+  assert.ok(graph.edges.some(edge => edge.from === 'inventory_observation' && edge.to === 'resource_progression'));
+  assert.ok(graph.edges.some(edge => edge.from === 'resource_progression' && edge.to === 'stone_gathering'));
   assert.ok(graph.crossDomainEdgeCount >= 35,
     'the ecosystem should connect observation, movement, survival, inventory and gameplay families');
   assert.equal(graph.capabilityGapCount, CAPABILITY_SOLUTIONS.length);
+  assert.equal(graph.coordination.version,'minepilot.bedrock-skill-coordinator.v1');
+  assert.equal(graph.policy.sharedVersionedBlackboard,true);
+  assert.equal(graph.policy.priorityActionLeases,true);
   assert.ok(graph.capabilityGapCount >= 18);
   assert.ok(graph.blockedCapabilityCount > 0,
     'missing Bedrock executors must remain visible as blocked capabilities');
@@ -116,6 +122,7 @@ test('a scout mission advances only after a server-verified exploration stage', 
   assert.equal(started.taskId, 'safe_exploration');
   assert.equal(engine.activeRun.taskId, 'safe_exploration');
   assert.equal(skillWorkflowSnapshot(world).status, 'running');
+  assert.ok(world.skillCoordinator.events.some(event=>event.type==='workflow.started'));
 
   // Merely observing no active task is not success; there must be a new run record.
   engine.activeRun = null;
@@ -129,6 +136,8 @@ test('a scout mission advances only after a server-verified exploration stage', 
   const homeStage = tickBedrockSkillWorkflow(next.world, next.manifest, next.engine);
   assert.equal(homeStage.status, 'running');
   assert.equal(homeStage.stageIndex, 1);
+  assert.equal(next.world.skillCoordinator.snapshot().outcomes.safe_exploration.verified,1);
+  assert.ok(next.world.skillCoordinator.events.some(event=>event.type==='workflow.stage_verified'));
   assert.equal(next.engine.activeRun.taskId, 'return_home');
 
   next.engine.finish('verified', 'target_reached', 1);

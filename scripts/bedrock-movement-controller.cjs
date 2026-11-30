@@ -10,6 +10,7 @@ const { buildFlags } = require(path.join(vendorRoot, 'bedboo-physics/lib/physics
 const { createInputQueue } = require(path.join(vendorRoot, 'bedboo-physics/lib/bedrock/input_queue'));
 const { EYE_HEIGHT } = require(path.join(vendorRoot, 'bedboo-physics/lib/bedrock/constants'));
 const { loadBedrockCollisionData } = require('./bedrock-collision-data.cjs');
+const { getBedrockSkillCoordinator } = require('./bedrock-skill-coordinator.cjs');
 
 const TICK_MS = 50;
 const HISTORY_LIMIT = 60;
@@ -134,6 +135,7 @@ class BedrockMovementController {
     this.jumpPulseDeadline = null;
     this.manualHoldActive = false;
     this.manualOverrideActive = false;
+    this.manualLeaseToken = null;
     this.lastServerPosition = null;
     this.lastServerPositionAt = null;
     this.lastServerTick = null;
@@ -329,6 +331,22 @@ class BedrockMovementController {
     const vector = options.vector && Number.isFinite(options.vector.x) && Number.isFinite(options.vector.y)
       ? { x: options.vector.x, z: options.vector.y } : modes[options.mode];
     if (!vector) return { status: 'rejected', reason: 'unsupported_manual_input' };
+    const hasManualAction = Math.hypot(vector.x, vector.z) > 0 ||
+      options.jump === true || options.sprint === true || options.sneak === true;
+    const coordinator = getBedrockSkillCoordinator(world, { clock: this.clock });
+    if (hasManualAction) {
+      const lease = coordinator.acquireActionLease('manual_control', {
+        priority: 'manual', actionId: 'manual:' + this.clock(), ttlMs: 1500
+      });
+      if (lease.status !== 'acquired')
+        return { status: 'rejected', reason: 'manual_action_lease_unavailable' };
+      this.manualLeaseToken = lease.lease.token;
+      coordinator.emit('manual.input',{mode:options.mode??'analog',vector:{x:vector.x,z:vector.z},
+        jump:options.jump===true,sprint:options.sprint===true,sneak:options.sneak===true});
+    } else if (this.manualLeaseToken) {
+      coordinator.releaseActionLease('manual_control',this.manualLeaseToken,'manual_look_only');
+      this.manualLeaseToken = null;
+    }
     this.jumpPulseDeadline = null;
     this.setControls(vector, options);
     if (options.mode === 'turn_left' || options.mode === 'turn_right') {
@@ -405,6 +423,9 @@ class BedrockMovementController {
   }
 
   releaseManual() {
+    if (this.manualLeaseToken && this.world?.skillCoordinator)
+      this.world.skillCoordinator.releaseActionLease('manual_control',this.manualLeaseToken,'manual_control_released');
+    this.manualLeaseToken = null;
     this.setControls();
     this.jumpPulseDeadline = null;
     this.manualHoldActive = false;

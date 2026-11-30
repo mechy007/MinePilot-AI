@@ -12,6 +12,8 @@ on:
       - scripts/session-diagnostics.test.cjs
       - scripts/bedrock-native-skill-system.cjs
       - scripts/bedrock-native-skill-system.test.cjs
+      - scripts/bedrock-resource-progression.cjs
+      - scripts/bedrock-resource-progression.test.cjs
       - scripts/bedrock-skill-progression.cjs
       - scripts/bedrock-skill-level-2.test.cjs
       - scripts/bedrock-block-placement.cjs
@@ -33,6 +35,8 @@ on:
       - scripts/bedrock-local-path.test.cjs
       - scripts/bedrock-skill-ecosystem.cjs
       - scripts/bedrock-skill-ecosystem.test.cjs
+      - scripts/bedrock-skill-coordinator.cjs
+      - scripts/bedrock-skill-coordinator.test.cjs
       - scripts/bedrock-collision-data.cjs
       - scripts/bedrock-protocol-wire-contract.cjs
       - scripts/bedrock-autonomy-runner.cjs
@@ -74,7 +78,7 @@ jobs:
       - name: Test Xbox sign-in program with synthetic account responses
         run: node --test scripts/android-xbox-auth-probe.test.cjs scripts/session-diagnostics.test.cjs
       - name: Test Bedrock inventory, bridge and stack transaction contracts
-        run: node --test scripts/bedrock-inventory-ledger.test.cjs scripts/bedrock-stack-request-manager.test.cjs scripts/bedrock-recipe-catalog.test.cjs scripts/bedrock-odyssey-observation-executor.test.cjs scripts/bedrock-native-skill-system.test.cjs scripts/bedrock-block-placement.test.cjs
+        run: node --test scripts/bedrock-inventory-ledger.test.cjs scripts/bedrock-stack-request-manager.test.cjs scripts/bedrock-recipe-catalog.test.cjs scripts/bedrock-odyssey-observation-executor.test.cjs scripts/bedrock-native-skill-system.test.cjs scripts/bedrock-resource-progression.test.cjs scripts/bedrock-block-placement.test.cjs
       - name: Stage SDK and run runtime smoke checks
         env:
           MINEPILOT_SKIP_SDK_CONTRACT_TESTS: '1'
@@ -149,6 +153,7 @@ jobs:
               with ZipFile(BytesIO(apk.read("assets/bedrock-sdk.zip"))) as sdk:
                   for entry in ("node-smoke.cjs", "xbox-auth-probe.cjs",
                                 "friend-world-session.cjs", "android-friend-world-join.cjs", "bedrock-inventory-ledger.cjs",
+                                "bedrock-skill-coordinator.cjs", "bedrock-resource-progression.cjs",
                                 "prismarine-world-client.mjs", "runtime/bedrock/index.cjs",
                                 "runtime/bedrock/events/event-bus.cjs",
                                 "runtime/bedrock/adapters/packet-normalizer.cjs",

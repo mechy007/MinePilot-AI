@@ -23,6 +23,7 @@ const ACK_MS=4500;
 const POSITION_TTL_MS=7000;
 const MIN_PROGRESS=0.08;
 const {BedrockMovementRecovery}=require('./bedrock-movement-recovery.cjs');
+const {BedrockSkillCoordinator}=require('./bedrock-skill-coordinator.cjs');
 const GOALS=new Set(['auto','survive','explore','follow','return_home','gather','goto']);
 const GOAL_DIRECTIVES=Object.freeze({
   // Auto uses the survival policy as its safe default: explore verified ground,
@@ -67,6 +68,8 @@ class BedrockGameplayAgent {
     this.ignoredDrops=new Map();
     this.lastIntelligenceDirective=null;
     this.movementRecovery=new BedrockMovementRecovery({clock:this.clock});
+    this.skillCoordinator=options.coordinator??new BedrockSkillCoordinator({clock:this.clock});
+    this.actionLeaseToken=null;
   }
   planRoute(world,start,target,options={}) {
     return world.routePlanner(world.terrain,world.dimension,start,target,
@@ -88,7 +91,8 @@ class BedrockGameplayAgent {
       world.movement?.snapshot?.()?.unconfirmedMovement===true &&
       this.clock()-this.awaiting.startedAt>=0 &&
       this.clock()-this.awaiting.startedAt<=ACK_MS+1800;
-    if(!positionUsable&&!pendingOwnAck)return 'server_position_stale';
+    const manualOverride=world.movement?.snapshot?.()?.manualOverrideActive===true;
+    if(!positionUsable&&!pendingOwnAck&&!manualOverride)return 'server_position_stale';
     if(!world.terrain?.snapshot?.().collisionClassificationReady ||
        typeof world.terrain.tile!=='function' ||
        typeof world.routePlanner!=='function')
@@ -134,6 +138,13 @@ class BedrockGameplayAgent {
       if(!preview||preview.status==='idle'||!preview.itemName)
         return {status:'rejected',reason:'select_observed_item_goal_first'};
     }
+    if(world.skillCoordinator&&typeof world.skillCoordinator.acquireActionLease==='function')
+      this.skillCoordinator=world.skillCoordinator;
+    else {
+      try { world.skillCoordinator=this.skillCoordinator; } catch {}
+    }
+    this.skillCoordinator.emit('skill.started',{skillId:'gameplay_agent',goal:opts.goal,
+      dimension:world.dimension});
     this.world=world;
     this.active=true;
     this.goal=opts.goal;
@@ -155,6 +166,8 @@ class BedrockGameplayAgent {
     this.interval=null;
     const world=this.world;
     const wasActive=this.active;
+    if(this.actionLeaseToken) this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,reason);
+    this.actionLeaseToken=null;
     this.active=false;this.world=null;this.awaiting=null;
     this.phase='idle';this.reason=reason;this.nextActionAt=0;
     if(wasActive&&this.subgoal&&world?.layerThree?.cancel)
@@ -171,6 +184,8 @@ class BedrockGameplayAgent {
     this.lastPlan=null;
   }
   pauseForIntelligence(reason) {
+    if(this.actionLeaseToken) this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,reason);
+    this.actionLeaseToken=null;
     const world=this.world;
     if(world?.movement?.snapshot?.()?.active)
       world.movement.stop?.('intelligence_'+reason);
@@ -181,6 +196,11 @@ class BedrockGameplayAgent {
   }
   noteFailure(reason) {
     this.failures++;
+    const failedSkills=this.awaiting?.skills??['pathfinding'];
+    for(const skillId of failedSkills) this.skillCoordinator.recordOutcome(skillId,'failed',{reason});
+    this.skillCoordinator.emit('movement.failed',{reason,goal:this.goal,dimension:this.dimension});
+    if(this.actionLeaseToken) this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,reason);
+    this.actionLeaseToken=null;
     const failedTarget=this.awaiting?.target;
     if(failedTarget)this.movementRecovery.blockWaypoint(this.dimension,failedTarget,reason);
     this.world?.intelligence?.noteOutcome('failed');
@@ -354,6 +374,14 @@ class BedrockGameplayAgent {
     if(blocker) {
       this.stop(blocker);return;
     }
+    const generation=this.skillCoordinator.beginObservation({dimension:world.dimension,observedAt:now});
+    if(typeof generation!=='number') { this.pause('shared_observation_generation_unavailable'); return; }
+    const terrainSnapshot=world.terrain.snapshot();
+    this.skillCoordinator.publish('world.position',{position:copy(world.position),dimension:world.dimension,
+      observedAt:world.lastServerPositionAt},{dimension:world.dimension,observedAt:world.lastServerPositionAt,ttlMs:POSITION_TTL_MS,source:'bedrock_server'});
+    this.skillCoordinator.publish('world.terrain',{collisionClassificationReady:terrainSnapshot.collisionClassificationReady===true,
+      decodedSections:terrainSnapshot.decodedSections??0,registryEntries:terrainSnapshot.registryEntries??0},
+      {dimension:world.dimension,observedAt:now,ttlMs:5000,source:'bedrock_terrain'});
     if(world.autonomy?.snapshot?.()?.active) {
       this.stop('follow_autonomy_started');return;
     }
@@ -362,6 +390,20 @@ class BedrockGameplayAgent {
       closed:world.closed,respawnState:world.respawnRecovery.state,
       terrain:world.terrain
     });
+    const activeLease=this.skillCoordinator.snapshot().lease;
+    if(world.movement?.snapshot?.()?.manualOverrideActive===true ||
+       activeLease?.owner==='manual_control') {
+      if(this.awaiting) {
+        for(const skillId of this.awaiting.skills??['pathfinding'])
+          this.skillCoordinator.recordOutcome(skillId,'interrupted',{reason:'manual_override_preempted'});
+        this.awaiting=null;
+      }
+      if(this.actionLeaseToken)
+        this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,'manual_override_preempted');
+      this.actionLeaseToken=null;
+      this.pause('manual_override_preempted');
+      return;
+    }
     // The intelligence core is the high-level intent arbiter. The gameplay
     // agent remains the bounded executor and independently verifies every
     // route, movement pulse and server acknowledgement.
@@ -372,6 +414,11 @@ class BedrockGameplayAgent {
     if(!brain || typeof brain.action!=='string') {
       this.pauseForIntelligence('intelligence_decision_unavailable');return;
     }
+    this.skillCoordinator.publish('world.survival',{state:life.state,health:life.health,hunger:life.hunger,air:life.air},
+      {dimension:world.dimension,observedAt:now,ttlMs:3000,source:'bedrock_life_senses'});
+    this.skillCoordinator.publish('intelligence.directive',{action:brain.action,reason:brain.reason??'unknown',
+      confidence:Number.isFinite(brain.confidence)?brain.confidence:0},
+      {dimension:world.dimension,observedAt:now,ttlMs:3000,source:'minepilot_intelligence'});
     this.lastIntelligenceDirective={
       action:brain.action,reason:typeof brain.reason==='string'?brain.reason:'unknown',
       confidence:Number.isFinite(brain.confidence)?brain.confidence:0
@@ -433,6 +480,11 @@ class BedrockGameplayAgent {
          'observed_inventory_increase') {
       if(movement.snapshot?.()?.active)
         movement.stop?.('inventory_pickup_confirmed');
+      for(const skillId of this.awaiting?.skills??[])
+        this.skillCoordinator.recordOutcome(skillId,'interrupted',{reason:'inventory_pickup_confirmed'});
+      if(this.actionLeaseToken) this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,'inventory_pickup_confirmed');
+      this.actionLeaseToken=null;
+      this.skillCoordinator.emit('movement.preempted',{reason:'inventory_pickup_confirmed',goal:this.goal});
       this.collected++;
       this.ignoreDrop(this.subgoal.item);
       world.layerThree?.cancel?.();
@@ -443,11 +495,34 @@ class BedrockGameplayAgent {
       this.nextActionAt=now+500;
       return;
     }
+    // Manual movement has the highest shared action priority. Never let a
+    // manual position update accidentally verify an autonomous waypoint.
+    const sharedLease=this.skillCoordinator.snapshot().lease;
+    const preemptingOwner=sharedLease?.owner && sharedLease.owner!=='gameplay_agent'
+      ?sharedLease.owner:null;
+    if(this.awaiting && (preemptingOwner || movement.snapshot?.()?.manualOverrideActive===true)) {
+      const preemptionReason=preemptingOwner==='manual_control' ||
+        movement.snapshot?.()?.manualOverrideActive===true
+        ?'manual_override_preempted':'skill_action_preempted';
+      for(const skillId of this.awaiting.skills??['pathfinding'])
+        this.skillCoordinator.recordOutcome(skillId,'interrupted',{reason:preemptionReason,owner:preemptingOwner??'manual_control'});
+      this.skillCoordinator.emit('movement.preempted',{reason:preemptionReason,owner:preemptingOwner??'manual_control',goal:this.goal});
+      if(this.actionLeaseToken) this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,preemptionReason);
+      this.actionLeaseToken=null;
+      this.awaiting=null;
+      this.pause(preemptionReason);
+      return;
+    }
     // A newly recognized hostile takes priority over a pending walking
     // request. Stop that request; do NOT count it as confirmed or failed.
     // The next pulse may select a collision-checked retreat instead.
     if(enemy && this.awaiting && this.awaiting.kind!=='retreat') {
       movement.stop?.('threat_preempted_movement');
+      for(const skillId of this.awaiting.skills??['pathfinding'])
+        this.skillCoordinator.recordOutcome(skillId,'interrupted',{reason:'threat_preempted_movement'});
+      if(this.actionLeaseToken) this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,'threat_preempted_movement');
+      this.actionLeaseToken=null;
+      this.skillCoordinator.emit('movement.preempted',{reason:'threat_preempted_movement',goal:this.goal});
       this.awaiting=null;
       this.phase='evading';
       this.reason='hostile_preempted_navigation';
@@ -470,6 +545,12 @@ class BedrockGameplayAgent {
         distance(world.position,a.target)>=0.05;
       if(updated&&moved&&toward&&world.corrections<=a.corrections) {
         this.verified++;
+        for(const skillId of a.skills??['pathfinding'])
+          this.skillCoordinator.recordOutcome(skillId,'verified',{goal:this.goal,waypoint:copy(a.target)});
+        this.skillCoordinator.emit('movement.verified',{goal:this.goal,waypoint:copy(a.target),
+          serverPosition:copy(world.position),skills:a.skills??['pathfinding']});
+        if(this.actionLeaseToken) this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,'server_position_verified');
+        this.actionLeaseToken=null;
         this.failures=0;
         world.intelligence.noteOutcome('verified');
         this.recordCell(world.position);
@@ -525,11 +606,42 @@ class BedrockGameplayAgent {
     }
     const from=copy(world.position);
     const samePlannedMode=!movementIntent.waypointMode||movementIntent.waypointMode===path.waypointMode;
+    // Revalidate every traversal flag against the fresh final route. Intent
+    // from the earlier goal planner is not sufficient on its own: terrain or
+    // route geometry may have changed before this packet is emitted.
+    const verifiedJump=movementIntent.jump===true&&path.jump===true;
+    const verifiedSprintJump=movementIntent.sprintJump===true&&path.sprintJump===true&&
+      verifiedJump&&samePlannedMode;
+    const verifiedSprint=movementIntent.sprint===true&&path.sprint===true&&
+      samePlannedMode&&!verifiedJump;
+    const movementSkills=['pathfinding'];
+    if(verifiedJump) movementSkills.push('automated_jump');
+    if(verifiedSprint||verifiedSprintJump) movementSkills.push('automated_sprint');
+    if(movementIntent.swim===true&&path.swim===true) movementSkills.push('swimming_navigation');
+    if(movementIntent.climb===true&&path.climb===true) movementSkills.push('climb_navigation');
+    this.skillCoordinator.publish('navigation.intent',{goal:this.goal,reason:planReason,waypoint:copy(target),
+      jump:movementIntent.jump===true,sprint:movementIntent.sprint===true,sprintJump:movementIntent.sprintJump===true},
+      {dimension:world.dimension,observedAt:now,ttlMs:2500,source:'gameplay_agent'});
+    this.skillCoordinator.publish('navigation.verified_route',{waypoint:copy(path.waypoint),
+      waypointMode:path.waypointMode??'walk',pathLength:path.path.length,jump:verifiedJump,
+      sprint:verifiedSprint||verifiedSprintJump,sprintJump:verifiedSprintJump,routeVerified:true},
+      {dimension:world.dimension,observedAt:now,ttlMs:2500,source:'bedrock_route_planner'});
+    const lease=this.skillCoordinator.acquireActionLease('gameplay_agent',{
+      priority:enemy?'safety':'navigation',actionId:this.goal+':'+(this.attempted+1),ttlMs:ACK_MS+1800+500
+    });
+    if(lease.status!=='acquired') { this.pause('shared_action_lease_unavailable'); return; }
+    this.actionLeaseToken=lease.lease.token;
+    this.skillCoordinator.emit('movement.dispatched',{goal:this.goal,waypoint:copy(path.waypoint),
+      skills:movementSkills,leaseToken:this.actionLeaseToken});
     const result=movement.runVerifiedStep?.(world,path.waypoint,8,{
-      jump:path.jump===true,swim:path.swim===true,climb:path.climb===true,
-      sprint:(movementIntent.sprint===true||movementIntent.sprintJump===true)&&samePlannedMode,sprintJump:movementIntent.sprintJump===true&&samePlannedMode&&path.jump===true,routeVerified:true
+      jump:verifiedJump,swim:movementIntent.swim===true&&path.swim===true,
+      climb:movementIntent.climb===true&&path.climb===true,
+      sprint:verifiedSprint||verifiedSprintJump,sprintJump:verifiedSprintJump,
+      routeVerified:true
     });
     if(result?.status!=='accepted') {
+      this.skillCoordinator.releaseActionLease('gameplay_agent',this.actionLeaseToken,'movement_input_rejected');
+      this.actionLeaseToken=null;
       this.noteFailure(result?.reason??'movement_input_rejected');return;
     }
     this.attempted++;
@@ -538,7 +650,7 @@ class BedrockGameplayAgent {
     this.lastPlan={target:copy(path.waypoint),kind:enemy?'retreat':this.goal};
     this.awaiting={from,target:copy(path.waypoint),observedAt:world.lastServerPositionAt,
       corrections:world.corrections??0,startedAt:now,
-      kind:enemy?'retreat':this.goal};
+      kind:enemy?'retreat':this.goal,skills:movementSkills};
   }
   snapshot() {
     return {active:this.active,goal:this.goal,phase:this.phase,reason:this.reason,
@@ -548,6 +660,7 @@ class BedrockGameplayAgent {
       lastPlan:this.lastPlan?{target:{...this.lastPlan.target},kind:this.lastPlan.kind}:null,
       execution:this.active?'physics_verified_movement':'inactive',
       movementRecovery:this.movementRecovery.snapshot(),
+      coordination:this.skillCoordinator.snapshot(),
       collectedDrops:this.collected,
       currentSubgoal:this.subgoal?{kind:this.subgoal.kind,item:this.subgoal.item}:null,
       targetPosition:this.targetPosition?{...this.targetPosition}:null,

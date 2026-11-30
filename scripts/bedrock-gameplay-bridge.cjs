@@ -312,6 +312,10 @@ class BedrockGameplayBridge {
     this.bind('set_entity_motion', p => this.motion(p));
     this.bind('inventory_slot', p => {
       this.inventoryLedger?.observeSlot?.(p);
+      // Stack transactions may be acknowledged before Bedrock emits per-slot
+      // inventory deltas. Reconcile after every authoritative slot update too;
+      // the ledger still enforces the original full-snapshot freshness window.
+      this.checkPendingCraft();
       this.layerThree?.observeInventorySlot(p);
       // A slot delta may complete a pending gather only when the full-snapshot
       // freshness gate still passes inside checkPendingResourceGather().

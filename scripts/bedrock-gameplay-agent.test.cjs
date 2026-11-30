@@ -7,7 +7,7 @@ const {BedrockGameplayBridge}=require('./bedrock-gameplay-bridge.cjs');
 const {EventEmitter}=require('node:events');
 
 function fixture() {
-  let now=1000,enabled=true,active=false,unconfirmed=false,muted=false;
+  let now=1000,enabled=true,active=false,unconfirmed=false,muted=false,manualOverrideActive=false,routeMetadata={};
   let ticks=0,stopCount=0,foodPlans=0;
   let callback;
   const sent=[];
@@ -21,10 +21,10 @@ function fixture() {
   const intelligence=new MinePilotIntelligence({clock});
   const movement={
     capability(){return enabled?'ready':'unavailable';},
-    snapshot(){return {active,unconfirmedMovement:unconfirmed};},
-    runVerifiedStep(world,point,ticks){
+    snapshot(){return {active,unconfirmedMovement:unconfirmed,manualOverrideActive};},
+    runVerifiedStep(world,point,ticks,options){
       assert.ok(Math.hypot(point.x-world.position.x,point.z-world.position.z)<=2.1);
-      sent.push({point:{...point},ticks});active=true;unconfirmed=true;
+      sent.push({point:{...point},ticks,options:{...options}});active=true;unconfirmed=true;
       return {status:'accepted',reason:'queued_not_verified'};
     },
     stop(reason){stopCount++;active=false;unconfirmed=false;},
@@ -66,7 +66,7 @@ function fixture() {
       if(dist<0.01)return {status:'unverified',reason:'at_target'};
       const waypoint={x:start.x+x/dist*Math.min(0.95,dist),
         y:start.y,z:start.z+z/dist*Math.min(0.95,dist)};
-      return {status:'route_found',waypoint,path:[{...start},waypoint]};
+      return {status:'route_found',waypoint,path:[{...start},waypoint],...routeMetadata};
     },
     movement,
     layerTwo,layerThree,
@@ -94,6 +94,8 @@ function fixture() {
     changeLife(next){life={...life,...next};},
     setTerrainUnknown(value){muted=value;},
     setMovementEnabled(value){enabled=value;},
+    setManualOverride(value){manualOverrideActive=value;active=value;},
+    setRouteMetadata(value){routeMetadata={...value};},
     movementEnds(){active=false;},
     advance(ms){now+=ms;},
     updatePosition(point){
@@ -171,6 +173,49 @@ test('observe-plan-move-verify: queued movement is never claimed as server-confi
   assert.equal(f.agent.snapshot().phase,'verified');
   assert.equal(f.sent.length,1);
 });
+test('gameplay movement publishes shared skill evidence and holds one lease until server verification',()=>{
+  const f=fixture();
+  f.agent.start(f.world,{confirmed:true,goal:'explore'});
+  f.tick();
+  const coordinator=f.world.skillCoordinator;
+  assert.ok(coordinator,'the gameplay agent must expose its shared coordinator to other skills');
+  const snapshot=coordinator.snapshot();
+  assert.equal(snapshot.lease.owner,'gameplay_agent');
+  assert.equal(coordinator.read('world.position',{dimension:0}).status,'ok');
+  assert.equal(coordinator.read('navigation.verified_route',{dimension:0,
+    generation:snapshot.generation}).artifact.value.routeVerified,true);
+  assert.equal(snapshot.outcomes.pathfinding,undefined);
+  f.movementEnds();
+  f.advance(300);
+  const from=f.agent.awaiting.from,target=f.agent.awaiting.target;
+  f.updatePosition({x:from.x+(target.x-from.x)*0.6,y:from.y,
+    z:from.z+(target.z-from.z)*0.6});
+  f.tick();
+  assert.equal(coordinator.snapshot().lease,null,
+    'the exclusive action lease is released only after fresh server position confirms progress');
+  assert.equal(coordinator.snapshot().outcomes.pathfinding.verified,1);
+  assert.ok(coordinator.events.some(event=>event.type==='movement.verified'));
+  f.agent.stop();
+});
+
+test('manual control preempts an autonomous skill lease without accepting manual progress as a waypoint ack',()=>{
+  const f=fixture();
+  f.agent.start(f.world,{confirmed:true,goal:'explore'});
+  f.tick();
+  const coordinator=f.world.skillCoordinator;
+  const manual=coordinator.acquireActionLease('manual_control',{priority:'manual',actionId:'joystick'});
+  assert.equal(manual.status,'acquired');
+  f.setManualOverride(true);
+  f.tick();
+  assert.equal(f.agent.awaiting,null);
+  assert.equal(f.agent.snapshot().reason,'manual_override_preempted');
+  assert.equal(f.agent.snapshot().serverVerifiedSteps,0);
+  assert.equal(coordinator.snapshot().lease.owner,'manual_control');
+  assert.equal(coordinator.snapshot().outcomes.pathfinding.interrupted,1);
+  coordinator.releaseActionLease('manual_control',manual.lease.token);
+  f.agent.stop();
+});
+
 test('unconfirmed movement timeout stops without retrying from a stale server anchor',()=>{
   const f=fixture();
   f.agent.start(f.world,{confirmed:true,goal:'explore'});
@@ -373,4 +418,39 @@ test('server-corrected failed waypoint is temporarily excluded from the next rou
  f.agent.noteFailure('server_correction_not_verified_progress');
  assert.deepEqual(f.agent.snapshot().movementRecovery.blockedWaypoints.map(item=>item.key),['0:9,64,8']);
  f.agent.stop('test_cleanup');
+});
+
+
+test('gameplay agent sends jump only when both planned intent and final route verify a step-up',()=>{
+  const f=fixture();
+  f.setRouteMetadata({jump:true,waypointMode:'jump'});
+  f.agent.start(f.world,{confirmed:true,goal:'explore'});
+  f.tick();
+  assert.equal(f.sent.length,1);
+  assert.equal(f.sent[0].options.jump,true);
+  assert.equal(f.sent[0].options.routeVerified,true);
+  f.agent.stop('test_cleanup');
+});
+
+test('gameplay agent preserves sprint only when both planned intent and final route verify sprint',()=>{
+  const f=fixture();
+  f.setRouteMetadata({sprint:true,waypointMode:'walk'});
+  f.agent.start(f.world,{confirmed:true,goal:'explore'});
+  f.tick();
+  assert.equal(f.sent.length,1);
+  assert.equal(f.sent[0].options.sprint,true);
+  assert.equal(f.sent[0].options.jump,false);
+  f.agent.stop('test_cleanup');
+});
+
+test('gameplay agent preserves sprint-jump only when final route confirms both flags',()=>{
+  const f=fixture();
+  f.setRouteMetadata({jump:true,sprintJump:true,waypointMode:'jump'});
+  f.agent.start(f.world,{confirmed:true,goal:'explore'});
+  f.tick();
+  assert.equal(f.sent.length,1);
+  assert.equal(f.sent[0].options.jump,true);
+  assert.equal(f.sent[0].options.sprint,true);
+  assert.equal(f.sent[0].options.sprintJump,true);
+  f.agent.stop('test_cleanup');
 });

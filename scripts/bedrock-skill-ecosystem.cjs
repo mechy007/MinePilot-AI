@@ -6,6 +6,7 @@
 
 const { SKILLS, getSkillProgression } = require('./bedrock-skill-progression.cjs');
 const { COMPOSITE_SKILLS, taskPreflight } = require('./bedrock-open-world-skills.cjs');
+const { getBedrockSkillCoordinator } = require('./bedrock-skill-coordinator.cjs');
 
 const VERSION = 'minepilot.bedrock-skill-ecosystem.v1';
 
@@ -29,6 +30,15 @@ const EDGES = Object.freeze([
   ['entity_awareness', 'player_follow', 'selected_player_observation'],
   ['entity_awareness', 'observed_drop_retrieval', 'observed_item_entity'],
   ['inventory_observation', 'count_logs', 'resolved_log_inventory'],
+  ['inventory_observation', 'resource_progression', 'authoritative_material_and_tool_baseline'],
+  ['count_logs', 'resource_progression', 'verified_hand_gatherable_log_supply'],
+  ['count_planks', 'resource_progression', 'verified_plank_supply_for_tools_and_station'],
+  ['recipe_knowledge', 'resource_progression', 'server_recipe_and_station_constraints'],
+  ['wood_gathering', 'resource_progression', 'verified_wood_delta_for_crafting_chain'],
+  ['stone_gathering', 'resource_progression', 'verified_cobblestone_delta_for_tool_upgrade'],
+  ['resource_progression', 'wood_gathering', 'missing_log_prerequisite'],
+  ['resource_progression', 'stone_gathering', 'tool_verified_stone_mining_gate'],
+  ['resource_progression', 'inventory_observation', 'post_action_inventory_reconciliation'],
   ['world_inspection', 'wood_gathering', 'fresh_position_and_loaded_terrain'],
   ['world_inspection', 'stone_gathering', 'fresh_position_and_loaded_terrain'],
   ['terrain_awareness', 'wood_gathering', 'verified_log_target'],
@@ -426,6 +436,11 @@ function startBedrockSkillWorkflow(world, manifest, engine, workflowId, options 
     seenRuns: new Set(Array.isArray(engine.recentRuns) ? engine.recentRuns : [])
   };
   activeWorkflows.set(world, state);
+  const coordinator = getBedrockSkillCoordinator(world);
+  coordinator.publish('workflow.active',{workflowId,status:'running',stageIndex:0,
+    taskId:firstTaskId,stageCount:workflow.taskIds.length},
+    {dimension:world.dimension,observedAt:state.startedAt,ttlMs:120000,source:'bedrock_skill_workflow'});
+  coordinator.emit('workflow.started',{workflowId,taskId:firstTaskId,stageCount:workflow.taskIds.length});
   return {
     status: 'accepted',
     reason: 'bedrock_skill_workflow_started',
@@ -450,6 +465,8 @@ function tickBedrockSkillWorkflow(world, manifest, engine) {
     state.status = 'interrupted';
     state.reason = 'session_closed';
     state.updatedAt = typeof world.clock === 'function' ? world.clock() : Date.now();
+    getBedrockSkillCoordinator(world).recordOutcome(state.workflowId,'interrupted',{reason:state.reason});
+    getBedrockSkillCoordinator(world).emit('workflow.interrupted',{workflowId:state.workflowId,reason:state.reason});
     return workflowSnapshotFor(state);
   }
 
@@ -477,9 +494,19 @@ function tickBedrockSkillWorkflow(world, manifest, engine) {
   if (result.outcome !== 'verified') {
     state.status = result.outcome === 'interrupted' ? 'interrupted' : 'failed';
     state.reason = result.reason ?? 'workflow_stage_not_verified';
+    const coordinator = getBedrockSkillCoordinator(world);
+    coordinator.recordOutcome(expectedTaskId,result.outcome === 'interrupted' ? 'interrupted' : 'failed',
+      {workflowId:state.workflowId,reason:state.reason,verifiedSteps:result.verifiedSteps??0});
+    coordinator.emit('workflow.stage_failed',{workflowId:state.workflowId,taskId:expectedTaskId,
+      outcome:result.outcome,reason:state.reason});
     return workflowSnapshotFor(state);
   }
 
+  const coordinator = getBedrockSkillCoordinator(world);
+  coordinator.recordOutcome(expectedTaskId,'verified',{workflowId:state.workflowId,
+    verifiedSteps:Number.isSafeInteger(result.verifiedSteps)?result.verifiedSteps:0});
+  coordinator.emit('workflow.stage_verified',{workflowId:state.workflowId,taskId:expectedTaskId,
+    verifiedSteps:Number.isSafeInteger(result.verifiedSteps)?result.verifiedSteps:0});
   state.verifiedStages.push({
     taskId: expectedTaskId,
     reason: result.reason ?? 'server_verified',
@@ -488,6 +515,10 @@ function tickBedrockSkillWorkflow(world, manifest, engine) {
   if (state.stageIndex + 1 >= workflow.taskIds.length) {
     state.status = 'completed';
     state.reason = 'all_workflow_stages_server_verified';
+    coordinator.publish('workflow.active',{workflowId:state.workflowId,status:'completed',
+      verifiedStages:state.verifiedStages.length},{dimension:world.dimension,ttlMs:120000,source:'bedrock_skill_workflow'});
+    coordinator.emit('workflow.completed',{workflowId:state.workflowId,
+      verifiedStages:state.verifiedStages.length});
     return workflowSnapshotFor(state);
   }
 
@@ -506,6 +537,10 @@ function tickBedrockSkillWorkflow(world, manifest, engine) {
     return workflowSnapshotFor(state);
   }
   state.stageIndex = nextIndex;
+  coordinator.publish('workflow.active',{workflowId:state.workflowId,status:'running',
+    stageIndex:nextIndex,taskId:nextTaskId,stageCount:workflow.taskIds.length},
+    {dimension:world.dimension,ttlMs:120000,source:'bedrock_skill_workflow'});
+  coordinator.emit('workflow.stage_started',{workflowId:state.workflowId,taskId:nextTaskId,stageIndex:nextIndex});
   state.seenRuns = new Set(Array.isArray(engine.recentRuns) ? engine.recentRuns : []);
   state.reason = 'next_workflow_stage_started';
   return workflowSnapshotFor(state);
@@ -588,6 +623,11 @@ function buildBedrockSkillEcosystem(world, manifest, engine = null) {
     edges,
     workflows,
     activeWorkflow: skillWorkflowSnapshot(world),
+    coordination: world?.skillCoordinator?.snapshot?.() ?? {
+      version: 'minepilot.bedrock-skill-coordinator.v1', generation: 0,
+      dimension: null, artifactCount: 0, artifacts: [], pendingEvents: 0, lease: null,
+      outcomes: {}, status: 'available_when_gameplay_agent_starts'
+    },
     policy: {
       oneGameplayMovementOwner: true,
       workflowsReuseExistingBedrockTasks: true,
@@ -598,6 +638,10 @@ function buildBedrockSkillEcosystem(world, manifest, engine = null) {
       unsupportedExecutorsRemainBlocked: true,
       crossDomainEdgesAreEvidenceDependencies: true,
       capabilitySolutionsArePlansNotExecutors: true,
+      sharedVersionedBlackboard: true,
+      idempotentSkillEvents: true,
+      priorityActionLeases: true,
+      oneActionLeasePerGameplayActor: true,
       arbitraryCodeExecution: false
     }
   };
