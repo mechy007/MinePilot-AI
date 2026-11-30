@@ -25,7 +25,9 @@ function makeWorld(items = [{ itemName: 'minecraft:oak_log', count: 1 }]) {
     { supported: true, id: 'sticks', networkId: 12, resultItem: 'minecraft:stick',
       resultCount: 4, ingredients: [{ name: 'minecraft:oak_planks', count: 2 }] },
     { supported: true, id: 'crafting_table', networkId: 13, resultItem: 'minecraft:crafting_table',
-      resultCount: 1, ingredients: [{ name: 'minecraft:oak_planks', count: 4 }] }
+      resultCount: 1, ingredients: [{ name: 'minecraft:oak_planks', count: 4 }] },
+    { supported: true, id: 'chest', networkId: 14, resultItem: 'minecraft:chest',
+      resultCount: 1, ingredients: [{ name: 'minecraft:oak_planks', count: 8 }] }
   ];
   const world = {
     closed: false, spawned: true, itemStackNetManager: true,
@@ -123,6 +125,45 @@ test('crafting workflow gathers a nearby verified log before planning the starte
   assert.equal(next.status, 'running');
   assert.equal(world.calls.length, 1);
   assert.equal(world.calls[0].args.resultItem, 'minecraft:oak_planks');
+});
+
+test('resource workflow gathers multiple logs when a recipe dependency needs them', () => {
+  const world = makeWorld([]);
+  let gatherCalls = 0;
+  world.findNearbyResourceTarget = () => ({ x: 8 + gatherCalls, y: 64, z: 8 });
+  world.startResourceGather = (skillId, position, confirmed) => {
+    gatherCalls++;
+    assert.equal(skillId, 'wood_gathering');
+    assert.equal(confirmed, true);
+    world.lastResourceGather = { status: 'awaiting_server_confirmation', inventoryVerified: false };
+    return { status: 'accepted' };
+  };
+  const started = startBedrockOdysseyCraftWorkflow(world, 'craft_chest', {}, { confirmed: true });
+  assert.equal(started.phase, 'gathering');
+  assert.equal(gatherCalls, 1);
+  const observed = world.inventoryLedger.playerInventory();
+  observed.items.push({ empty: false, slot: 1, itemName: 'minecraft:oak_log', count: 1 });
+  world.inventoryLedger.playerInventory = () => ({
+    ...observed, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 2, generation: 1, observedAt: world.clock()
+  });
+  world.lastResourceGather = { status: 'collected', inventoryVerified: true };
+  const secondGather = tickBedrockOdysseyCraftWorkflow(world);
+  assert.equal(secondGather.phase, 'gathering');
+  assert.equal(gatherCalls, 2);
+  assert.equal(world.calls.length, 0);
+
+  observed.items[0].count = 2;
+  world.inventoryLedger.playerInventory = () => ({
+    ...observed, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 3, generation: 1, observedAt: world.clock()
+  });
+  world.lastResourceGather = { status: 'collected', inventoryVerified: true };
+  const crafting = tickBedrockOdysseyCraftWorkflow(world);
+  assert.equal(crafting.phase, 'crafting');
+  assert.equal(world.calls.length, 1);
+  assert.equal(world.calls[0].args.resultItem, 'minecraft:oak_planks');
+  assert.equal(world.calls[0].args.timesCrafted, 2);
 });
 
 test('wood acquisition does not guess when no fresh nearby target is available', () => {
