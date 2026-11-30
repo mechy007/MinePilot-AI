@@ -1,0 +1,126 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  buildCraftPlan,
+  startBedrockOdysseyCraftWorkflow,
+  tickBedrockOdysseyCraftWorkflow,
+  cancelBedrockOdysseyCraftWorkflow,
+  snapshotBedrockOdysseyCraftWorkflow
+} = require('./bedrock-odyssey-craft-workflow.cjs');
+
+function makeWorld(items = [{ itemName: 'minecraft:oak_log', count: 1 }]) {
+  let now = 1000;
+  const inventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, generation: 1, revision: 1, observedAt: now,
+    items: items.map((item, index) => ({
+      empty: false, slot: index, itemName: item.itemName, count: item.count
+    }))
+  };
+  const recipes = [
+    { supported: true, id: 'oak_planks', networkId: 11, resultItem: 'minecraft:oak_planks',
+      resultCount: 4, ingredients: [{ name: 'minecraft:oak_log', count: 1 }] },
+    { supported: true, id: 'sticks', networkId: 12, resultItem: 'minecraft:stick',
+      resultCount: 4, ingredients: [{ name: 'minecraft:oak_planks', count: 2 }] },
+    { supported: true, id: 'crafting_table', networkId: 13, resultItem: 'minecraft:crafting_table',
+      resultCount: 1, ingredients: [{ name: 'minecraft:oak_planks', count: 4 }] }
+  ];
+  const world = {
+    closed: false, spawned: true, itemStackNetManager: true,
+    clock: () => now,
+    setNow(value) { now = value; },
+    inventoryLedger: { playerInventory: () => ({ ...inventory, observedAt: now }) },
+    recipeCatalog: { recipes },
+    calls: [],
+    startCraftRecipe(raw, args) {
+      this.calls.push({ raw: { ...raw }, args: { ...args } });
+      return { status: 'accepted' };
+    },
+    pendingCraft: null,
+    lastCraft: null
+  };
+  return world;
+}
+
+test('crafting-table workflow resolves log -> four planks -> crafting table in dependency order', () => {
+  const world = makeWorld();
+  const plan = buildCraftPlan('craft_crafting_table', world);
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.resultItem, 'minecraft:crafting_table');
+  assert.deepEqual(plan.steps.map(step => step.resultItem), [
+    'minecraft:oak_planks', 'minecraft:crafting_table'
+  ]);
+  assert.deepEqual(plan.steps.map(step => step.timesCrafted), [1, 1]);
+  assert.equal(plan.steps[0].outputExpected, 4);
+});
+
+test('stick workflow consumes two planks and produces four sticks', () => {
+  const world = makeWorld([{ itemName: 'minecraft:oak_planks', count: 2 }]);
+  const plan = buildCraftPlan('craft_sticks', world);
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.resultItem, 'minecraft:stick');
+  assert.equal(plan.steps.length, 1);
+  assert.equal(plan.steps[0].timesCrafted, 1);
+  assert.equal(plan.steps[0].outputExpected, 4);
+});
+
+test('crafting workflow refuses to invent missing raw resources', () => {
+  const world = makeWorld([]);
+  const plan = buildCraftPlan('craft_crafting_table', world);
+  assert.equal(plan.status, 'blocked');
+  assert.equal(plan.reason, 'no_supported_server_recipe_for_result_item');
+  assert.equal(plan.missingItem, 'minecraft:oak_log');
+});
+
+test('3x3 or otherwise unobserved recipes remain blocked instead of being guessed', () => {
+  const world = makeWorld([{ itemName: 'minecraft:oak_planks', count: 3 }]);
+  const plan = buildCraftPlan('craft_wooden_pickaxe', world);
+  assert.equal(plan.status, 'blocked');
+  assert.equal(plan.reason, 'no_supported_server_recipe_for_result_item');
+});
+
+test('workflow serializes craft transactions and advances only on ack plus inventory verification', () => {
+  const world = makeWorld();
+  const started = startBedrockOdysseyCraftWorkflow(world, 'odyssey_craft_crafting_table', {}, {
+    confirmed: true
+  });
+  assert.equal(started.status, 'running');
+  assert.equal(started.executable, true);
+  assert.equal(world.calls.length, 1);
+  assert.equal(world.calls[0].args.resultItem, 'minecraft:oak_planks');
+  const firstRequestId = world.calls[0].raw.requestId;
+
+  world.lastCraft = {
+    requestId: firstRequestId, status: 'ok',
+    serverAcknowledged: true, inventoryVerified: true
+  };
+  const second = tickBedrockOdysseyCraftWorkflow(world);
+  assert.equal(second.status, 'running');
+  assert.equal(second.stepIndex, 1);
+  assert.equal(world.calls.length, 2);
+  assert.equal(world.calls[1].args.resultItem, 'minecraft:crafting_table');
+
+  world.lastCraft = {
+    requestId: world.calls[1].raw.requestId, status: 'ok',
+    serverAcknowledged: true, inventoryVerified: true
+  };
+  const done = tickBedrockOdysseyCraftWorkflow(world);
+  assert.equal(done.status, 'completed');
+  assert.equal(done.stepIndex, 2);
+  assert.equal(snapshotBedrockOdysseyCraftWorkflow(world).reason,
+    'all_recipe_transactions_server_acknowledged_and_inventory_verified');
+});
+
+test('workflow requires confirmation and can be cancelled while awaiting a server result', () => {
+  const world = makeWorld();
+  const denied = startBedrockOdysseyCraftWorkflow(world, 'craft_crafting_table', {}, {});
+  assert.equal(denied.reason, 'confirmation_required');
+  const started = startBedrockOdysseyCraftWorkflow(world, 'craft_crafting_table', {}, {
+    confirmed: true
+  });
+  assert.equal(started.status, 'running');
+  assert.equal(cancelBedrockOdysseyCraftWorkflow(world, 'user_stop'), true);
+  assert.equal(snapshotBedrockOdysseyCraftWorkflow(world).status, 'cancelled');
+});
