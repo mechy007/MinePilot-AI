@@ -80,6 +80,7 @@ class BedrockGameplayBridge {
     this.receiptPath = options.receiptPath ?? null;
     this.manualInputPath = options.manualInputPath ?? null;
     this.lastManualInputRequestId = null;
+    this.pendingManualMovement = null;
     this.manualInputState = { active: false, status: 'idle', reason: 'no_manual_input', expiresAt: null };
     this.movement = options.movement ?? null;
     this.movementPresence = { state: 'idle', reason: 'not_started', attempts: 0, lastAttemptAt: null };
@@ -1251,7 +1252,9 @@ class BedrockGameplayBridge {
       this.layerOne?.onServerPosition(pos);
       const normalPosition = rawMode === 0 || modeName === 'normal';
       if (normalPosition) {
-        this.movement?.observeServerPosition?.(pos, this.clock());
+        const observedAt = this.clock();
+        this.movement?.observeServerPosition?.(pos, observedAt);
+        this.confirmPendingManualMovement(pos, observedAt);
       } else {
         // Reset and Teleport are authoritative re-anchors, not positive
         // acknowledgements of the preceding joystick input.
@@ -1496,6 +1499,50 @@ class BedrockGameplayBridge {
     if (this.closed || !this.terrainCheck) return 0;
     const result = this.checkTerrainReadiness();
     return result?.columnsRequested ?? 0;
+  }
+
+  confirmPendingManualMovement(position, observedAt = this.clock()) {
+    const pending = this.pendingManualMovement;
+    if (!pending || !finitePosition(position) || !Number.isFinite(observedAt) ||
+        observedAt <= pending.dispatchedAt || !finitePosition(pending.startPosition)) return false;
+    const displacement = Math.hypot(position.x - pending.startPosition.x,
+      position.y - pending.startPosition.y, position.z - pending.startPosition.z);
+    if (displacement <= 0.02) return false;
+    this.pendingManualMovement = null;
+    const actionTiming = this.actionTimeManager.complete(pending.requestId, {
+      status: 'ok', serverConfirmed: true, serverAckAt: observedAt, completedAt: observedAt
+    });
+    const receipt = this.lastReceipt?.requestId === pending.requestId ? this.lastReceipt : null;
+    if (receipt) {
+      const movement = this.movement?.snapshot?.() ?? null;
+      const updated = { ...receipt, status: 'ok', reason: 'authoritative_movement_observed',
+        executionStage: 'server_confirmed', serverConfirmation: 'authoritative_position_changed',
+        authoritativePosition: safePoint(position), movementTelemetry: movement,
+        ...(actionTiming ? { actionTiming } : {}) };
+      this.lastReceipt = updated;
+      if (this.receiptPath) { try { atomicJson(this.receiptPath, updated); } catch {} }
+    }
+    return true;
+  }
+
+  expirePendingManualMovement(now = this.clock()) {
+    const pending = this.pendingManualMovement;
+    if (!pending || !Number.isFinite(now) || now - pending.dispatchedAt < 5000) return false;
+    this.pendingManualMovement = null;
+    const actionTiming = this.actionTimeManager.complete(pending.requestId, {
+      status: 'unconfirmed', serverConfirmed: false, completedAt: now
+    });
+    const receipt = this.lastReceipt?.requestId === pending.requestId ? this.lastReceipt : null;
+    if (receipt) {
+      const updated = { ...receipt, status: 'unconfirmed',
+        reason: 'no_authoritative_position_change_observed',
+        executionStage: 'unconfirmed', serverConfirmation: 'not_observed_within_timeout',
+        movementTelemetry: this.movement?.snapshot?.() ?? null,
+        ...(actionTiming ? { actionTiming } : {}) };
+      this.lastReceipt = updated;
+      if (this.receiptPath) { try { atomicJson(this.receiptPath, updated); } catch {} }
+    }
+    return true;
   }
 
   snapshot() {
@@ -2854,6 +2901,7 @@ class BedrockGameplayBridge {
   poll() {
     if (this.closed) return;
     this.pollManualInput();
+    this.expirePendingManualMovement();
     if (!this.commandPath || !this.receiptPath) return;
     let data;
     try {
@@ -2878,8 +2926,19 @@ class BedrockGameplayBridge {
           openContainer: 'open_container', useItem: 'interact_with_block', attack: 'attack' }[command?.primitive] ?? command?.primitive)
       : command?.action;
     if (requestId) this.actionTimeManager.begin(requestId, timingAction);
+    const movementStartPosition = command?.action === 'manual_move' && finitePosition(this.position)
+      ? { ...this.position } : null;
     const result = this.execute(command);
-    if (requestId) this.actionTimeManager.markDispatched(requestId);
+    const dispatchedAt = this.clock();
+    if (requestId) this.actionTimeManager.markDispatched(requestId, dispatchedAt);
+    if (command?.action === 'manual_move' && requestId &&
+        (result.status === 'accepted' || result.status === 'ok')) {
+      this.pendingManualMovement = { requestId, dispatchedAt, startPosition: movementStartPosition };
+      const movementSnapshot = this.movement?.snapshot?.() ?? null;
+      if (movementSnapshot && Number.isFinite(movementSnapshot.lastServerAckAt) &&
+          movementSnapshot.lastServerAckAt > dispatchedAt &&
+          finitePosition(this.position)) this.confirmPendingManualMovement(this.position, movementSnapshot.lastServerAckAt);
+    }
     this.runtimeExtensions?.recordCommand?.(command, result);
     const completedPlacement = command?.action === 'odyssey_execute' && command?.primitive === 'placeBlock' &&
       this.lastBlockPlacement?.requestId === command?.requestId ? this.lastBlockPlacement : null;
@@ -2896,7 +2955,9 @@ class BedrockGameplayBridge {
         : command?.action === 'manual_move' ? 'movement_controls_applied'
         : result.status === 'running' || result.status === 'accepted' ? 'dispatched' : 'completed',
       ...(command?.action === 'manual_move' ? {
-        serverConfirmation: 'correction_only_if_prediction_differs'
+        executionStage: result.status === 'rejected' ? 'rejected' : 'dispatched',
+        serverConfirmation: 'awaiting_authoritative_position_change',
+        movementTelemetry: this.movement?.snapshot?.() ?? null
       } : {}),
       ...(completedPlacement ? { blockPlacement: completedPlacement } : {}),
       ...(command?.action === 'odyssey_execute' ? {
