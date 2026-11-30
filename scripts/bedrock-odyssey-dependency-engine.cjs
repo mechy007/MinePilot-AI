@@ -572,7 +572,7 @@ function startBedrockOdysseyDependencyWorkflow(world, skillId, args = {}, option
   return { ...initial,
     ...(plan.strategy === 'verified_single_skill_executor' && initial.status === 'running' &&
         state.initialExecutorStatus === 'accepted' &&
-        state.initialExecutorAwaitingServerConfirmation === true ? { status: 'accepted', workflowStatus: 'running' } : {}),
+        state.initialExecutorAwaitingServerConfirmation === true ? { status: 'accepted', workflowStatus: 'running', awaitingServerConfirmation: true } : {}),
     accepted: initial.status === 'running' || initial.status === 'completed', dependencyAware: true };
 }
 
