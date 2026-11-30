@@ -10,7 +10,6 @@ const ACTION_TARGETS = Object.freeze({
   eat_food: 3000, place_block: 3000, break_block: 3000,
   mine_block: 3000, attack: 500, drop_item: 1000
 });
-const TERMINAL = new Set(['ok', 'completed', 'rejected', 'blocked', 'failed', 'cancelled', 'interrupted']);
 
 function percentile(values, fraction) {
   if (!values.length) return null;
@@ -55,7 +54,7 @@ class BedrockActionTimeManager {
     const serverAckAt = Number.isFinite(outcome.serverAckAt) ? outcome.serverAckAt :
       outcome.serverConfirmed === true ? completedAt : null;
     const result = {
-      requestId, action: pending.action, status: TERMINAL.has(outcome.status) ? outcome.status : 'completed',
+      requestId, action: pending.action, status: typeof outcome.status === 'string' ? outcome.status.slice(0, 24) : 'completed',
       targetMs: pending.targetMs, localExecutionMs, elapsedMs,
       serverAckMs: serverAckAt == null ? null : Math.max(0, serverAckAt - dispatchAt),
       serverConfirmed: outcome.serverConfirmed === true,
