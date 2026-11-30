@@ -60,7 +60,7 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
   const up=typeAt(p.x,p.y+1,p.z);
   if(from==='water'&&up==='water'&&safe(p.x,p.y+1,p.z))out.push({position:{x:p.x,y:p.y+1,z:p.z},mode:'swim',verified:true});
   const down=typeAt(p.x,p.y-1,p.z);
-  if(from==='water'&&down==='water'&&safe(p.x,p.y-1,z))out.push({position:{x:p.x,y:p.y-1,z:p.z},mode:'swim',verified:true});
+  if(from==='water'&&down==='water'&&safe(p.x,p.y-1,p.z))out.push({position:{x:p.x,y:p.y-1,z:p.z},mode:'swim',verified:true});
   for(const dy of [1,-1]){
    const y=p.y+dy,to=typeAt(p.x,y,p.z);
    if(to&&safe(p.x,y,p.z)&&from==='climb'&&to==='climb')out.push({position:{x:p.x,y,z:p.z},mode:'climb',verified:true});
