@@ -197,7 +197,8 @@ export class LayerTwoPlanner {
     const heading = horizontal < 0.0001 ? null :
       ((Math.atan2(-dx, dz) * 180 / Math.PI) % 360 + 360) % 360;
     return status(goal, 'route_unverified', 'direct_route_needs_collision_data',
-      { distance: Math.round(distance * 100) / 100, heading: Math.round(heading * 100) / 100, nextPoint });
+      { distance: Math.round(distance * 100) / 100,
+        heading: heading === null ? null : Math.round(heading * 100) / 100, nextPoint });
   }
 
   snapshot(world: FollowWorld): {
