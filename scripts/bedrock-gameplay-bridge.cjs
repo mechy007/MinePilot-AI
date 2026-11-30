@@ -464,6 +464,7 @@ class BedrockGameplayBridge {
     this.inventoryLedger?.reset();
     this.survivalPlacement?.cancel?.('new_world_session');
     this.containerOpenExecutor?.cancel?.('new_world_session');
+    this.craftingTableSetup = null;
     this.gameplayTransactions?.cancel?.('new_world_session');
     this.containerSessions?.reset?.(this.dimension, 'new_world_session');
     this.selectedHotbarSlot = null;
@@ -1544,6 +1545,7 @@ class BedrockGameplayBridge {
       ...(this.terrain ? { terrain: this.terrain.snapshot() } : {}),
       ...(terrainCheck ? { terrainCheck } : {}),
       craftingRecipes: this.recipeCatalog?.snapshot?.(64) ?? null,
+      craftingTableSetup: this.craftingTableSetupSnapshot(),
       crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe.id,
         resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted,
         requestId: this.pendingCraft.requestId } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
@@ -2403,7 +2405,8 @@ class BedrockGameplayBridge {
         inventory.registryKnown !== true || inventory.unresolvedItemCount !== 0 || inventory.slotCount !== 36)
       return { status: 'blocked', accepted: false, reason: 'fresh_resolved_36_slot_inventory_required' };
     const table = inventory.items.find(item => item.itemName === 'minecraft:crafting_table' && item.count > 0);
-    if (!table) return { status: 'blocked', accepted: false, reason: 'crafted_crafting_table_not_in_inventory' };
+    if (!table || !Number.isInteger(table.slot) || table.slot < 0 || table.slot > 35)
+      return { status: 'blocked', accepted: false, reason: 'crafted_crafting_table_with_server_slot_required' };
     const hotbar = inventory.items.filter(item => Number.isInteger(item.slot) && item.slot >= 0 && item.slot <= 8);
     const heldTable = hotbar.find(item => item.itemName === 'minecraft:crafting_table' && item.count > 0);
     const emptySlot = hotbar.find(item => item.empty === true || item.count === 0);
