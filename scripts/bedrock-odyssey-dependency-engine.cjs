@@ -390,15 +390,19 @@ function planBedrockOdysseyDependencyWorkflow(world, skillId, args = {}) {
 }
 
 function timingActionForSkill(skillId) {
-  if (skillId === 'mine_wood_log' || skillId.startsWith('mine_')) return 'break_block';
-  if (skillId.startsWith('collect_')) return 'collect_item';
-  if (skillId.startsWith('craft_') || skillId.startsWith('make_') ||
-      skillId.startsWith('smelt_') || skillId.startsWith('cook_')) return 'craft_recipe';
-  if (skillId.startsWith('equip_')) return 'equip_item';
-  if (skillId.startsWith('kill_') || skillId.startsWith('attack_')) return 'attack';
-  if (skillId.startsWith('place_') || skillId.startsWith('build_')) return 'place_block';
+  const family = BY_ID.get(skillId)?.family;
+  if (family === 'mine' || skillId === 'mine_wood_log') return 'break_block';
+  if (family === 'collect') return 'collect_item';
+  if (['craft', 'make', 'smelt', 'cook'].includes(family)) return 'craft_recipe';
+  if (family === 'equip') return 'equip_item';
+  if (family === 'kill') return 'attack';
+  if (family === 'place' || family === 'plant') return 'place_block';
+  if (family === 'hoe' || family === 'breed' || family === 'shear') return 'interact_with_block';
+  if (family === 'deposit' || family === 'takeAndMove') return 'transfer_item';
   if (skillId.startsWith('eat_')) return 'eat_food';
   if (skillId.startsWith('open_')) return 'open_container';
+  // Multi-stage activities such as fishing remain unbudgeted as parent workflows;
+  // their primitive actions are measured individually by the shared bridge.
   return 'workflow';
 }
 function beginStepTiming(world, state, step) {
