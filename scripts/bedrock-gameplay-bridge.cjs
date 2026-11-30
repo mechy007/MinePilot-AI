@@ -2411,6 +2411,9 @@ class BedrockGameplayBridge {
   finishResourceGather(status, reason, inventoryDelta = []) {
     const pending = this.pendingResourceGather;
     if (!pending) return false;
+    // Every non-success terminal path must release the server-side destroy intent.
+    // abort() queues AbortDestroyBlock on the shared PlayerAuthInput tick stream.
+    if (status !== 'collected') this.blockBreaker?.abort?.(reason);
     this.pendingResourceGather = null;
     if (pending.timer) clearTimeout(pending.timer);
     this.lastResourceGather = {
@@ -2424,7 +2427,6 @@ class BedrockGameplayBridge {
 
   cancelResourceGather(reason = 'cancelled') {
     if (!this.pendingResourceGather) return false;
-    this.blockBreaker?.abort?.(reason);
     return this.finishResourceGather('stopped', reason);
   }
 
