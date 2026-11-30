@@ -44,7 +44,7 @@ The source API surface is mapped to MinePilot-owned contracts:
 | place_block | Guarded Bedrock block-placement path | Partial; single operator-only path, not survival placement |
 | item_use | Bedrock item-use transaction | Blocked pending host acknowledgement and postconditions |
 
-All 20 source primitive names have explicit MinePilot action contracts. Current read-only observation and bounded navigation paths reuse the authenticated Bedrock session. Mining and 2x2 crafting remain limited/experimental. Cooking, smelting, armor equipment, animal feeding, combat, generic placement and planting remain blocked without dedicated executors.
+All 20 source primitive names have explicit MinePilot action contracts. Current read-only observation and bounded navigation paths reuse the authenticated Bedrock session. Mining remains limited/experimental. Exact 2x2 crafting and exact 3x3 recipes behind a server-observed crafting-table window now use the same acknowledged Bedrock recipe transaction and inventory verifier. Table placement/opening have separate guarded executors; the dependency workflow does not yet automatically select/move a crafted table into the hotbar, choose a placement site, place it and open it as one uninterrupted goal.
 
 ## Safety and dispatch policy
 
@@ -71,7 +71,7 @@ They still depend on experimental mining/navigation and authoritative inventory 
 
 1. **Mining and gathering:** bounded target discovery over decoded loaded chunks, quantity missions, capacity checks, post-break inventory verification and cancellation/reselection.
 2. **Equipment:** armor/offhand moves, complete tool tier checks, durability planning and replacement reservations.
-3. **Crafting:** general recipe planning, ingredient reservation, crafting-table open/close lifecycle, 3x3 stack transactions and output verification.
+3. **Crafting:** exact-name 2x2 and 3x3 recipe transactions are supported when the live crafting-table session gate is satisfied. Remaining work: automatic table-item hotbar preparation, safe placement-site selection, place→open orchestration, recipe ingredient reservation, and end-to-end restart/recovery.
 4. **Furnace and cooking:** container lifecycle, fuel accounting, asynchronous smelting/cooking and exact output verification.
 5. **Item use and buckets:** one-shot request/acknowledgement handling, target/range checks and server-confirmed item/world/vitals changes.
 6. **Combat and Guardian:** fresh hostile classification, target ownership/range, weapon/shield choice, authoritative hit/defeat evidence, retreat and owner-rejoin policies.
@@ -95,3 +95,12 @@ A skill can move from registered/preview-only to executable only when all of the
 7. The skill passes live Android Minecraft Bedrock private-world acceptance tests.
 
 Until these gates pass, the app may show the skill and its compatibility report, but it must continue to label its gameplay action as blocked or preview-only.
+
+
+## Verified 3x3 crafting-table recipe gate
+
+The recipe catalogue now retains exact-name, single-output shaped recipes up to 3×3 and shapeless recipes up to nine ingredient entries. Each normalized recipe records its grid size and whether it requires a crafting table. The dispatcher refuses 3×3 recipes unless the same authenticated world has a fresh, nearby server-open window of crafting-table type and the terrain cache still identifies that exact position as a crafting table. Closing the server window, changing dimension, moving out of reach, or letting the block observation go stale closes the gate.
+
+Once the gate is satisfied, the existing Bedrock craft_recipe item-stack request path is reused. It still requires the server's item_stack_response acknowledgement and an authoritative inventory revision showing the exact output increase and ingredient decreases. A packet send or open-window event alone never marks a recipe complete.
+
+The existing survival placement and container-open executors provide individually verified primitives for placing and opening a table. The dependency scheduler does not yet autonomously perform the complete table preparation sequence (finding a safe support/air cell, ensuring the table is in a hotbar slot, placing it, opening it, then crafting). Therefore a wooden-pickaxe goal still stops safely until that verified session exists; this is an explicit remaining integration task, not a claimed end-to-end completion.
