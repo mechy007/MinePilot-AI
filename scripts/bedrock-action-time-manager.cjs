@@ -1,6 +1,7 @@
 'use strict';
 
 const DEFAULT_TARGET_MS = 3000;
+const COMPOSITE_ACTIONS = new Set(['native_skill_start', 'agent_start', 'learning_start', 'workflow']);
 const ACTION_TARGETS = Object.freeze({
   manual_move: 500, manual_stop: 500, stop_movement: 500,
   sprint: 500, jump: 500, look: 300, rotate: 300,
@@ -27,6 +28,7 @@ class BedrockActionTimeManager {
     this.lastByRequest = new Map();
   }
   targetFor(action) {
+    if (COMPOSITE_ACTIONS.has(action)) return null;
     return ACTION_TARGETS[action] ?? DEFAULT_TARGET_MS;
   }
   begin(requestId, action) {
@@ -58,8 +60,8 @@ class BedrockActionTimeManager {
       targetMs: pending.targetMs, localExecutionMs, elapsedMs,
       serverAckMs: serverAckAt == null ? null : Math.max(0, serverAckAt - dispatchAt),
       serverConfirmed: outcome.serverConfirmed === true,
-      withinTarget: elapsedMs <= pending.targetMs,
-      overTargetMs: Math.max(0, elapsedMs - pending.targetMs),
+      withinTarget: pending.targetMs == null ? null : elapsedMs <= pending.targetMs,
+      overTargetMs: pending.targetMs == null ? null : Math.max(0, elapsedMs - pending.targetMs),
       startedAt: pending.startedAt, completedAt
     };
     this.pending.delete(requestId);
@@ -75,8 +77,8 @@ class BedrockActionTimeManager {
       const entry = byAction[record.action] ??= { count: 0, withinTarget: 0, overTarget: 0,
         averageMs: 0, p95Ms: null, averageServerAckMs: null, serverConfirmed: 0, samples: [] };
       entry.count++;
-      if (record.withinTarget) entry.withinTarget++;
-      else entry.overTarget++;
+      if (record.withinTarget === true) entry.withinTarget++;
+      else if (record.withinTarget === false) entry.overTarget++;
       entry.averageMs += record.elapsedMs;
       entry.samples.push(record.elapsedMs);
       if (record.serverAckMs != null) {
@@ -101,12 +103,13 @@ class BedrockActionTimeManager {
         dispatched: item.dispatchedAt != null
       })),
       completedCount: this.records.length,
-      withinTargetCount: this.records.filter(item => item.withinTarget).length,
-      overTargetCount: this.records.filter(item => !item.withinTarget).length,
+      withinTargetCount: this.records.filter(item => item.withinTarget === true).length,
+      overTargetCount: this.records.filter(item => item.withinTarget === false).length,
+      unbudgetedCount: this.records.filter(item => item.withinTarget == null).length,
       byAction,
       recent: this.records.slice(-16).map(item => ({ ...item }))
     };
   }
 }
 
-module.exports = { BedrockActionTimeManager, ACTION_TARGETS, DEFAULT_TARGET_MS };
+module.exports = { BedrockActionTimeManager, ACTION_TARGETS, COMPOSITE_ACTIONS, DEFAULT_TARGET_MS };
