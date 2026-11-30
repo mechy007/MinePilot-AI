@@ -27,7 +27,10 @@ function makeWorld(items = [{ itemName: 'minecraft:oak_log', count: 1 }]) {
     { supported: true, id: 'crafting_table', networkId: 13, resultItem: 'minecraft:crafting_table',
       resultCount: 1, ingredients: [{ name: 'minecraft:oak_planks', count: 4 }] },
     { supported: true, id: 'chest', networkId: 14, resultItem: 'minecraft:chest',
-      resultCount: 1, ingredients: [{ name: 'minecraft:oak_planks', count: 8 }] }
+      resultCount: 1, ingredients: [{ name: 'minecraft:oak_planks', count: 8 }] },
+    { supported: true, id: 'wooden_pickaxe', networkId: 15, resultItem: 'minecraft:wooden_pickaxe',
+      resultCount: 1, gridSize: 3, requiresCraftingTable: true,
+      ingredients: [{ name: 'minecraft:oak_planks', count: 3 }, { name: 'minecraft:stick', count: 2 }] }
   ];
   const world = {
     closed: false, spawned: true, itemStackNetManager: true,
@@ -208,11 +211,19 @@ test('wood acquisition does not guess when no fresh nearby target is available',
   assert.equal(world.calls.length, 0);
 });
 
-test('3x3 or otherwise unobserved recipes remain blocked instead of being guessed', () => {
-  const world = makeWorld([{ itemName: 'minecraft:oak_planks', count: 3 }]);
-  const plan = buildCraftPlan('craft_wooden_pickaxe', world);
-  assert.equal(plan.status, 'blocked');
-  assert.equal(plan.reason, 'no_supported_server_recipe_for_result_item');
+test('3x3 recipe is retained but blocked until a server-observed crafting table is open', () => {
+  const world = makeWorld([
+    { itemName: 'minecraft:oak_planks', count: 3 },
+    { itemName: 'minecraft:stick', count: 2 }
+  ]);
+  const blocked = buildCraftPlan('craft_wooden_pickaxe', world);
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.reason, 'crafting_table_session_required');
+  world.hasOpenCraftingTable = () => true;
+  const ready = buildCraftPlan('craft_wooden_pickaxe', world);
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.resultItem, 'minecraft:wooden_pickaxe');
+  assert.equal(ready.steps[0].recipeId, 'wooden_pickaxe');
 });
 
 test('workflow serializes craft transactions and advances only on ack plus inventory verification', () => {
