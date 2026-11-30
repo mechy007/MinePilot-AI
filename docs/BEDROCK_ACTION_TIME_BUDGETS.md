@@ -26,3 +26,13 @@ The time manager retains bounded recent history and per-action count, within-tar
 ## Acceptance target
 
 At least 95% of basic actions should finish within their target in controlled stable-network tests. Report local dispatch and server acknowledgement distributions separately. Multi-step goals are not constrained to three seconds total; each constituent basic action is.
+
+## Cross-skill scheduler integration
+
+The ODYSSEY dependency scheduler uses the same bridge-owned time manager for each dispatched executable skill step, including single-skill requests routed through the scheduler. Skill families map to shared action categories (mine → break, collect → pickup, craft/make/smelt/cook → recipe, equip → equip, kill → attack, place/plant → placement, and inventory transfer → transfer).
+
+A step's timer starts at executor dispatch and remains pending while its asynchronous executor waits for authoritative Bedrock evidence. The scheduler closes the record only when the child executor reports a terminal result; successful timing records require the child's verified postcondition. Failed, blocked, cancelled, or interrupted steps close as unconfirmed. Repeated prerequisite units receive separate records rather than one inflated parent duration.
+
+Composite goals remain unbudgeted as parent tasks. For example, a wooden-pickaxe workflow can take longer than three seconds overall; its mining, crafting, equipment, placement, and interaction steps are measured independently. Any internal primitive that is not surfaced as a scheduler step must be measured by its own bridge transaction hook before it can be considered covered by this acceptance target.
+
+The scheduler snapshot exposes the active timing category and the last completed step timing. This is instrumentation only: it does not alter execution ordering, relax safety checks, or claim that a target was met without a completed measurement.
