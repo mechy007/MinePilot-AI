@@ -74,6 +74,56 @@ test('crafting workflow refuses to invent missing raw resources', () => {
   assert.equal(plan.missingItem, 'minecraft:oak_log');
 });
 
+test('crafting workflow gathers a nearby verified log before planning the starter recipe chain', () => {
+  const world = makeWorld([]);
+  let gatherCalls = 0;
+  world.findNearbyResourceTarget = resource => resource === 'wood'
+    ? { x: 8, y: 64, z: 8 } : null;
+  world.startResourceGather = (skillId, position, confirmed) => {
+    gatherCalls++;
+    assert.equal(skillId, 'wood_gathering');
+    assert.deepEqual(position, { x: 8, y: 64, z: 8 });
+    assert.equal(confirmed, true);
+    world.lastResourceGather = { status: 'awaiting_server_confirmation', inventoryVerified: false };
+    return { status: 'accepted' };
+  };
+  const started = startBedrockOdysseyCraftWorkflow(world, 'craft_crafting_table', {}, {
+    confirmed: true
+  });
+  assert.equal(started.status, 'running');
+  assert.equal(started.phase, 'gathering');
+  assert.equal(gatherCalls, 1);
+  assert.equal(world.calls.length, 0, 'crafting must wait for verified resource acquisition');
+
+  const inventory = world.inventoryLedger.playerInventory();
+  inventory.items.push({ empty: false, slot: 1, itemName: 'minecraft:oak_log', count: 1 });
+  world.inventoryLedger.playerInventory = () => ({
+    ...inventory, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 2, generation: 1, observedAt: world.clock()
+  });
+  world.lastResourceGather = {
+    status: 'collected', inventoryVerified: true,
+    reason: 'server_block_change_and_inventory_increase_observed'
+  };
+  const next = tickBedrockOdysseyCraftWorkflow(world);
+  assert.equal(next.phase, 'crafting');
+  assert.equal(next.status, 'running');
+  assert.equal(world.calls.length, 1);
+  assert.equal(world.calls[0].args.resultItem, 'minecraft:oak_planks');
+});
+
+test('wood acquisition does not guess when no fresh nearby target is available', () => {
+  const world = makeWorld([]);
+  world.findNearbyResourceTarget = () => null;
+  world.startResourceGather = () => { throw new Error('must not dispatch without a target'); };
+  const result = startBedrockOdysseyCraftWorkflow(world, 'craft_crafting_table', {}, {
+    confirmed: true
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'no_fresh_verified_wood_log_within_interaction_range');
+  assert.equal(world.calls.length, 0);
+});
+
 test('3x3 or otherwise unobserved recipes remain blocked instead of being guessed', () => {
   const world = makeWorld([{ itemName: 'minecraft:oak_planks', count: 3 }]);
   const plan = buildCraftPlan('craft_wooden_pickaxe', world);
