@@ -114,14 +114,20 @@ function buildCraftPlan(skillId, world, args = {}) {
     }
     return false;
   };
+  const craftingTableOpen = world.hasOpenCraftingTable?.() === true;
   const recipeFor = itemName => {
-    const matches = recipes.filter(recipe => recipe?.supported === true &&
+    const allMatches = recipes.filter(recipe => recipe?.supported === true &&
       recipe.resultItem === itemName &&
       Number.isInteger(recipe.resultCount) && recipe.resultCount > 0 &&
       Number.isInteger(recipe.networkId) && typeof recipe.id === 'string' &&
       Array.isArray(recipe.ingredients) && recipe.ingredients.length > 0 &&
       recipe.ingredients.every(ingredient => ITEM_ID.test(ingredient?.name) &&
         Number.isInteger(ingredient?.count) && ingredient.count > 0));
+    const tableMatches = allMatches.filter(recipe => recipe.requiresCraftingTable === true ||
+      recipe.gridSize > 2);
+    if (tableMatches.length && !craftingTableOpen) return { reason: 'crafting_table_session_required' };
+    const matches = allMatches.filter(recipe =>
+      (recipe.requiresCraftingTable !== true && !(recipe.gridSize > 2)) || craftingTableOpen);
     if (matches.length === 1) return { recipe: matches[0] };
     if (matches.length > 1) {
       const compatible = matches.filter(recipe => recipe.ingredients.every(canSupplyIngredient));
