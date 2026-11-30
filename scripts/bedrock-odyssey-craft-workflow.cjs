@@ -125,7 +125,8 @@ function buildCraftPlan(skillId, world, args = {}) {
         Number.isInteger(ingredient?.count) && ingredient.count > 0));
     const tableMatches = allMatches.filter(recipe => recipe.requiresCraftingTable === true ||
       recipe.gridSize > 2);
-    if (tableMatches.length && !craftingTableOpen) return { reason: 'crafting_table_session_required' };
+    if (allMatches.length > 0 && tableMatches.length === allMatches.length && !craftingTableOpen)
+      return { reason: 'crafting_table_session_required' };
     const matches = allMatches.filter(recipe =>
       (recipe.requiresCraftingTable !== true && !(recipe.gridSize > 2)) || craftingTableOpen);
     if (matches.length === 1) return { recipe: matches[0] };
