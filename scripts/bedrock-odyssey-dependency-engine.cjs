@@ -258,6 +258,10 @@ function snapshot(world) {
     dependenciesSkipped: state.dependenciesSkipped,
     goalCanComplete: state.goalCanComplete,
     goalBlocker: state.goalBlocker ?? null,
+    activeActionTiming: state.activeTimingRequestId ? {
+      requestId: state.activeTimingRequestId, action: state.activeTimingAction
+    } : null,
+    lastActionTiming: state.lastActionTiming ?? null,
     startedAt: state.startedAt,
     completedAt: state.completedAt,
     steps: state.steps.slice(0, MAX_GRAPH_NODES).map(step => ({
@@ -385,7 +389,47 @@ function planBedrockOdysseyDependencyWorkflow(world, skillId, args = {}) {
   };
 }
 
+function timingActionForSkill(skillId) {
+  if (skillId === 'mine_wood_log' || skillId.startsWith('mine_')) return 'break_block';
+  if (skillId.startsWith('collect_')) return 'collect_item';
+  if (skillId.startsWith('craft_') || skillId.startsWith('make_') ||
+      skillId.startsWith('smelt_') || skillId.startsWith('cook_')) return 'craft_recipe';
+  if (skillId.startsWith('equip_')) return 'equip_item';
+  if (skillId.startsWith('kill_') || skillId.startsWith('attack_')) return 'attack';
+  if (skillId.startsWith('place_') || skillId.startsWith('build_')) return 'place_block';
+  if (skillId.startsWith('eat_')) return 'eat_food';
+  if (skillId.startsWith('open_')) return 'open_container';
+  return 'workflow';
+}
+function beginStepTiming(world, state, step) {
+  const manager = world?.actionTimeManager;
+  if (!manager || typeof manager.begin !== 'function' ||
+      typeof manager.markDispatched !== 'function') return null;
+  const requestId = 'dep_' + randomUUID().replace(/-/g, '').slice(0, 32);
+  const action = timingActionForSkill(step.skillId);
+  manager.begin(requestId, action);
+  manager.markDispatched(requestId);
+  state.activeTimingRequestId = requestId;
+  state.activeTimingAction = action;
+  return requestId;
+}
+function completeStepTiming(world, state, outcome = {}) {
+  const requestId = state?.activeTimingRequestId;
+  if (!requestId) return null;
+  const result = world?.actionTimeManager?.complete?.(requestId, {
+    status: outcome.status ?? 'completed',
+    serverConfirmed: outcome.serverConfirmed === true,
+    completedAt: Number.isFinite(outcome.completedAt) ? outcome.completedAt : clockOf(world)
+  }) ?? null;
+  state.lastActionTiming = result;
+  state.activeTimingRequestId = null;
+  state.activeTimingAction = null;
+  return result;
+}
 function finish(world, state, status, reason) {
+  if (state.activeTimingRequestId) completeStepTiming(world, state, {
+    status, serverConfirmed: false, completedAt: clockOf(world)
+  });
   state.status = status;
   state.phase = status;
   state.reason = typeof reason === 'string' ? reason.slice(0, 120) : 'workflow_ended';
@@ -445,8 +489,10 @@ function dispatchNext(world, state) {
     step.attempts++;
     if (step.attempts > MAX_STEP_ATTEMPTS)
       return finish(world, state, 'failed', 'dependency_step_attempt_limit:' + step.skillId);
+    beginStepTiming(world, state, step);
     const result = startBedrockOdysseyExecution(world, step.skillId, step.args, { confirmed: true });
     if (result.status === 'completed' && result.verified === true) {
+      completeStepTiming(world, state, { status: 'completed', serverConfirmed: true });
       if (!isSatisfied(world, step.skillId, step.requiredCount, step.args))
         return finish(world, state, 'failed', 'executor_completed_without_required_dependency_output:' + step.skillId);
       step.status = 'completed';
@@ -465,6 +511,7 @@ function dispatchNext(world, state) {
       state.reason = 'running_dependency_step:' + step.skillId;
       return snapshot(world);
     }
+    completeStepTiming(world, state, { status: result.status ?? 'blocked', serverConfirmed: false });
     step.status = 'blocked';
     step.reason = result.reason ?? plan.reason ?? 'dependency_start_rejected';
     return finish(world, state, result.status === 'failed' ? 'failed' : 'blocked',
@@ -481,7 +528,7 @@ function startBedrockOdysseyDependencyWorkflow(world, skillId, args = {}, option
   const plan = planBedrockOdysseyDependencyWorkflow(world, skillId, args);
   if (plan.canStart !== true)
     return { ...plan, accepted: false };
-  if (plan.strategy === 'verified_single_skill_executor')
+  if (plan.strategy === 'verified_single_skill_executor' && !world.actionTimeManager)
     return startBedrockOdysseyExecution(world, normalizeId(skillId), args, { confirmed: true });
   if (plan.strategy === 'already_satisfied')
     return { status: 'completed', accepted: true, verified: true, skillId: normalizeId(skillId),
@@ -547,6 +594,10 @@ function tickBedrockOdysseyDependencyWorkflow(world) {
     return snapshot(world);
   }
   if (child.status === 'completed' && child.verified === true) {
+    completeStepTiming(world, state, {
+      status: 'completed', serverConfirmed: true,
+      completedAt: child.completedAt
+    });
     if (!isSatisfied(world, step.skillId, step.requiredCount, step.args)) {
       if (step.attempts < MAX_STEP_ATTEMPTS) {
         step.status = 'pending';
@@ -568,6 +619,10 @@ function tickBedrockOdysseyDependencyWorkflow(world) {
     return dispatchNext(world, state);
   }
   if (['failed', 'blocked', 'cancelled', 'interrupted', 'rejected'].includes(child.status)) {
+    completeStepTiming(world, state, {
+      status: child.status, serverConfirmed: false,
+      completedAt: child.completedAt
+    });
     step.status = child.status === 'rejected' ? 'blocked' : child.status;
     step.reason = child.reason ?? 'dependency_executor_terminal';
     return finish(world, state, child.status === 'interrupted' ? 'interrupted'
