@@ -1787,7 +1787,9 @@ class BedrockGameplayBridge {
         const executionPlan = planBedrockOdysseyExecution(this, skillId, args);
         return { ...compatibility, status: 'preview', canStart: executionPlan.canStart === true,
           executor: executionPlan.executor ?? null, executionPlan,
-          executable: executionPlan.canStart === true, dispatchAllowed: executionPlan.canStart === true };
+          // Preview is strictly non-mutating. canStart describes whether a later
+          // confirmed Run request would pass the current live preflight.
+          executable: false, dispatchAllowed: false };
       }
       return startBedrockNativeSkill(this, evaluateCapabilities(this), learningEngineFor(this),
         raw.skillId, { confirmed: raw.confirmed });

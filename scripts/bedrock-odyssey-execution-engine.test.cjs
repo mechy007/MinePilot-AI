@@ -13,7 +13,10 @@ const {
 function makeHotbar(now, itemName = 'minecraft:iron_pickaxe') {
   return {
     known: true, observedAt: now,
-    slots: [{ slot: 2, count: 1, itemName, networkId: 41 }]
+    slots: [
+      { slot: 2, count: 1, itemName, networkId: 41 },
+      { slot: 3, count: 1, itemName: 'minecraft:iron_axe', networkId: 42 }
+    ]
   };
 }
 function baseWorld() {
@@ -25,7 +28,7 @@ function baseWorld() {
     positionUsable: () => true,
     layerThree: { hotbarItems: () => makeHotbar(now) },
     hotbarSelectionSnapshot: () => ({ last: null }),
-    selectHotbarTool: () => ({ status: 'accepted', itemName: 'minecraft:iron_axe', selectedSlot: 2 }),
+    selectHotbarTool: () => ({ status: 'accepted', itemName: 'minecraft:iron_axe', selectedSlot: 3 }),
     terrain: {
       blockObservation: () => ({ fresh: true, name: 'minecraft:cobblestone' })
     },
@@ -76,7 +79,7 @@ test('hotbar equipment only completes after the matching server equipment observ
   assert.equal(started.status, 'accepted');
   assert.equal(started.awaitingServerConfirmation, true);
   assert.equal(tickBedrockOdysseyExecution(world).status, 'running');
-  last = { status: 'verified', itemName: 'minecraft:iron_axe', slot: 2 };
+  last = { status: 'verified', itemName: 'minecraft:iron_axe', slot: 3 };
   const completed = tickBedrockOdysseyExecution(world);
   assert.equal(completed.status, 'completed');
   assert.equal(completed.verified, true);

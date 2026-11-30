@@ -106,6 +106,6 @@ test('ODYSSEY execution rejects non-crafting families until their Bedrock execut
   });
   assert.equal(result.status, 'blocked');
   assert.equal(result.executable, false);
-  assert.equal(result.reason, 'skill_family_requires_a_non_crafting_executor');
+  assert.equal(result.reason, 'bedrock_executor_not_registered');
   bridge.stop();
 });
