@@ -2433,3 +2433,32 @@ test('action circuit-breaker rejection prevents command execution and writes a b
  bridge.stop();
  rmSync(directory,{recursive:true,force:true});
 });
+
+
+test('a command exception produces a failed receipt without terminating the IPC poll loop',()=>{
+ const directory=mkdtempSync(join(tmpdir(),'minepilot-command-exception-'));
+ const commandPath=join(directory,'command.json'),receiptPath=join(directory,'receipt.json');
+ const recorded=[];
+ const bridge=new BedrockGameplayBridge(new Client(),{
+  commandPath,receiptPath,
+  runtimeExtensions:{
+   beginAction:()=>({status:'pending'}),
+   recordCommand:(command,result)=>recorded.push(result),
+   recordSystem:()=>{}
+  }
+ });
+ bridge.execute=()=>{throw new TypeError('private adapter detail');};
+ writeFileSync(commandPath,JSON.stringify({
+  version:'minepilot.gameplay.v1',requestId:'exception-1',
+  action:'odyssey_execute',primitive:'placeBlock',args:{}
+ }));
+ assert.doesNotThrow(()=>bridge.poll());
+ const receipt=JSON.parse(readFileSync(receiptPath,'utf8'));
+ assert.equal(receipt.status,'failed');
+ assert.equal(receipt.reason,'command_exception');
+ assert.equal(receipt.errorName,undefined);
+ assert.equal(recorded.length,1);
+ assert.equal(recorded[0].status,'failed');
+ bridge.stop();
+ rmSync(directory,{recursive:true,force:true});
+});
