@@ -757,7 +757,7 @@ class BedrockGameplayBridge {
       this.respawnRecovery.resumeResult = null;
       this.respawnRecovery.error = null;
       this.lastRespawnState = null;
-      this.gameplayAgent?.stop('player_died');
+      this.gameplayAgent?.stop?.('player_died');
       this.spawned = false;
       this.movementPresence = { ...this.movementPresence, state: 'waiting', reason: 'player_died' };
       this.autonomy?.stop('player_died');
@@ -1328,7 +1328,7 @@ class BedrockGameplayBridge {
     this.gameplayTransactions?.cancel?.('dimension_changed');
     this.survivalPlacement?.cancel?.('dimension_changed');
     this.containerOpenExecutor?.cancel?.('dimension_changed');
-    this.gameplayAgent?.stop('dimension_changed');
+    this.gameplayAgent?.stop?.('dimension_changed');
     this.dimension = validDimension(packet?.dimension);
     this.containerSessions?.reset?.(this.dimension, 'dimension_changed');
     this.terrain?.reset(this.dimension);
@@ -1874,7 +1874,7 @@ class BedrockGameplayBridge {
     if (raw.action === 'agent_stop') {
       const learning = gameplaySkillManifest(this).learning;
       if (learning?.activeTask) return { status: 'rejected', reason: 'learning_task_owned_use_learning_stop' };
-      return this.gameplayAgent?.stop('user_stopped') ??
+      return this.gameplayAgent?.stop?.('user_stopped') ??
         {status:'rejected',reason:'gameplay_agent_unavailable'};
     }
     if (raw.action === 'agent_start') {
@@ -1950,7 +1950,7 @@ class BedrockGameplayBridge {
         ?? {status:'rejected',reason:'block_break_unavailable'};
     }
     if(raw.action === 'autonomy_stop') {
-      this.gameplayAgent?.stop('user_stopped');
+      this.gameplayAgent?.stop?.('user_stopped');
       this.autonomy?.stop('user_stopped');
       return {status:'ok',reason:'autonomy_stopped'};
     }
@@ -2104,7 +2104,7 @@ class BedrockGameplayBridge {
     }
     if (raw.action === 'stop_movement') {
       this.cancelPendingBlockPlacement('user_stop');
-      this.gameplayAgent?.stop('user_stop');
+      this.gameplayAgent?.stop?.('user_stop');
       this.layerOne?.stop();
       this.layerTwo?.cancel();
       this.layerThree?.cancel();
@@ -3287,7 +3287,7 @@ class BedrockGameplayBridge {
     if (this.controlWatch) this.clearInterval(this.controlWatch);
     this.watch = null;
     this.controlWatch = null;
-    this.gameplayAgent?.stop('session_closed');
+    this.gameplayAgent?.stop?.('session_closed');
     this.pendingHotbarSelection = null;
     this.stackRequests.close('bedrock_session_closed');
     this.selectedHotbarSlot = null;
