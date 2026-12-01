@@ -262,6 +262,7 @@ class BedrockGameplayBridge {
       telemetry.lastSummary = summary;
       telemetry.events.push({ at: telemetry.lastAt, direction: 'in', type: event, summary });
       if (telemetry.events.length > 64) telemetry.events.shift();
+      try { this.runtimeExtensions?.recordPacket?.('in', event, summary); } catch {}
       try {
         callback(payload);
       } catch (error) {
@@ -292,6 +293,7 @@ class BedrockGameplayBridge {
     if (typeof this.client.queue === 'function') {
       const original = this.client.queue;
       const telemetry = this.packetTelemetry;
+      const bridge = this;
       this.originalQueue = original;
       this.queueTelemetryWrapper = function (...args) {
         const type = typeof args[0] === 'string' ? args[0] : 'unknown';
@@ -318,7 +320,8 @@ class BedrockGameplayBridge {
         telemetry.events.push({ at: this.clock ? this.clock() : Date.now(),
           direction: 'out', type, summary });
         if (telemetry.events.length > 64) telemetry.events.shift();
-        try { return original.apply(this, args); }
+        try { bridge.runtimeExtensions?.recordPacket?.('out', type, summary); } catch {}
+        try { return original.apply(this, args);
         catch (error) {
           telemetry.sentErrors++;
           throw error;
@@ -1474,14 +1477,41 @@ class BedrockGameplayBridge {
       this.ensureMovementPresence(false);
       // Feed the same authenticated session into recovery and stuck detection.
       // Extension failures are isolated and must never interrupt Bedrock control.
-      try { this.runtimeExtensions?.observeBridge?.(this); }
-      catch { this.runtimeExtensions?.recordSystem?.('bridge_observation_error', { source: 'control_plane' }); }
+      let watchdogRecovered = false;
+      try {
+        const observation = this.runtimeExtensions?.observeBridge?.(this);
+        if (observation?.stuckRecovery?.stuck === true)
+          watchdogRecovered = this.handleMovementWatchdog(observation.stuckRecovery);
+      } catch { this.runtimeExtensions?.recordSystem?.('bridge_observation_error', { source: 'control_plane' }); }
       if (!this.gameplayAgent?.snapshot?.()?.active) this.intelligenceTick();
       if (this.addonNavigation) this.updateAddonNavigation();
-      this.controlTickStatus = { state: 'healthy', reason: 'control_tick_ok' };
+      this.controlTickStatus = watchdogRecovered
+        ? { state: 'degraded', reason: 'movement_watchdog_stopped_and_replanning' }
+        : { state: 'healthy', reason: 'control_tick_ok' };
     } catch {
       this.controlTickStatus = { state: 'error', reason: 'control_tick_failed' };
     }
+  }
+  handleMovementWatchdog(assessment = {}) {
+    if (this.closed || assessment.stuck !== true) return false;
+    const reason = 'movement_watchdog_stall';
+    const agent = this.gameplayAgent;
+    const agentActive = agent?.snapshot?.()?.active === true;
+    if (agentActive && typeof agent.noteFailure === 'function') {
+      // noteFailure blocks the failed waypoint, releases the gameplay lease,
+      // and either safely replans or stops if movement remains unconfirmed.
+      agent.noteFailure(reason);
+    } else {
+      this.movement?.releaseManual?.();
+      this.movement?.stop?.(reason);
+    }
+    try { this.runtimeExtensions?.markMovementRecovery?.(); } catch {}
+    try { this.requestMovementTerrainRecovery(); } catch {}
+    try { this.runtimeExtensions?.recordSystem?.('movement_watchdog', {
+      outcome: agentActive ? 'agent_failed_waypoint_and_replanning' : 'manual_controls_released',
+      reason
+    }); } catch {}
+    return true;
   }
   checkTerrainReadiness() {
     if (this.closed || !this.terrainCheck) return null;
@@ -1512,6 +1542,9 @@ class BedrockGameplayBridge {
     const actionTiming = this.actionTimeManager.complete(pending.requestId, {
       status: 'ok', serverConfirmed: true, serverAckAt: observedAt, completedAt: observedAt
     });
+    try { this.runtimeExtensions?.completeAction?.({ requestId: pending.requestId,
+      status: 'ok', serverAcknowledged: true, postconditionVerified: true,
+      serverAckAt: observedAt, postconditionVerifiedAt: observedAt, completedAt: observedAt }); } catch {}
     const receipt = this.lastReceipt?.requestId === pending.requestId ? this.lastReceipt : null;
     if (receipt) {
       const movement = this.movement?.snapshot?.() ?? null;
@@ -3019,6 +3052,8 @@ class BedrockGameplayBridge {
     if (requestId) this.actionTimeManager.begin(requestId, timingAction);
     const movementStartPosition = command?.action === 'manual_move' && finitePosition(this.position)
       ? { ...this.position } : null;
+    try { this.runtimeExtensions?.beginAction?.(command, this); }
+    catch { this.runtimeExtensions?.recordSystem?.('action_recovery', { reason: 'action_recovery_begin_failed' }); }
     const result = this.execute(command);
     const dispatchedAt = this.clock();
     if (requestId) this.actionTimeManager.markDispatched(requestId, dispatchedAt);
@@ -3160,6 +3195,7 @@ class BedrockGameplayBridge {
       serverAckAt: Number.isFinite(detail.serverAckAt) ? detail.serverAckAt : undefined,
       completedAt: detail.completedAt
     });
+    try { this.runtimeExtensions?.completeAction?.(detail); } catch {}
     const receipt = this.lastReceipt?.requestId === detail.requestId ? this.lastReceipt : null;
     if (receipt) {
       const updated = {
