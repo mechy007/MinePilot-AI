@@ -1499,20 +1499,26 @@ class BedrockGameplayBridge {
     const reason = 'movement_watchdog_stall';
     const agent = this.gameplayAgent;
     const agentActive = agent?.snapshot?.()?.active === true;
-    if (agentActive && typeof agent.noteFailure === 'function') {
+    const movementSnapshot = this.movement?.snapshot?.() ?? {};
+    const manualOwnsMovement = movementSnapshot.manualOverrideActive === true ||
+      movementSnapshot.active === true;
+    let outcome = 'manual_controls_released';
+    if (manualOwnsMovement) {
+      this.movement?.releaseManual?.();
+      this.movement?.stop?.(reason);
+      if (agentActive) agent.pauseForIntelligence?.('manual_override_preempted');
+    } else if (agentActive && typeof agent.noteFailure === 'function') {
       // noteFailure blocks the failed waypoint, releases the gameplay lease,
       // and either safely replans or stops if movement remains unconfirmed.
       agent.noteFailure(reason);
+      outcome = 'agent_failed_waypoint_and_replanning';
     } else {
       this.movement?.releaseManual?.();
       this.movement?.stop?.(reason);
     }
     try { this.runtimeExtensions?.markMovementRecovery?.(); } catch {}
     try { this.requestMovementTerrainRecovery(); } catch {}
-    try { this.runtimeExtensions?.recordSystem?.('movement_watchdog', {
-      outcome: agentActive ? 'agent_failed_waypoint_and_replanning' : 'manual_controls_released',
-      reason
-    }); } catch {}
+    try { this.runtimeExtensions?.recordSystem?.('movement_watchdog', { outcome, reason }); } catch {}
     return true;
   }
   checkTerrainReadiness() {
