@@ -172,3 +172,15 @@ test('action recovery bounds retry-key and circuit-breaker registries over long 
  assert.equal(snapshot.totalRetryAuthorizations,16);
  assert.equal(snapshot.maxTotalRetryAuthorizations,16);
 });
+
+test('full recovery capacity does not consume a half-open circuit-breaker probe',()=>{
+ let now=1000;const r=new ActionRecoveryCoordinator({clock:()=>now,failureThreshold:2,breakerCooldownMs:1000,maxPending:8});
+ for(let i=1;i<=2;i++){const id='probe_fail_'+i;r.begin({requestId:id,action:'probe_action'});r.markDispatched(id,'sent');r.fail(id,{reason:'timeout'});}
+ now+=1000;
+ for(let i=0;i<8;i++)r.begin({requestId:'capacity_'+i,action:'other_'+i});
+ assert.equal(r.begin({requestId:'probe_full',action:'probe_action'}).reason,'action_recovery_capacity_reached');
+ assert.equal(r.snapshot().breakers.find(x=>x.action==='probe_action').probeActive,false);
+ r.cancel('capacity_0');
+ assert.equal(r.begin({requestId:'probe_available',action:'probe_action'}).status,'pending');
+ assert.equal(r.snapshot().breakers.find(x=>x.action==='probe_action').probeActive,true);
+});
