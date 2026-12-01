@@ -445,3 +445,43 @@ test('verified swimming step requires observed water and retains the shared move
  assert.deepEqual(controller.controls,{x:0,z:1,jump:false,sprint:false,sneak:false});
  controller.stop('test_cleanup');
 });
+
+
+test('Bedrock ladder physics permits gravity-driven descent and sneak holds position',()=>{
+ const blocks=[
+  {id:0,name:'air',minStateId:0,maxStateId:0,friction:0.6,boundingBox:'empty'},
+  {id:1,name:'stone',minStateId:1,maxStateId:1,friction:0.6,boundingBox:'block'},
+  {id:2,name:'ladder',minStateId:2,maxStateId:2,friction:0.6,boundingBox:'empty'}
+ ];
+ const states=[
+  {name:'air',hash:100,states:{}},
+  {name:'stone',hash:101,states:{}},
+  {name:'ladder',hash:102,states:{}}
+ ];
+ const collision={blocks:{air:0,stone:1,ladder:2},shapes:{'0':[],'1':[[0,0,0,1,1,1]],'2':[]}};
+ const data=buildBedrockCollisionData({blocks,states,collision},3);
+ const ladder=blockAt(data.profilesByHash.get(102),0,0,0);
+ const air=blockAt(data.profilesByHash.get(100),0,0,0);
+ const world={getBlock(pos){
+  const x=Math.floor(pos.x),y=Math.floor(pos.y),z=Math.floor(pos.z);
+  return x===0&&z===0&&y===0?{...ladder,position:new Vec3(x,y,z)}:
+   {...air,position:new Vec3(x,y,z)};
+ }};
+ const simulate=(sneak)=>{
+  const entity={position:new Vec3(0,0.5,0),velocity:new Vec3(0,0,0),onGround:false,
+   isInWater:false,isInLava:false,isInWeb:false,isCollidedHorizontally:false,
+   isCollidedVertically:false,elytraFlying:false,attributes:{},effects:{},yaw:0,pitch:0};
+  const bot={registry:data.registry,entity,jumpTicks:0,jumpQueued:false,
+   fireworkRocketDuration:0,inventory:{slots:[]},abilities:{},
+   _bedrock:{physics:{isFlying:()=>false}}};
+  const state=new PlayerState(bot,{forward:false,back:false,left:false,right:false,
+   jump:false,sprint:false,sneak});
+  state.moveVector={x:0,z:0};
+  const physics=Physics(data.registry,world);
+  physics.simulatePlayer(state,world);
+  return state.pos.y;
+ };
+ const neutral=simulate(false),held=simulate(true);
+ assert.ok(neutral<0.5,'neutral ladder control should slide downward under gravity');
+ assert.equal(held,0.5,'sneak should hold position on an observed ladder');
+});
