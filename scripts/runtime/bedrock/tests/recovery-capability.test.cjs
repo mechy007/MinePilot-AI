@@ -1,6 +1,8 @@
 'use strict';
 const test=require('node:test');const assert=require('node:assert/strict');
 const {CapabilityRecoveryEngine}=require('../recovery/engine.cjs');
+const {ActionRecoveryCoordinator}=require('../recovery/action-coordinator.cjs');
+const {RuntimeRecorder}=require('../diagnostics/recorder.cjs');
 const {StuckRecovery}=require('../navigation/stuck-recovery.cjs');
 const {detectCompatibility,selectAdapter}=require('../compatibility/adapter-selector.cjs');
 const {WorldKnowledgeStore}=require('../world/knowledge-store.cjs');
@@ -55,4 +57,51 @@ test('task execution coordinator requires capabilities and server-observed outco
  const task={id:'test',steps:[{type:'wait_for_observation'}]};
  assert.equal((await c.execute(task)).status,'failed');
  verified=true;assert.equal((await c.execute(task)).status,'completed');
+});
+
+test('action recovery verifies server postconditions and never retries ambiguous dispatches',()=>{
+ let now=1000;const r=new ActionRecoveryCoordinator({clock:()=>now,timeoutMs:1000,maxRetries:1});
+ r.begin({requestId:'sent-action',action:'place_block',preconditionFingerprint:'world:1'});
+ r.markDispatched('sent-action','sent');now+=1001;r.expire();
+ assert.equal(r.find('sent-action').status,'uncertain');
+ assert.equal(r.retryDecision('sent-action',{delivery:'not_sent',preconditionsFresh:true,preconditionFingerprint:'world:1'}).allowed,false);
+});
+test('action recovery retries only proven not-sent requests with fresh unchanged preconditions',()=>{
+ let now=5000;const r=new ActionRecoveryCoordinator({clock:()=>now,maxRetries:1,cooldownMs:500});
+ r.begin({requestId:'busy-transfer',action:'inventory_transfer',preconditionFingerprint:'inventory:7:12'});
+ r.markDispatched('busy-transfer','not_sent');
+ const evidence={delivery:'not_sent',preconditionsFresh:true,preconditionFingerprint:'inventory:7:12'};
+ assert.equal(r.retryDecision('busy-transfer',evidence).allowed,true);
+ assert.equal(r.retryDecision('busy-transfer',evidence).reason,'safe_retry_budget_exhausted');
+ r.begin({requestId:'stale-transfer',action:'inventory_transfer',preconditionFingerprint:'inventory:7:12'});
+ r.markDispatched('stale-transfer','not_sent');
+ assert.equal(r.retryDecision('stale-transfer',{...evidence,preconditionsFresh:false}).reason,'fresh_matching_preconditions_required');
+});
+test('action recovery requires acknowledgement and verified postcondition',()=>{
+ let now=7000;const r=new ActionRecoveryCoordinator({clock:()=>now});
+ r.begin({requestId:'verified-place',action:'place_block'});r.markDispatched('verified-place','sent');
+ r.acknowledge('verified-place',true,now+10);
+ const result=r.verify('verified-place',{serverObserved:true,postconditionVerified:true,observedAt:now+20});
+ assert.equal(result.status,'verified');
+});
+test('stuck detection treats vertical ladder and swimming progress as movement',()=>{
+ let now=1000;const s=new StuckRecovery({clock:()=>now,windowMs:5000,threshold:4,minProgress:0.12});let result;
+ for(let i=0;i<4;i++){result=s.observe({position:{x:1,y:64+i*0.2,z:1},inputActive:true,at:now});now+=1000;}
+ assert.equal(result.stuck,false);assert.equal(result.reason,'progress_detected');
+});
+test('two-hour simulated runtime keeps packet and recovery telemetry bounded',()=>{
+ let now=1000;const recorder=new RuntimeRecorder({clock:()=>now,capacity:32,packetCapacity:16});
+ const recovery=new ActionRecoveryCoordinator({clock:()=>now,maxHistory:16});
+ const stuck=new StuckRecovery({clock:()=>now});
+ for(let tick=0;tick<72000;tick++){
+  now+=100;
+  recorder.recordPacket('out','player_auth_input',{tick,position:{x:tick/1000,y:64,z:0},xuid:'private'});
+  if(tick%1000===0){const id='soak_'+tick;recovery.begin({requestId:id,action:'manual_move',preconditionFingerprint:'soak'});recovery.markDispatched(id,'not_sent');}
+  stuck.observe({position:{x:0,y:64,z:0},inputActive:false,at:now});
+ }
+ assert.equal(recorder.packetSnapshot().length,16);
+ assert.equal(recorder.snapshot().length,0);
+ assert.equal(recovery.snapshot().recent.length,16);
+ assert.equal(stuck.snapshot().samples,0);
+ assert.equal(JSON.stringify(recorder.packetSnapshot()).includes('private'),false);
 });
