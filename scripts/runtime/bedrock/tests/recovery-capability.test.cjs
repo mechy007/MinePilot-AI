@@ -184,3 +184,15 @@ test('full recovery capacity does not consume a half-open circuit-breaker probe'
  assert.equal(r.begin({requestId:'probe_available',action:'probe_action'}).status,'pending');
  assert.equal(r.snapshot().breakers.find(x=>x.action==='probe_action').probeActive,true);
 });
+
+test('action recovery rejects a postcondition timestamp that predates server acknowledgement',()=>{
+ let now=8000;const r=new ActionRecoveryCoordinator({clock:()=>now});
+ r.begin({requestId:'out-of-order-evidence',action:'place_block'});
+ r.markDispatched('out-of-order-evidence','sent');
+ r.acknowledge('out-of-order-evidence',true,now+20);
+ const result=r.verify('out-of-order-evidence',{
+  serverObserved:true,postconditionVerified:true,observedAt:now+10
+ });
+ assert.equal(result.status,'uncertain');
+ assert.equal(result.reason,'authoritative_postcondition_evidence_missing');
+});
