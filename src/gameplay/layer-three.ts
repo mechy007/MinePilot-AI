@@ -263,6 +263,8 @@ export class LayerThreePlanner {
     known: boolean; observedAt: number | null;
     slots: Array<{ slot: number; itemName: string; count: number; networkId: number; empty: boolean }>;
   } {
+    const known = this.inventoryKnown && this.hotbarKnown && this.registry.size > 0;
+    if (!known) return { known: false, observedAt: this.hotbarSeenAt, slots: [] };
     const slots = Array.from({ length: 9 }, (_, slot) => {
       const item = this.hotbar.get(slot);
       if (!item) return { slot, itemName: '', count: 0, networkId: 0, empty: true };
@@ -272,8 +274,7 @@ export class LayerThreePlanner {
         : null;
     }).filter((item): item is { slot: number; itemName: string; count: number; networkId: number; empty: boolean } =>
       item !== null);
-    return { known: this.inventoryKnown && this.hotbarKnown && this.registry.size > 0,
-      observedAt: this.hotbarSeenAt, slots };
+    return { known: true, observedAt: this.hotbarSeenAt, slots };
   }
 
   /** Sanitized, server-observed item counts for higher-layer survival/build plans. */
