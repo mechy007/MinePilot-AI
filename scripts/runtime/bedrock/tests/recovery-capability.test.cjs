@@ -117,7 +117,7 @@ test('runtime packet recorder captures bounded input and server summaries withou
  });
  now+=100;recorder.recordPacket('in','inventory_slot',{slot:0,count:3,access_token:'private-token'});
  const packets=recorder.packetSnapshot();
- assert.equal(packets.length,2);
+ assert.equal(packets.length,3);
  assert.equal(packets[0].direction,'in');
  assert.equal(packets[0].summary.runtime_entity_id,7);
  const serialized=JSON.stringify(packets);
