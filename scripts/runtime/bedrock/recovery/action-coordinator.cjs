@@ -114,7 +114,7 @@ class ActionRecoveryCoordinator {
     state.lastAt = now;
     this.retryState.set(key, state);
     return { allowed: true, reason: 'known_not_sent_and_preconditions_unchanged',
-      attempt: state.count + 1, maxRetries: this.maxRetries };
+      attempt: state.count, maxRetries: this.maxRetries };
   }
 
   cancel(requestId, reason = 'session_or_owner_cancelled') {
