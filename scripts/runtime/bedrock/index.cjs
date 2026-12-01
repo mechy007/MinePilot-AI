@@ -64,7 +64,8 @@ function createRuntimeExtensions(options={}) {
   lastCorrectionCount=correctionCount;
   lastStuckAssessment=stuckRecovery.observe({
    at:clock(),position:bridge.position??movement.predictedPosition,
-   inputActive:movement.active===true,serverCorrected,teleport:false
+   inputActive:movement.active===true || (Number.isFinite(movement.lastNonNeutralAt) &&
+    now>=movement.lastNonNeutralAt && now-movement.lastNonNeutralAt<=500),serverCorrected,teleport:false
   });
   return {capabilities:lastCapabilityAssessment,stuckRecovery:lastStuckAssessment,worldAwareness:lastWorldAwareness};
  }
@@ -75,8 +76,8 @@ function createRuntimeExtensions(options={}) {
   const position=bridge?.position;
   const fingerprint=JSON.stringify({
    dimension:Number.isInteger(bridge?.dimension)?bridge.dimension:null,
-   inventoryGeneration:Number.isInteger(inventory.generation)?inventory.generation:null,
-   inventoryRevision:Number.isInteger(inventory.revision)?inventory.revision:null,
+   generation:Number.isInteger(inventory.generation)?inventory.generation:null,
+   revision:Number.isInteger(inventory.revision)?inventory.revision:null,
    position:position&&['x','y','z'].every(k=>Number.isFinite(position[k]))
     ?[position.x,position.y,position.z].map(v=>Math.round(v*10)/10):null
   });
