@@ -219,7 +219,7 @@ class BedrockGameplayBridge {
       if (payload && typeof payload === 'object') {
         for (const key of ['state', 'mode', 'dimension', 'x', 'y', 'z', 'time',
           'current_tick', 'tick', 'sub_chunk_count', 'highest_subchunk_count', 'sub_chunk_limit',
-          'runtime_entity_id', 'entity_runtime_id', 'runtime_id', 'player_unique_id',
+          'runtime_entity_id', 'entity_runtime_id', 'runtime_id',
           'player_position', 'position', 'rotation', 'velocity', 'delta', 'yaw', 'pitch',
           'movement_authority', 'on_ground', 'teleport', 'window_id', 'container_id',
           'slot', 'selected_slot', 'select_slot', 'count', 'network_id', 'block_id',
