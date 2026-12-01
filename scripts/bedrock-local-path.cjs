@@ -85,7 +85,7 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
  };
  let result=null,lastFailure=null;
  for(const endpoint of endpointCandidates){
-  const attempt=searchVoxelAStar({start:s,goal:new GoalBlock(endpoint.x,endpoint.y,endpoint.z),isStandable:safe,getNeighbors:neighbors,
+  result=searchVoxelAStar({start:s,goal:new GoalBlock(endpoint.x,endpoint.y,endpoint.z),isStandable:safe,getNeighbors:neighbors,
   canTraverse:(from,to,edge)=>{
    const a=typeAt(from.x,from.y,from.z),b=typeAt(to.x,to.y,to.z),mode=edge?.mode;
    const dx=Math.abs(to.x-from.x),dy=Math.abs(to.y-from.y),dz=Math.abs(to.z-from.z);
