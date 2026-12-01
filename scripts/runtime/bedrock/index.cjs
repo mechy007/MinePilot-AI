@@ -41,6 +41,7 @@ function createRuntimeExtensions(options={}) {
  let lastWorldAwareness=null,lastWorldAwarenessAt=0;
  function observeBridge(bridge) {
   if(closed||!bridge)return null;
+  actionRecovery.expire();
   const movement=bridge.movement?.snapshot?.()??{};
   const movementCapability=bridge.movement?.capability?.(bridge)??'unavailable';
   const terrain=bridge.terrain?.snapshot?.()??{};
