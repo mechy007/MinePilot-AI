@@ -2529,21 +2529,22 @@ class BedrockGameplayBridge {
     this.craftingTableSetup.displacedSlot = displaced.slot;
     this.craftingTableSetup.displacementInventorySlot = inventorySpace.slot;
     const displacementId = requestId + '-free-slot';
-    const moved = this.startCraftingTableTransfer(displaced.slot, inventorySpace.slot, displacementId, inventory);
+    const moved = this.startCraftingTableTransfer(displaced.slot, inventorySpace.slot, displacementId, inventory, displaced.count);
     if (moved.status !== 'accepted') return this.failCraftingTableSetup(moved.reason ?? 'hotbar_displacement_transfer_failed');
     this.craftingTableSetup.displacementRequestId = displacementId;
     this.craftingTableSetup.phase = 'awaiting_hotbar_displacement';
     return { status: 'accepted', accepted: true, reason: 'moving_non_selected_hotbar_item_to_free_slot', awaitingServerConfirmation: true };
   }
-  startCraftingTableTransfer(sourceSlot, destinationSlot, requestId, knownInventory = null) {
+  startCraftingTableTransfer(sourceSlot, destinationSlot, requestId, knownInventory = null, count = 1) {
     const inventory = knownInventory ?? this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
     if (!inventory?.known || !inventory.fresh || !inventory.fullSnapshotFresh ||
         inventory.registryKnown !== true || inventory.unresolvedItemCount !== 0 || inventory.slotCount !== 36 ||
         !Number.isInteger(sourceSlot) || !Number.isInteger(destinationSlot) ||
-        sourceSlot < 0 || sourceSlot > 35 || destinationSlot < 0 || destinationSlot > 35)
+        sourceSlot < 0 || sourceSlot > 35 || destinationSlot < 0 || destinationSlot > 35 ||
+        !Number.isInteger(count) || count < 1 || count > 127)
       return { status: 'blocked', reason: 'fresh_resolved_player_inventory_required_for_hotbar_transfer' };
     const address = slot => ({ window_id: inventory.windowId, container: { ...inventory.container }, slot });
-    return this.gameplayTransactions.startTransfer(requestId, address(sourceSlot), address(destinationSlot), 1, true);
+    return this.gameplayTransactions.startTransfer(requestId, address(sourceSlot), address(destinationSlot), count, true);
   }
   moveCraftingTableToHotbar(inventory, sourceSlot, destinationSlot, requestId) {
     const moved = this.startCraftingTableTransfer(sourceSlot, destinationSlot, requestId, inventory);
@@ -2693,7 +2694,8 @@ class BedrockGameplayBridge {
           placement.serverBlockVerified === true && placement.serverInventoryVerified === true &&
           this.terrain.blockName(this.dimension, state.position.x, state.position.y, state.position.z) === state.itemName) {
         return this.prepareCraftingTableOpen();
-      } else if (placement?.requestId === state.placementRequestId && placement.status !== 'ok')
+      } else if (placement?.requestId === state.placementRequestId && placement.status !== 'ok' &&
+          !this.survivalPlacement.snapshot().pending)
         return this.failCraftingTableSetup(placement.reason ?? 'crafting_table_placement_not_verified');
       return this.craftingTableSetupSnapshot();
     }
@@ -2715,7 +2717,8 @@ class BedrockGameplayBridge {
         state.reason = 'crafting_table_placed_and_server_window_open_verified';
         state.completedAt = this.clock(); return this.craftingTableSetupSnapshot();
       }
-      if (opened?.requestId === state.openRequestId && opened.status !== 'ok')
+      if (opened?.requestId === state.openRequestId && opened.status !== 'ok' &&
+          !this.containerOpenExecutor.snapshot().pending)
         return this.failCraftingTableSetup(opened.reason ?? 'crafting_table_open_not_verified');
     }
     return this.craftingTableSetupSnapshot();
