@@ -105,3 +105,21 @@ test('two-hour simulated runtime keeps packet and recovery telemetry bounded',()
  assert.equal(stuck.snapshot().samples,0);
  assert.equal(JSON.stringify(recorder.packetSnapshot()).includes('private'),false);
 });
+
+test('runtime packet recorder captures bounded input and server summaries without identities',()=>{
+ let now=1000;const recorder=new RuntimeRecorder({clock:()=>now,packetCapacity:2});
+ recorder.recordPacket('out','player_auth_input',{
+  position:{x:1,y:64,z:2},input_data:['up','jump'],tick:42,xuid:'private-xuid'
+ });
+ now+=100;recorder.recordPacket('in','move_player',{
+  position:{x:1.2,y:64,z:2},runtime_entity_id:7,gamertag:'private-name'
+ });
+ now+=100;recorder.recordPacket('in','inventory_slot',{slot:0,count:3,access_token:'private-token'});
+ const packets=recorder.packetSnapshot();
+ assert.equal(packets.length,2);
+ assert.equal(packets[0].direction,'in');
+ assert.equal(packets[0].summary.runtime_entity_id,7);
+ const serialized=JSON.stringify(packets);
+ for(const secret of ['private-xuid','private-name','private-token','access_token'])
+  assert.equal(serialized.includes(secret),false);
+});
