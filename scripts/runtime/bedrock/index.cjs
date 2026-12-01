@@ -89,8 +89,12 @@ function createRuntimeExtensions(options={}) {
  function recordActionDispatch(command,result) {
   const id=command?.requestId;
   if(typeof id!=='string')return null;
-  const delivery=result?.notDispatched===true?'not_sent':
-   result?.serverDispatchAttempted===true?'sent':'unknown';
+  // A synchronous preflight block/rejection is known not to have reached
+  // the Bedrock packet writer. Anything else stays unknown unless the bridge
+  // has explicit evidence that the server dispatch was attempted.
+  const delivery=result?.notDispatched===true ||
+   (['blocked','rejected'].includes(result?.status)&&result?.serverDispatchAttempted!==true)
+    ?'not_sent':result?.serverDispatchAttempted===true?'sent':'unknown';
   return actionRecovery.markDispatched(id,delivery);
  }
  function completeAction(detail) {
