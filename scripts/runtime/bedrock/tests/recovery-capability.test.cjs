@@ -3,6 +3,7 @@ const test=require('node:test');const assert=require('node:assert/strict');
 const {CapabilityRecoveryEngine}=require('../recovery/engine.cjs');
 const {ActionRecoveryCoordinator}=require('../recovery/action-coordinator.cjs');
 const {RuntimeRecorder}=require('../diagnostics/recorder.cjs');
+const {createRuntimeExtensions}=require('../index.cjs');
 const {StuckRecovery}=require('../navigation/stuck-recovery.cjs');
 const {detectCompatibility,selectAdapter}=require('../compatibility/adapter-selector.cjs');
 const {WorldKnowledgeStore}=require('../world/knowledge-store.cjs');
@@ -122,4 +123,22 @@ test('runtime packet recorder captures bounded input and server summaries withou
  const serialized=JSON.stringify(packets);
  for(const secret of ['private-xuid','private-name','private-token','access_token'])
   assert.equal(serialized.includes(secret),false);
+});
+
+test('live runtime extension correlates a bridge command with server-confirmed completion',()=>{
+ let now=9000;const runtime=createRuntimeExtensions({clock:()=>now});
+ const bridge={dimension:0,position:{x:1,y:64,z:2},
+  inventoryLedger:{playerInventory:()=>({generation:2,revision:4})}};
+ const command={requestId:'runtime-place-1',action:'odyssey_execute',primitive:'placeBlock'};
+ assert.equal(runtime.beginAction(command,bridge).status,'pending');
+ runtime.recordCommand(command,{status:'accepted',reason:'queued'});
+ now+=100;
+ runtime.completeAction({requestId:command.requestId,status:'ok',
+  serverAcknowledged:true,postconditionVerified:true,serverAckAt:now-10,
+  postconditionVerifiedAt:now,completedAt:now});
+ const snapshot=runtime.snapshot();
+ assert.equal(snapshot.actionRecovery.pending.length,0);
+ assert.equal(snapshot.actionRecovery.recent.at(-1).status,'verified');
+ assert.equal(snapshot.actionRecovery.recent.at(-1).reason,'server_observed_postcondition_verified');
+ runtime.close();
 });
