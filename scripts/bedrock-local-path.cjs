@@ -102,7 +102,7 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
   },
   cost:(from,to,edge)=>estimateStepCost({mode:['climb_attach','climb_detach'].includes(edge?.mode)?'climb':edge?.mode,verified:edge?.verified===true}),
   horizontalRadius:radius,verticalRadius,maxExpanded:options.maxExpanded??768,maxPath:options.maxPathLength??96});
-  if(result.status==='preview')break;
+  if(result.status==='preview'&&result.path.length>=2)break;
   lastFailure=result;
  }
  if(!result||result.status!=='preview')return fail(lastFailure?.reason??'no_verified_endpoint_route',lastFailure?.expanded??0);
