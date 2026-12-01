@@ -2729,7 +2729,9 @@ class BedrockGameplayBridge {
   }
   cancelCraftingTableSetup(reason = 'cancelled') {
     if (!this.craftingTableSetup || this.craftingTableSetup.status !== 'running') return false;
-    if (this.gameplayTransactions?.snapshot?.()?.pending?.requestId === this.craftingTableSetup.transferRequestId)
+    const pendingTransferId = this.gameplayTransactions?.snapshot?.()?.pending?.requestId;
+    if (pendingTransferId && [this.craftingTableSetup.transferRequestId,
+      this.craftingTableSetup.displacementRequestId].includes(pendingTransferId))
       this.gameplayTransactions.cancel(reason);
     if (this.survivalPlacement?.snapshot?.()?.pending?.requestId === this.craftingTableSetup.placementRequestId)
       this.survivalPlacement.cancel(reason);
