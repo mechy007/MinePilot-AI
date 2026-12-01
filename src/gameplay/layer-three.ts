@@ -261,12 +261,17 @@ export class LayerThreePlanner {
   /** Sanitized slot-level hotbar view; only populated after a full player inventory snapshot. */
   hotbarItems(): {
     known: boolean; observedAt: number | null;
-    slots: Array<{ slot: number; itemName: string; count: number; networkId: number }>;
+    slots: Array<{ slot: number; itemName: string; count: number; networkId: number; empty: boolean }>;
   } {
-    const slots = Array.from(this.hotbar.entries()).flatMap(([slot, item]) => {
+    const slots = Array.from({ length: 9 }, (_, slot) => {
+      const item = this.hotbar.get(slot);
+      if (!item) return { slot, itemName: '', count: 0, networkId: 0, empty: true };
       const itemName = this.registry.get(item.networkId);
-      return itemName ? [{ slot, itemName, count: item.count, networkId: item.networkId }] : [];
-    }).sort((a, b) => a.slot - b.slot);
+      return itemName
+        ? { slot, itemName, count: item.count, networkId: item.networkId, empty: false }
+        : null;
+    }).filter((item): item is { slot: number; itemName: string; count: number; networkId: number; empty: boolean } =>
+      item !== null);
     return { known: this.inventoryKnown && this.hotbarKnown && this.registry.size > 0,
       observedAt: this.hotbarSeenAt, slots };
   }
