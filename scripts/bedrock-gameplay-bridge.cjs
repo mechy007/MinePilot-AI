@@ -2590,8 +2590,12 @@ class BedrockGameplayBridge {
       return { status: 'rejected', reason: 'fresh_hotbar_inventory_required' };
     if (this.pendingHotbarSelection && this.clock() - this.pendingHotbarSelection.requestedAt <= 5000)
       return { status: 'rejected', reason: 'hotbar_selection_pending' };
-    const candidate = inventory.slots.find(item => item?.slot === slot);
-    if (!candidate || (candidate.empty !== true && candidate.count !== 0) ||
+    // A fresh full hotbar snapshot is dense on the wire. A slot omitted from
+    // this sparse mirror is therefore empty, including after a server slot
+    // update removes the last item from a previously populated slot.
+    const candidate = inventory.slots.find(item => item?.slot === slot) ??
+      { slot, empty: true, count: 0, networkId: 0 };
+    if ((candidate.empty !== true && candidate.count !== 0) ||
         (Number.isInteger(candidate.networkId) && candidate.networkId !== 0))
       return { status: 'rejected', reason: 'server_observed_empty_hotbar_slot_required' };
     if (this.selectedHotbarSlot === slot && this.lastEquipmentNetworkId === 0 &&
@@ -2632,14 +2636,19 @@ class BedrockGameplayBridge {
         this.lastEquipmentNetworkId === selected.networkId && selected.count > 0)
       return this.startCraftingTableOpen();
     const candidate = hotbar.slots.find(item => item?.count > 0 && typeof item.itemName === 'string') ??
-      hotbar.slots.find(item => item?.empty === true || item?.count === 0);
-    if (!candidate) return this.failCraftingTableSetup('server_observed_hotbar_slot_required_to_open_table');
-    const result = candidate.count > 0
-      ? this.selectHotbarItem(candidate.itemName) : this.selectHotbarSlot(candidate.slot);
+      hotbar.slots.find(item => item?.empty === true || item?.count === 0) ??
+      Array.from({ length: 9 }, (_, slot) => slot).find(slot =>
+        !hotbar.slots.some(item => item?.slot === slot));
+    if (candidate == null) return this.failCraftingTableSetup('server_observed_hotbar_slot_required_to_open_table');
+    const candidateSlot = typeof candidate === 'number' ? candidate : candidate.slot;
+    const candidateCount = typeof candidate === 'number' ? 0 : candidate.count;
+    const candidateItemName = typeof candidate === 'number' ? '' : candidate.itemName;
+    const result = candidateCount > 0
+      ? this.selectHotbarItem(candidateItemName) : this.selectHotbarSlot(candidateSlot);
     if (result.status === 'ok') return this.startCraftingTableOpen();
     if (result.status !== 'accepted') return this.failCraftingTableSetup(result.reason ?? 'open_hand_selection_failed');
-    state.expectedOpenHandSlot = candidate.slot;
-    state.expectedOpenHandNetworkId = candidate.count > 0 ? candidate.networkId : 0;
+    state.expectedOpenHandSlot = candidateSlot;
+    state.expectedOpenHandNetworkId = candidateCount > 0 ? candidate.networkId : 0;
     state.phase = 'awaiting_open_hand_selection';
     return this.craftingTableSetupSnapshot();
   }
