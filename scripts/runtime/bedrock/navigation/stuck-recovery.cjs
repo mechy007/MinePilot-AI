@@ -6,7 +6,7 @@ class StuckRecovery {
   if(!p||!['x','y','z'].every(k=>Number.isFinite(p[k]))||sample.inputActive!==true||sample.serverCorrected===true||sample.teleport===true){this.reset();return {stuck:false,reason:'sample_not_eligible'};}
   this.samples.push({at:now,x:p.x,y:p.y,z:p.z});this.samples=this.samples.filter(s=>now-s.at<=this.windowMs).slice(-this.threshold*2);
   if(this.samples.length<this.threshold)return {stuck:false,reason:'insufficient_samples',samples:this.samples.length};
-  const first=this.samples[0],last=this.samples[this.samples.length-1],progress=Math.hypot(last.x-first.x,last.z-first.z);
+  const first=this.samples[0],last=this.samples[this.samples.length-1],progress=Math.hypot(last.x-first.x,last.y-first.y,last.z-first.z);
   if(progress>=this.minProgress)return {stuck:false,reason:'progress_detected',progress};
   return {stuck:true,reason:'movement_input_without_server_progress',progress,suggestedRecovery:'stop_reorient_repath',executable:false};
  }
