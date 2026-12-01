@@ -11,6 +11,9 @@ class ActionRecoveryCoordinator {
     this.timeoutMs = Math.max(500, Math.min(120000, options.timeoutMs ?? 12000));
     this.maxRetries = Math.max(0, Math.min(3, options.maxRetries ?? 1));
     this.cooldownMs = Math.max(250, Math.min(30000, options.cooldownMs ?? 1500));
+    this.failureThreshold = Math.max(2, Math.min(8, options.failureThreshold ?? 3));
+    this.breakerCooldownMs = Math.max(1000, Math.min(120000, options.breakerCooldownMs ?? 15000));
+    this.breakers = new Map();
     this.pending = new Map();
     this.history = [];
     this.retryState = new Map();
@@ -24,6 +27,14 @@ class ActionRecoveryCoordinator {
     if (this.pending.has(requestId) || this.history.some(item => item.requestId === requestId))
       return { status: 'rejected', reason: 'duplicate_action_recovery_request' };
     this.expire();
+    const breaker = this.breakers.get(input.action);
+    if (breaker && breaker.failures >= this.failureThreshold) {
+      if (now < breaker.openUntil)
+        return { status: 'blocked', reason: 'action_circuit_breaker_open', retryAfterMs: breaker.openUntil - now };
+      if (breaker.probeActive)
+        return { status: 'blocked', reason: 'action_circuit_breaker_probe_in_progress' };
+      breaker.probeActive = true;
+    }
     if (this.pending.size >= this.maxPending)
       return { status: 'blocked', reason: 'action_recovery_capacity_reached' };
     const now = this.clock();
@@ -141,6 +152,18 @@ class ActionRecoveryCoordinator {
 
   finish(record) {
     this.pending.delete(record.requestId);
+    const breaker = this.breakers.get(record.action);
+    if (record.status === 'verified') {
+      this.breakers.delete(record.action);
+    } else if (record.status === 'uncertain') {
+      const next = breaker ?? { failures: 0, openUntil: 0, probeActive: false };
+      next.failures++;
+      next.probeActive = false;
+      if (next.failures >= this.failureThreshold) next.openUntil = this.clock() + this.breakerCooldownMs;
+      this.breakers.set(record.action, next);
+    } else if (breaker?.probeActive) {
+      breaker.probeActive = false;
+    }
     this.history.push({ ...record, completedAt: this.clock() });
     if (this.history.length > this.maxHistory) this.history.shift();
   }
@@ -161,11 +184,12 @@ class ActionRecoveryCoordinator {
     return { pending: [...this.pending.values()].map(record => this.view(record)),
       recent: this.history.slice(-24).map(record => this.view(record)),
       maxPending: this.maxPending, maxRetries: this.maxRetries,
-      retryKeys: this.retryState.size };
+      retryKeys: this.retryState.size, breakers: [...this.breakers.entries()].map(([action,state])=>({action,...state})) };
   }
   clear(reason = 'session_closed') {
     for (const record of [...this.pending.values()]) this.cancel(record.requestId, reason);
     this.retryState.clear();
+    this.breakers.clear();
   }
 }
 
