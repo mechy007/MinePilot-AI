@@ -103,3 +103,12 @@ test('temporarily blocked waypoints are excluded from route expansion',()=>{
  assert.equal(r.status,'route_found');
  assert.ok(!r.path.some(p=>Math.floor(p.x)===1&&Math.floor(p.y-1.62)===64&&Math.floor(p.z)===0));
 });
+
+
+test('an obstructed long-horizon waypoint falls back to a nearby verified endpoint and detours',()=>{
+ const t=world({blocked:new Set([cell(7,64,0),cell(7,65,0)])});
+ const r=planLocalRoute(t,0,pos(0,0),pos(7,0));
+ assert.equal(r.status,'route_found',r.reason);
+ assert.ok(r.path.length>7,'route should detour around the blocked waypoint');
+ assert.equal(r.path.some(p=>Math.floor(p.x)===7&&Math.floor(p.z)===0),false);
+});
