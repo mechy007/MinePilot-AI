@@ -1775,6 +1775,11 @@ class BedrockGameplayBridge {
           args.count ?? 1, raw.confirmed === true
         ) ?? { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
       }
+      if (raw.primitive === 'dropItem') {
+        return this.gameplayTransactions?.startDrop?.(
+          raw.requestId, args.sourceAddress, args.count ?? 1, raw.confirmed === true
+        ) ?? { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      }
       if (raw.primitive === 'consumeFood') {
         return this.gameplayTransactions?.startConsumeFood?.(
           raw.requestId, args.sourceAddress, raw.confirmed === true
@@ -2993,7 +2998,8 @@ class BedrockGameplayBridge {
     const timingAction = command?.action === 'odyssey_execute'
       ? ({ placeBlock: 'place_block', breakBlock: 'break_block', craftRecipe: 'craft_recipe',
           openContainer: 'open_container', useItem: 'interact_with_block',
-          equipItem: 'equip_item', attack: 'attack' }[command?.primitive] ?? command?.primitive)
+          equipItem: 'equip_item', dropItem: 'drop_item', transferItems: 'inventory_transfer',
+          consumeFood: 'eat_food', attack: 'attack' }[command?.primitive] ?? command?.primitive)
       : command?.action;
     if (requestId) this.actionTimeManager.begin(requestId, timingAction);
     const movementStartPosition = command?.action === 'manual_move' && finitePosition(this.position)
@@ -3100,7 +3106,8 @@ class BedrockGameplayBridge {
           : completion.kind === 'consume_food' ? 'inventory_and_hunger_verified'
             : completion.kind === 'equip_item' ? 'equipment_slots_verified'
               : completion.kind === 'transfer' ? 'source_and_destination_inventory_verified'
-                : completion.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
+                : completion.kind === 'drop_item' ? 'drop_inventory_decrement_verified'
+                  : completion.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
         diagnostics: {
           ...(receipt.diagnostics ?? {}),
           serverAckAt: Number.isFinite(completion.serverAckAt) ? completion.serverAckAt : null,
@@ -3150,7 +3157,8 @@ class BedrockGameplayBridge {
           : detail.kind === 'consume_food' ? 'inventory_and_hunger_verified'
             : detail.kind === 'equip_item' ? 'equipment_slots_verified'
               : detail.kind === 'transfer' ? 'source_and_destination_inventory_verified'
-                : detail.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
+                : detail.kind === 'drop_item' ? 'drop_inventory_decrement_verified'
+                  : detail.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
         diagnostics: {
           ...(receipt.diagnostics ?? {}),
           serverAckAt: Number.isFinite(detail.serverAckAt) ? detail.serverAckAt : null,

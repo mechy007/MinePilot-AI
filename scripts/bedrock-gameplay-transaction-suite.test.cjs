@@ -5,7 +5,7 @@ const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
 const { BedrockStackRequestManager } = require('./bedrock-stack-request-manager.cjs');
-const { BedrockGameplayTransactionSuite, planContainerTransfer, planEquipmentChange } =
+const { BedrockGameplayTransactionSuite, planContainerTransfer, planDropItem, planEquipmentChange } =
   require('./bedrock-gameplay-transaction-suite.cjs');
 
 class Client extends EventEmitter {
@@ -110,6 +110,57 @@ test('container transfer refuses stale or closed server window ownership', () =>
   assert.equal(result.status, 'blocked');
   assert.equal(result.reason, 'server_open_container_session_required');
   assert.equal(client.sent.length, 0);
+  manager.close();
+  suite.close();
+});
+
+test('drop planner requires a resolved fresh player slot and builds a non-random Bedrock drop request', () => {
+  const ledger = new BedrockInventoryLedger({ clock: () => 1000 });
+  const player = { container_id: 'hotbar_and_inventory' };
+  ledger.observeItemRegistry({ itemstates: [{ runtime_id: 5, name: 'minecraft:oak_log' }] });
+  const slots = Array.from({ length: 36 }, () => empty());
+  slots[4] = item(5, 7, 41);
+  ledger.observeContent(full(0, player, slots));
+  const plan = planDropItem(ledger,
+    { window_id: 0, container: player, slot: 4 }, 3);
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.executable, false);
+  assert.equal(plan.itemName, 'minecraft:oak_log');
+  assert.equal(plan.action.type_id, 'drop');
+  assert.equal(plan.action.count, 3);
+  assert.equal(plan.action.randomly, false);
+  assert.equal(plan.action.source.stack_id, 41);
+  assert.equal(plan.sourceAfter.count, 4);
+});
+
+test('drop requires explicit confirmation and completes only after response plus exact server slot decrement', async () => {
+  const client = new Client();
+  const ledger = new BedrockInventoryLedger({ clock: () => 1000 });
+  const player = { container_id: 'hotbar_and_inventory' };
+  ledger.observeItemRegistry({ itemstates: [{ runtime_id: 5, name: 'minecraft:oak_log' }] });
+  const before = Array.from({ length: 36 }, () => empty());
+  before[4] = item(5, 7, 41);
+  ledger.observeContent(full(0, player, before));
+  const manager = new BedrockStackRequestManager(client, { isEnabled: () => true });
+  const suite = new BedrockGameplayTransactionSuite({ ledger, stackRequests: manager, clock: () => 1000 });
+  const address = { window_id: 0, container: player, slot: 4 };
+  assert.equal(suite.startDrop('drop-unconfirmed', address, 3, false).reason, 'confirmation_required');
+  const result = suite.startDrop('drop-1', address, 3, true);
+  assert.equal(result.status, 'accepted');
+  assert.equal(client.sent[0].payload.requests[0].actions[0].type_id, 'drop');
+  assert.equal(client.sent[0].payload.requests[0].actions[0].count, 3);
+  responseFor(client);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(suite.snapshot().last.status, 'awaiting_server_confirmation');
+  const after = [...before];
+  after[4] = item(5, 4, 42);
+  ledger.observeContent(full(0, player, after));
+  assert.equal(suite.observeInventory(), true);
+  assert.equal(suite.snapshot().last.status, 'ok');
+  assert.equal(suite.snapshot().last.kind, 'drop_item');
+  assert.equal(suite.snapshot().last.serverAcknowledged, true);
+  assert.equal(suite.snapshot().last.postconditionVerified, true);
   manager.close();
   suite.close();
 });

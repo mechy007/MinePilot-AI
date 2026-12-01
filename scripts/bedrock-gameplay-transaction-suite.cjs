@@ -82,6 +82,65 @@ function planContainerTransfer(ledger, sourceAddress, destinationAddress, count 
   };
 }
 
+function planDropItem(ledger, sourceAddress, count = 1, options = {}) {
+  if (!ledger || typeof ledger.getSlot !== 'function' ||
+      typeof ledger.playerInventory !== 'function' || typeof ledger.containerSnapshot !== 'function')
+    return { status: 'blocked', reason: 'inventory_ledger_unavailable', executable: false };
+  if (!validAddress(sourceAddress))
+    return { status: 'rejected', reason: 'invalid_inventory_slot_address', executable: false };
+  if (!Number.isInteger(count) || count < 1 || count > 255)
+    return { status: 'rejected', reason: 'invalid_drop_count', executable: false };
+
+  const maxAgeMs = options.maxAgeMs ?? 10000;
+  const inventory = ledger.playerInventory({ maxAgeMs });
+  if (!inventory.known || inventory.fresh !== true || inventory.fullSnapshotFresh !== true ||
+      inventory.registryKnown !== true || inventory.unresolvedItemCount !== 0 ||
+      inventory.slotCount !== 36 || inventory.container?.container_id !== 'hotbar_and_inventory')
+    return { status: 'blocked', reason: 'fresh_resolved_36_slot_inventory_required', executable: false };
+
+  const source = slotSnapshot(ledger, sourceAddress, { maxAgeMs });
+  if (source.status !== 'ready') return { ...source, executable: false };
+  if (source.slot.windowId !== inventory.windowId ||
+      source.slot.container.container_id !== inventory.container.container_id ||
+      source.slot.slot < 0 || source.slot.slot > 35)
+    return { status: 'rejected', reason: 'drop_source_must_be_player_inventory', executable: false };
+  if (source.slot.generation !== inventory.generation)
+    return { status: 'blocked', reason: 'inventory_generation_changed', executable: false };
+  if (source.slot.item.empty || source.slot.item.count < count)
+    return { status: 'blocked', reason: 'drop_source_stack_insufficient', executable: false };
+
+  const snapshot = ledger.containerSnapshot({
+    window_id: inventory.windowId, container: inventory.container
+  }, { maxAgeMs });
+  const itemName = snapshot.slots?.[source.slot.slot]?.itemName;
+  if (!snapshot.known || snapshot.fresh !== true || snapshot.unresolvedItemCount !== 0 ||
+      typeof itemName !== 'string' || !/^minecraft:[a-z0-9_./-]{1,80}$/.test(itemName))
+    return { status: 'blocked', reason: 'resolved_drop_item_required', executable: false };
+
+  return {
+    status: 'ready', reason: 'fresh_server_observed_drop_plan',
+    executable: false, execution: 'awaiting_stack_response_and_inventory_postcondition',
+    action: {
+      type_id: 'drop', count, randomly: false,
+      source: { slot_type: { ...source.slot.container }, slot: source.slot.slot,
+        stack_id: source.slot.item.stackId }
+    },
+    itemName, count,
+    sourceAddress: { ...sourceAddress, container: { ...sourceAddress.container } },
+    sourceBefore: {
+      networkId: source.slot.item.networkId, count: source.slot.item.count,
+      metadata: source.slot.item.metadata, blockRuntimeId: source.slot.item.blockRuntimeId,
+      slotRevision: source.slot.slotRevision
+    },
+    sourceAfter: count === source.slot.item.count
+      ? { empty: true, networkId: 0, count: 0 }
+      : { empty: false, networkId: source.slot.item.networkId,
+          count: source.slot.item.count - count, metadata: source.slot.item.metadata,
+          blockRuntimeId: source.slot.item.blockRuntimeId },
+    generation: source.slot.generation
+  };
+}
+
 function matchesExpected(actual, expected) {
   if (!actual?.known || actual.fresh !== true || actual.fullSnapshotFresh !== true ||
       !Number.isInteger(actual.slotRevision)) return false;
@@ -259,6 +318,17 @@ class BedrockGameplayTransactionSuite {
     return this.dispatch(requestId, 'equip_item', plan, [plan.action], options);
   }
 
+  startDrop(requestId, sourceAddress, count = 1, confirmed = false, options = {}) {
+    if (this.closed) return { status: 'rejected', reason: 'gameplay_transaction_suite_closed' };
+    if (confirmed !== true) return { status: 'rejected', reason: 'confirmation_required' };
+    if (this.pending) return { status: 'rejected', reason: 'gameplay_inventory_transaction_busy' };
+    if (!this.stackRequests?.snapshot?.().enabled)
+      return { status: 'blocked', reason: 'server_authoritative_inventory_not_negotiated' };
+    const plan = planDropItem(this.ledger, sourceAddress, count, options);
+    if (plan.status !== 'ready') return plan;
+    return this.dispatch(requestId, 'drop_item', plan, [plan.action], options);
+  }
+
   startConsumeFood(requestId, sourceAddress, confirmed = false) {
     if (this.closed) return { status: 'rejected', reason: 'gameplay_transaction_suite_closed' };
     if (confirmed !== true) return { status: 'rejected', reason: 'confirmation_required' };
@@ -326,7 +396,8 @@ class BedrockGameplayTransactionSuite {
         leaseToken = currentLease.token;
       } else {
         leaseOwner = kind === 'consume_food' ? 'food_use'
-          : kind === 'equip_item' ? 'equipment' : 'inventory_transfer';
+          : kind === 'equip_item' ? 'equipment'
+            : kind === 'drop_item' ? 'inventory_drop' : 'inventory_transfer';
         const lease = this.coordinator.acquireActionLease(leaseOwner, {
           priority: kind === 'consume_food' ? 'safety' : 'navigation',
           actionId: requestId, ttlMs: Math.min(15000, this.timeoutMs + 1000)
@@ -466,6 +537,11 @@ class BedrockGameplayTransactionSuite {
       const destination = this.ledger.getSlot(pending.plan.destinationAddress, { maxAgeMs: 10000 });
       complete = sourceMatches && matchesExpected(destination, pending.plan.destinationAfter) &&
         destination.slotRevision > pending.plan.destinationBefore.slotRevision;
+    } else if (pending.kind === 'drop_item') {
+      // The matching ItemStackResponse is only a protocol acknowledgement.
+      // Completion also requires a fresh server slot revision with the exact
+      // expected decrement; a timeout is never retried because a drop is not idempotent.
+      complete = sourceMatches;
     } else if (pending.kind === 'consume_food') {
       const hungerObservation = this.getHunger();
       const hungerAfter = typeof hungerObservation === 'number'
@@ -574,6 +650,6 @@ class BedrockGameplayTransactionSuite {
 }
 
 module.exports = {
-  BedrockGameplayTransactionSuite, planContainerTransfer, planEquipmentChange, FOOD_ITEMS,
+  BedrockGameplayTransactionSuite, planContainerTransfer, planDropItem, planEquipmentChange, FOOD_ITEMS,
   matchesExpected, validAddress
 };
