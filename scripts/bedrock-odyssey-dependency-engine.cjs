@@ -140,8 +140,9 @@ function sumMatching(counts, pattern) {
   return total;
 }
 function resultItemForSkill(skillId, args = {}) {
-  if (typeof args.resultItem === 'string' && ITEM_ID.test(args.resultItem))
-    return args.resultItem;
+  const requestedItem = typeof args.resultItem === 'string'
+    ? args.resultItem.trim().toLowerCase() : '';
+  if (ITEM_ID.test(requestedItem)) return requestedItem;
   if (skillId === 'craft_wooden_planks') return null;
   if (SKILL_OUTPUTS[skillId]) return SKILL_OUTPUTS[skillId];
   const skill = BY_ID.get(skillId);
