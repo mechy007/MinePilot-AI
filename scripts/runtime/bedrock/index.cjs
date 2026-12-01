@@ -139,7 +139,11 @@ function createRuntimeExtensions(options={}) {
   planObtain:(bridge,item,count)=>obtain.preview(bridge,item,count),
   planGoap:(initial,goal,actions,limits)=>planGoap(initial,goal,actions,limits),
   searchGridAStar,searchVoxelAStar,planTerrainRoute,observePacket,
-  recordCommand:(command,result)=>recorder.recordCommand(command,result),
+  recordCommand:(command,result)=>{
+   recorder.recordCommand(command,result);
+   recordActionDispatch(command,result);
+  },
+  recordPacket:(direction,type,summary)=>recorder.recordPacket(direction,type,summary),
   recordSystem:(event,details)=>recorder.recordSystem(event,details),
   sourceCatalog,
   snapshot:()=>({
