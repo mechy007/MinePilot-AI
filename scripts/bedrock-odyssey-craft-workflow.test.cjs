@@ -269,3 +269,20 @@ test('workflow requires confirmation and can be cancelled while awaiting a serve
   assert.equal(cancelBedrockOdysseyCraftWorkflow(world, 'user_stop'), true);
   assert.equal(snapshotBedrockOdysseyCraftWorkflow(world).status, 'cancelled');
 });
+
+
+test('craft planning reserves existing planks before resolving later stick ingredients',()=>{
+ const world=makeWorld([
+  {itemName:'minecraft:crafting_table',count:1},
+  {itemName:'minecraft:oak_planks',count:3},
+  {itemName:'minecraft:oak_log',count:1}
+ ]);
+ world.hasOpenCraftingTable=()=>true;
+ const plan=buildCraftPlan('craft_wooden_pickaxe',world);
+ assert.equal(plan.status,'ready');
+ assert.deepEqual(plan.steps.map(step=>step.resultItem),[
+  'minecraft:oak_planks','minecraft:stick','minecraft:wooden_pickaxe'
+ ]);
+ assert.equal(plan.steps[0].outputExpected,4);
+ assert.equal(plan.steps[1].outputExpected,4);
+});
