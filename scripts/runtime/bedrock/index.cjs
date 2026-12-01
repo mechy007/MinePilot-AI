@@ -81,8 +81,9 @@ function createRuntimeExtensions(options={}) {
    position:position&&['x','y','z'].every(k=>Number.isFinite(position[k]))
     ?[position.x,position.y,position.z].map(v=>Math.round(v*10)/10):null
   });
-  return actionRecovery.begin({requestId:command.requestId,action:command.action,
-   preconditionFingerprint:fingerprint});
+  const action=command.action==='odyssey_execute'&&typeof command.primitive==='string'
+   ?command.action+':'+command.primitive:command.action;
+  return actionRecovery.begin({requestId:command.requestId,action,preconditionFingerprint:fingerprint});
  }
  function recordActionDispatch(command,result) {
   const id=command?.requestId;
