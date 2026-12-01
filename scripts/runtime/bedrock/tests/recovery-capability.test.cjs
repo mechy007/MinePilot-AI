@@ -118,8 +118,8 @@ test('runtime packet recorder captures bounded input and server summaries withou
  now+=100;recorder.recordPacket('in','inventory_slot',{slot:0,count:3,access_token:'private-token'});
  const packets=recorder.packetSnapshot();
  assert.equal(packets.length,3);
- assert.equal(packets[0].direction,'in');
- assert.equal(packets[0].summary.runtime_entity_id,7);
+ assert.equal(packets.some(packet=>packet.direction==='in'&&packet.type==='move_player'&&
+  packet.summary.runtime_entity_id===7),true);
  const serialized=JSON.stringify(packets);
  for(const secret of ['private-xuid','private-name','private-token','access_token'])
   assert.equal(serialized.includes(secret),false);
