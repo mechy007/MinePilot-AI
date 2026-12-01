@@ -397,9 +397,10 @@ test('Bedrock liquid physics predicts swim-up and swim-down from their input con
   for(let i=0;i<8;i++)physics.simulatePlayer(state,world);
   return state.pos.y;
  };
- const start=0.5,up=simulate({jump:true}),down=simulate({sneak:true});
+ const start=0.5,up=simulate({jump:true}),neutral=simulate({}),down=simulate({sneak:true});
  assert.ok(up>start,'jump input should raise a submerged player');
- assert.ok(down<start,'sneak/swim-down input should sink a submerged player');
+ assert.ok(neutral<=start,'neutral submerged motion should not be mistaken for an active swim-down command');
+ assert.ok(down<neutral,'sneak/swim-down input should sink faster than neutral submerged motion');
 });
 
 test('verified vertical ladder movement holds jump without forward input',()=>{
