@@ -3054,9 +3054,11 @@ class BedrockGameplayBridge {
     if (requestId) this.actionTimeManager.begin(requestId, timingAction);
     const movementStartPosition = command?.action === 'manual_move' && finitePosition(this.position)
       ? { ...this.position } : null;
-    try { this.runtimeExtensions?.beginAction?.(command, this); }
+    let recoveryStart = null;
+    try { recoveryStart = this.runtimeExtensions?.beginAction?.(command, this) ?? null; }
     catch { this.runtimeExtensions?.recordSystem?.('action_recovery', { reason: 'action_recovery_begin_failed' }); }
-    const result = this.execute(command);
+    const result = recoveryStart && ['blocked','rejected'].includes(recoveryStart.status)
+      ? recoveryStart : this.execute(command);
     const dispatchedAt = this.clock();
     if (requestId) this.actionTimeManager.markDispatched(requestId, dispatchedAt);
     if (command?.action === 'manual_move' && requestId &&
