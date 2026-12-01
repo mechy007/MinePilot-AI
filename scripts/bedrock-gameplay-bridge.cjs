@@ -1506,12 +1506,21 @@ class BedrockGameplayBridge {
     if (manualOwnsMovement) {
       this.movement?.releaseManual?.();
       this.movement?.stop?.(reason);
-      if (agentActive) agent.pauseForIntelligence?.('manual_override_preempted');
+      if (agentActive) {
+        try { agent.pauseForIntelligence?.('manual_override_preempted'); }
+        catch { outcome = 'manual_controls_released_agent_pause_failed'; }
+      }
     } else if (agentActive && typeof agent.noteFailure === 'function') {
       // noteFailure blocks the failed waypoint, releases the gameplay lease,
       // and either safely replans or stops if movement remains unconfirmed.
-      agent.noteFailure(reason);
-      outcome = 'agent_failed_waypoint_and_replanning';
+      try {
+        agent.noteFailure(reason);
+        outcome = 'agent_failed_waypoint_and_replanning';
+      } catch {
+        this.movement?.releaseManual?.();
+        this.movement?.stop?.(reason);
+        outcome = 'agent_recovery_failed_controls_released';
+      }
     } else {
       this.movement?.releaseManual?.();
       this.movement?.stop?.(reason);
