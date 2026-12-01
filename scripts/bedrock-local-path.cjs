@@ -57,8 +57,8 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
    if(safe(candidate.x,candidate.y,candidate.z))endpointCandidates.push(candidate);
   }
   endpointCandidates.sort((a,b)=>
-   (Math.abs(a.x-g.x)+Math.abs(a.z-g.z))-(Math.abs(b.x-g.x)+Math.abs(b.z-g.z))||
-   (Math.abs(a.x-s.x)+Math.abs(a.z-s.z))-(Math.abs(b.x-s.x)+Math.abs(b.z-s.z)));
+   (Math.abs(b.x-s.x)+Math.abs(b.z-s.z))-(Math.abs(a.x-s.x)+Math.abs(a.z-s.z))||
+   (Math.abs(a.x-g.x)+Math.abs(a.z-g.z))-(Math.abs(b.x-g.x)+Math.abs(b.z-g.z)));
  }
  if(!endpointCandidates.length)return fail('target_not_verified_walkable');
  const neighbors=p=>{
