@@ -323,3 +323,39 @@ test('explicit result item IDs are normalized identically for dependency plannin
  });
  assert.deepEqual(spec,{kind:'item',itemName:'minecraft:oak_planks'});
 });
+
+
+test('pickaxe setup uses current recipe ingredients instead of static material totals',()=>{
+ const world=makeWorld();
+ world.setInventoryItems([
+  {itemName:'minecraft:crafting_table',count:1},
+  {itemName:'minecraft:oak_planks',count:3},
+  {itemName:'minecraft:stick',count:2}
+ ]);
+ world.recipeCatalog.recipes.push({
+  supported:true,id:'oak_wooden_pickaxe',networkId:204,
+  resultItem:'minecraft:wooden_pickaxe',resultCount:1,
+  gridSize:3,requiresCraftingTable:true,
+  ingredients:[{name:'minecraft:oak_planks',count:3},{name:'minecraft:stick',count:2}]
+ });
+ world.hasOpenCraftingTable=()=>false;
+ world.startCraftingTableSetup=()=>({status:'accepted'});
+ const plan=planBedrockOdysseyDependencyWorkflow(world,'craft_wooden_pickaxe');
+ assert.equal(plan.canStart,true);
+ assert.equal(plan.firstStep.skillId,'prepare_crafting_table_session');
+ assert.equal(plan.reason,'observed_pickaxe_recipe_and_all_ingredients_ready_for_table_setup');
+});
+
+test('crafting-table setup stays blocked without an observed supported pickaxe recipe',()=>{
+ const world=makeWorld();
+ world.setInventoryItems([
+  {itemName:'minecraft:crafting_table',count:1},
+  {itemName:'minecraft:oak_planks',count:3},
+  {itemName:'minecraft:stick',count:2}
+ ]);
+ world.hasOpenCraftingTable=()=>false;
+ world.startCraftingTableSetup=()=>({status:'accepted'});
+ const plan=planBedrockOdysseyDependencyWorkflow(world,'craft_wooden_pickaxe');
+ assert.equal(plan.canStart,false);
+ assert.notEqual(plan.firstStep?.skillId,'prepare_crafting_table_session');
+});
