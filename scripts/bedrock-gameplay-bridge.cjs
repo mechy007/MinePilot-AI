@@ -1518,6 +1518,9 @@ class BedrockGameplayBridge {
       const updated = { ...receipt, status: 'ok', reason: 'authoritative_movement_observed',
         executionStage: 'server_confirmed', serverConfirmation: 'authoritative_position_changed',
         authoritativePosition: safePoint(position), movementTelemetry: movement,
+        diagnostics: { ...(receipt.diagnostics ?? {}), serverAckAt: observedAt,
+          postconditionVerifiedAt: observedAt, serverConfirmed: true,
+          serverAcknowledged: true, postconditionVerified: true },
         ...(actionTiming ? { actionTiming } : {}) };
       this.lastReceipt = updated;
       if (this.manualInputState && this.lastManualInputRequestId === pending.requestId) {
@@ -1545,6 +1548,9 @@ class BedrockGameplayBridge {
         reason: 'no_authoritative_position_change_observed',
         executionStage: 'unconfirmed', serverConfirmation: 'not_observed_within_timeout',
         movementTelemetry: this.movement?.snapshot?.() ?? null,
+        diagnostics: { ...(receipt.diagnostics ?? {}), serverAckAt: null,
+          postconditionVerifiedAt: null, serverConfirmed: false,
+          serverAcknowledged: false, postconditionVerified: false },
         ...(actionTiming ? { actionTiming } : {}) };
       this.lastReceipt = updated;
       if (this.manualInputState && this.lastManualInputRequestId === pending.requestId) {
@@ -2179,7 +2185,8 @@ class BedrockGameplayBridge {
     const correlationId = randomUUID();
     const pending = {
       requestId: raw.requestId, correlationId, position, dimension: this.dimension,
-      blockId, acknowledged: false, observed: false, startedAt: this.clock(), timer: null
+      blockId, acknowledged: false, observed: false,
+      acknowledgedAt: null, observedAt: null, startedAt: this.clock(), timer: null
     };
     pending.timer = setTimeout(() => {
       this.finishBlockPlacement('rejected', pending.acknowledged
@@ -2215,6 +2222,7 @@ class BedrockGameplayBridge {
       return true;
     }
     pending.acknowledged = true;
+    pending.acknowledgedAt = this.clock();
     if (pending.observed) this.finishBlockPlacement('ok', 'block_placed_and_server_observed');
     return true;
   }
@@ -2227,6 +2235,7 @@ class BedrockGameplayBridge {
     const name = this.terrain?.blockName?.(this.dimension, point.x, point.y, point.z);
     if (name !== pending.blockId) return false;
     pending.observed = true;
+    pending.observedAt = this.clock();
     if (pending.acknowledged) this.finishBlockPlacement('ok', 'block_placed_and_server_observed');
     return true;
   }
@@ -2235,17 +2244,27 @@ class BedrockGameplayBridge {
     if (!pending) return false;
     clearTimeout(pending.timer);
     this.pendingBlockPlacement = null;
+    const completedAt = this.clock();
     const detail = {
       requestId: pending.requestId, status, reason, position: { ...pending.position },
       blockId: pending.blockId, serverAcknowledged: pending.acknowledged,
-      serverObserved: pending.observed, completedAt: this.clock()
+      serverObserved: pending.observed, inputReceivedAt: pending.startedAt,
+      serverAckAt: pending.acknowledgedAt,
+      postconditionVerifiedAt: status === 'ok' ? pending.observedAt ?? completedAt : null,
+      completedAt
     };
     this.lastBlockPlacement = detail;
     const actionTiming = pending.requestId ? this.actionTimeManager.complete(pending.requestId, {
-      status, serverConfirmed: status === 'ok', completedAt: detail.completedAt
+      status, serverConfirmed: status === 'ok', serverAckAt: pending.acknowledgedAt ?? undefined,
+      completedAt: detail.completedAt
     }) : null;
     if (this.lastReceipt?.requestId === pending.requestId) {
       const receipt = { ...this.lastReceipt, status, reason, blockPlacement: detail,
+        diagnostics: { ...(this.lastReceipt.diagnostics ?? {}),
+          serverAckAt: detail.serverAckAt,
+          postconditionVerifiedAt: detail.postconditionVerifiedAt,
+          serverConfirmed: status === 'ok', serverAcknowledged: pending.acknowledged,
+          postconditionVerified: pending.observed },
         ...(actionTiming ? { actionTiming } : {}) };
       this.lastReceipt = receipt;
       if (this.receiptPath) {
@@ -2751,7 +2770,8 @@ class BedrockGameplayBridge {
       timesCrafted: plan.timesCrafted, outputExpected: plan.outputExpected,
       outputBefore: plan.outputBefore, ingredientBefore: plan.ingredientBefore,
       inventoryRevision: plan.inventoryRevision, inventoryGeneration: plan.inventoryGeneration,
-      acknowledged: false, startedAt: this.clock(), timer: null
+      acknowledged: false, acknowledgedAt: null, postconditionVerifiedAt: null,
+      startedAt: this.clock(), timer: null
     };
     this.pendingCraft = pending;
     this.lastCraft = {
@@ -2771,6 +2791,7 @@ class BedrockGameplayBridge {
     }], { timeoutMs: 5000 }).then(() => {
       if (this.pendingCraft !== pending) return;
       pending.acknowledged = true;
+      pending.acknowledgedAt = this.clock();
       this.lastCraft = { ...this.lastCraft, serverAcknowledged: true };
       this.checkPendingCraft();
     }).catch(error => {
@@ -2800,6 +2821,7 @@ class BedrockGameplayBridge {
         item.count * pending.timesCrafted);
     if (!outputVerified || !ingredientsVerified) return false;
     pending.inventoryVerified = true;
+    pending.postconditionVerifiedAt = this.clock();
     if (pending.acknowledged) {
       this.finishCraft('ok', 'craft_response_and_inventory_verified', inventory);
       return true;
@@ -2812,6 +2834,7 @@ class BedrockGameplayBridge {
     if (!pending) return false;
     this.pendingCraft = null;
     if (pending.timer) clearTimeout(pending.timer);
+    const completedAt = this.clock();
     const detail = {
       requestId: pending.requestId,
       status, reason, recipeId: pending.recipe.id, resultItem: pending.resultItem,
@@ -2819,14 +2842,23 @@ class BedrockGameplayBridge {
       serverAcknowledged: pending.acknowledged === true,
       inventoryVerified: status === 'ok',
       inventoryRevision: inventory?.revision ?? null,
-      completedAt: this.clock()
+      inputReceivedAt: pending.startedAt,
+      serverAckAt: pending.acknowledgedAt,
+      postconditionVerifiedAt: status === 'ok' ? pending.postconditionVerifiedAt ?? completedAt : null,
+      completedAt
     };
     this.lastCraft = detail;
     const actionTiming = pending.requestId ? this.actionTimeManager.complete(pending.requestId, {
-      status, serverConfirmed: status === 'ok', completedAt: detail.completedAt
+      status, serverConfirmed: status === 'ok', serverAckAt: pending.acknowledgedAt ?? undefined,
+      completedAt: detail.completedAt
     }) : null;
     if (this.lastReceipt?.requestId === pending.requestId) {
       const receipt = { ...this.lastReceipt, status, reason, crafting: detail,
+        diagnostics: { ...(this.lastReceipt.diagnostics ?? {}),
+          serverAckAt: detail.serverAckAt,
+          postconditionVerifiedAt: detail.postconditionVerifiedAt,
+          serverConfirmed: status === 'ok', serverAcknowledged: pending.acknowledged === true,
+          postconditionVerified: status === 'ok' },
         awaitingServerConfirmation: false, ...(actionTiming ? { actionTiming } : {}) };
       this.lastReceipt = receipt;
       if (this.receiptPath) {

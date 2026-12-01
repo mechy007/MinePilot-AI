@@ -181,7 +181,10 @@ function planEquipmentChange(ledger, sourceAddress, destinationAddress, options 
     destinationAfter = { empty: false, networkId: source.slot.item.networkId, count: 1,
       metadata: source.slot.item.metadata, blockRuntimeId: source.slot.item.blockRuntimeId };
   } else {
-    if (JSON.stringify(sourceBefore) === JSON.stringify(destinationBefore))
+    if (sourceBefore.networkId === destinationBefore.networkId &&
+        sourceBefore.count === destinationBefore.count &&
+        sourceBefore.metadata === destinationBefore.metadata &&
+        sourceBefore.blockRuntimeId === destinationBefore.blockRuntimeId)
       return { status: 'rejected', reason: 'equipment_swap_has_no_observable_change', executable: false };
     action = {
       type_id: 'swap',
@@ -413,16 +416,25 @@ class BedrockGameplayTransactionSuite {
         if (!this.preconditionsUnchanged(pending))
           return this.finish('rejected', 'inventory_precondition_changed_before_safe_retry');
         pending.safeRetries++;
+        pending.retryDeadline = this.clock() + Math.min(5000, this.timeoutMs);
         this.last = { ...this.last, status: 'awaiting_server_confirmation',
           reason: 'stack_request_busy_safe_retry_scheduled', stage: 'safe_retry_wait',
           attempts: pending.attempts, safeRetries: pending.safeRetries, lastError: 'busy' };
-        pending.retryTimer = setTimeout(() => {
+        const retryWhenIdle = () => {
           pending.retryTimer = null;
           if (this.pending !== pending) return;
+          if (this.stackRequests?.snapshot?.().pending === true) {
+            if (this.clock() >= pending.retryDeadline)
+              return this.finish('rejected', 'bedrock_inventory_action_busy_timeout');
+            pending.retryTimer = setTimeout(retryWhenIdle, this.retryDelayMs);
+            pending.retryTimer.unref?.();
+            return;
+          }
           if (!this.preconditionsUnchanged(pending))
             return this.finish('rejected', 'inventory_precondition_changed_before_safe_retry');
           this.sendAttempt(pending, actions);
-        }, this.retryDelayMs);
+        };
+        pending.retryTimer = setTimeout(retryWhenIdle, this.retryDelayMs);
         pending.retryTimer.unref?.();
         return;
       }

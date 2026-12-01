@@ -327,3 +327,55 @@ test('inventory transaction retries one known-not-sent busy request only while i
   manager.close();
   suite.close();
 });
+
+
+test('offhand equipment planning uses the server-observed offhand container and one-item take', () => {
+  const ledger = new BedrockInventoryLedger({ clock: () => 1000 });
+  const player = { container_id: 'hotbar_and_inventory' };
+  const offhand = { container_id: 'offhand' };
+  ledger.observeItemRegistry({ itemstates: [{ runtime_id: 21, name: 'minecraft:shield' }] });
+  const playerSlots = Array.from({ length: 36 }, () => empty());
+  playerSlots[12] = item(21, 1, 211);
+  ledger.observeContent(full(0, player, playerSlots));
+  ledger.observeContent(full(0, offhand, [empty()]));
+  const plan = planEquipmentChange(ledger,
+    { window_id: 0, container: player, slot: 12 },
+    { window_id: 0, container: offhand, slot: 0 });
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.action.type_id, 'take');
+  assert.equal(plan.action.count, 1);
+  assert.equal(plan.equipmentSlot.containerId, 'offhand');
+});
+
+test('busy retry is cancelled when the server inventory changes before the request can be sent', async () => {
+  const client = new Client();
+  const ledger = new BedrockInventoryLedger({ clock: () => 1000 });
+  const player = { container_id: 'hotbar_and_inventory' };
+  ledger.observeItemRegistry({ itemstates: [{ runtime_id: 5, name: 'minecraft:oak_log' }] });
+  const playerSlots = Array.from({ length: 36 }, () => empty());
+  playerSlots[9] = item(5, 12, 31);
+  ledger.observeContent(full(0, player, playerSlots));
+  const manager = new BedrockStackRequestManager(client, { isEnabled: () => true });
+  const busyRequest = manager.send([{ type_id: 'take', count: 1,
+    source: { slot_type: { container_id: 'hotbar_and_inventory' }, slot: 9, stack_id: 31 },
+    destination: { slot_type: { container_id: 'hotbar_and_inventory' }, slot: 0, stack_id: 0 }
+  }]);
+  const suite = new BedrockGameplayTransactionSuite({
+    ledger, stackRequests: manager, clock: () => 1000, retryDelayMs: 10, maxSafeRetries: 1
+  });
+  const result = suite.startTransfer('stale-busy-retry',
+    { window_id: 0, container: player, slot: 9 },
+    { window_id: 0, container: player, slot: 0 }, 4, true);
+  assert.equal(result.status, 'accepted');
+  await Promise.resolve();
+  const changed = [...playerSlots];
+  changed[9] = item(5, 11, 32);
+  ledger.observeContent(full(0, player, changed));
+  client.emit('item_stack_response', { responses: [{ request_id: -1, status: 'ok' }] });
+  await busyRequest;
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(client.sent.filter(packet => packet.name === 'item_stack_request').length, 1);
+  assert.equal(suite.snapshot().last.reason, 'inventory_precondition_changed_before_safe_retry');
+  manager.close();
+  suite.close();
+});
