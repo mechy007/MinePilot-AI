@@ -142,3 +142,11 @@ test('live runtime extension correlates a bridge command with server-confirmed c
  assert.equal(snapshot.actionRecovery.recent.at(-1).reason,'server_observed_postcondition_verified');
  runtime.close();
 });
+
+test('movement watchdog ignores short no-progress bursts before its observation window elapses',()=>{
+ let now=1000;const stuck=new StuckRecovery({clock:()=>now,threshold:5,minObservationMs:3000});
+ let result;
+ for(let i=0;i<5;i++){result=stuck.observe({position:{x:1,y:64,z:1},inputActive:true,at:now});now+=100;}
+ assert.equal(result.stuck,false);
+ assert.equal(result.reason,'insufficient_observation_window');
+});
