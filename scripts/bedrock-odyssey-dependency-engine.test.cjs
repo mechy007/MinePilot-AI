@@ -9,7 +9,8 @@ const {
   startBedrockOdysseyDependencyWorkflow,
   tickBedrockOdysseyDependencyWorkflow,
   cancelBedrockOdysseyDependencyWorkflow,
-  summarizeBedrockOdysseyDependencyEngine
+  summarizeBedrockOdysseyDependencyEngine,
+  outputSpecForSkill
 } = require('./bedrock-odyssey-dependency-engine.cjs');
 const { BedrockActionTimeManager } = require('./bedrock-action-time-manager.cjs');
 
@@ -313,4 +314,12 @@ test('dependency scheduler waits for verified table placement and open before di
   assert.equal(world.craftCalls.length, 1);
   assert.equal(world.craftCalls[0].args.resultItem, 'minecraft:wooden_pickaxe');
   assert.equal(afterSetup.activeStep.skillId, 'craft_wooden_pickaxe');
+});
+
+
+test('explicit result item IDs are normalized identically for dependency planning and verification',()=>{
+ const spec=outputSpecForSkill('craft_wooden_planks',{
+  resultItem:' MINECRAFT:OAK_PLANKS '
+ });
+ assert.deepEqual(spec,{kind:'item',itemName:'minecraft:oak_planks'});
 });
