@@ -2267,7 +2267,7 @@ test('crafting-table setup frees a hotbar slot without moving the server-selecte
     windowId: 'inventory', container: { container_id: 'hotbar_and_inventory' }, slotCount: 36,
     items: [
       ...Array.from({ length: 9 }, (_, slot) => ({
-        slot, itemName: 'minecraft:stone', count: 1, empty: false, networkId: 5 + slot
+        slot, itemName: 'minecraft:stone', count: slot === 1 ? 64 : 1, empty: false, networkId: 5 + slot
       })),
       { slot: 12, itemName: 'minecraft:crafting_table', count: 1, empty: false },
       { slot: 30, itemName: null, count: 0, empty: true }
@@ -2310,10 +2310,11 @@ test('crafting-table setup frees a hotbar slot without moving the server-selecte
   assert.equal(transfers.length, 1);
   assert.equal(transfers[0][1].slot, 1, 'do not move the currently selected hotbar slot');
   assert.equal(transfers[0][2].slot, 30, 'move the non-selected item into the empty main inventory slot');
+  assert.equal(transfers[0][3], 64, 'move the complete non-selected stack');
 
   inventory = { ...inventory, revision: 2, observedAt: now + 1, items: inventory.items.map(item =>
     item.slot === 1 ? { slot: 1, itemName: null, count: 0, empty: true }
-      : item.slot === 30 ? { slot: 30, itemName: 'minecraft:stone', count: 1, empty: false, networkId: 6 }
+      : item.slot === 30 ? { slot: 30, itemName: 'minecraft:stone', count: 64, empty: false, networkId: 6 }
         : item) };
   transaction = { pending: null, last: { status: 'ok',
     requestId: bridge.craftingTableSetup.displacementRequestId, postconditionVerified: true } };
