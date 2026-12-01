@@ -320,9 +320,11 @@ class BedrockGameplayBridge {
         telemetry.events.push({ at: this.clock ? this.clock() : Date.now(),
           direction: 'out', type, summary });
         if (telemetry.events.length > 64) telemetry.events.shift();
-        try { bridge.runtimeExtensions?.recordPacket?.('out', type, summary); } catch {}
-        try { return original.apply(this, args);
-        catch (error) {
+        try {
+          const queued = original.apply(this, args);
+          try { bridge.runtimeExtensions?.recordPacket?.('out', type, summary); } catch {}
+          return queued;
+        } catch (error) {
           telemetry.sentErrors++;
           throw error;
         }
