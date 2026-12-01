@@ -13,8 +13,10 @@ class ActionRecoveryCoordinator {
     this.cooldownMs = Math.max(250, Math.min(30000, options.cooldownMs ?? 1500));
     this.failureThreshold = Math.max(2, Math.min(8, options.failureThreshold ?? 3));
     this.breakerCooldownMs = Math.max(1000, Math.min(120000, options.breakerCooldownMs ?? 15000));
-    this.maxRetryKeys = Math.max(16, Math.min(512, options.maxRetryKeys ?? 128));
-    this.maxBreakers = Math.max(8, Math.min(128, options.maxBreakers ?? 64));
+    this.maxRetryKeys = Math.max(16, Math.min(512, options.maxRetryKeys ?? 256));
+    this.maxBreakers = Math.max(8, Math.min(512, options.maxBreakers ?? 256));
+    this.maxTotalRetryAuthorizations = Math.max(16, Math.min(10000, options.maxTotalRetryAuthorizations ?? 512));
+    this.totalRetryAuthorizations = 0;
     this.breakers = new Map();
     this.pending = new Map();
     this.history = [];
@@ -118,6 +120,8 @@ class ActionRecoveryCoordinator {
         evidence.preconditionFingerprint !== record.preconditionFingerprint ||
         record.preconditionFingerprint == null)
       return { allowed: false, reason: 'fresh_matching_preconditions_required' };
+    if (this.totalRetryAuthorizations >= this.maxTotalRetryAuthorizations)
+      return { allowed: false, reason: 'session_safe_retry_budget_exhausted' };
     const key = record.action + ':' + record.preconditionFingerprint;
     const state = this.retryState.get(key) ?? { count: 0, lastAt: -Infinity };
     const now = this.clock();
@@ -125,6 +129,7 @@ class ActionRecoveryCoordinator {
     if (now - state.lastAt < this.cooldownMs) return { allowed: false, reason: 'safe_retry_cooldown_active' };
     state.count++;
     state.lastAt = now;
+    this.totalRetryAuthorizations++;
     if (!this.retryState.has(key) && this.retryState.size >= this.maxRetryKeys)
       this.retryState.delete(this.retryState.keys().next().value);
     this.retryState.set(key, state);
@@ -191,11 +196,13 @@ class ActionRecoveryCoordinator {
       recent: this.history.slice(-24).map(record => this.view(record)),
       maxPending: this.maxPending, maxRetries: this.maxRetries,
       retryKeys: this.retryState.size, maxRetryKeys: this.maxRetryKeys,
-      maxBreakers: this.maxBreakers, breakers: [...this.breakers.entries()].map(([action,state])=>({action,...state})) };
+      totalRetryAuthorizations: this.totalRetryAuthorizations,
+      maxTotalRetryAuthorizations: this.maxTotalRetryAuthorizations, maxBreakers: this.maxBreakers, breakers: [...this.breakers.entries()].map(([action,state])=>({action,...state})) };
   }
   clear(reason = 'session_closed') {
     for (const record of [...this.pending.values()]) this.cancel(record.requestId, reason);
     this.retryState.clear();
+    this.totalRetryAuthorizations = 0;
     this.breakers.clear();
   }
 }
