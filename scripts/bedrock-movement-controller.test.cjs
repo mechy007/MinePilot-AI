@@ -478,7 +478,9 @@ test('Bedrock ladder physics permits gravity-driven descent and sneak holds posi
    jump:false,sprint:false,sneak});
   state.moveVector={x:0,z:0};
   const physics=Physics(data.registry,world);
-  physics.simulatePlayer(state,world);
+  // Gravity is applied after movement, so the first tick changes velocity;
+  // several ticks are required to observe actual downward displacement.
+  for(let tick=0;tick<4;tick++) physics.simulatePlayer(state,world);
   return state.pos.y;
  };
  const neutral=simulate(false),held=simulate(true);
