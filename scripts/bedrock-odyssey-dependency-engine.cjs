@@ -324,6 +324,33 @@ function planBedrockOdysseyDependencyWorkflow(world, skillId, args = {}) {
       root: nodeId === id
     };
   });
+  // A closed table hides 3x3 recipes from the ordinary craft planner. If
+  // the server has advertised exactly one supported wooden-pickaxe recipe and
+  // the exact ingredients are already in inventory, set up the owned table
+  // first instead of gathering materials from the static dependency estimate.
+  if (id === 'craft_wooden_pickaxe' &&
+      (inventoryCounts(inventory).get('minecraft:crafting_table') ?? 0) > 0 &&
+      world.hasOpenCraftingTable?.() !== true &&
+      typeof world.startCraftingTableSetup === 'function') {
+    const recipes = (world.recipeCatalog?.recipes ?? []).filter(recipe =>
+      recipe?.supported === true && recipe.resultItem === 'minecraft:wooden_pickaxe' &&
+      (recipe.requiresCraftingTable === true || recipe.gridSize > 2) &&
+      Array.isArray(recipe.ingredients));
+    if (recipes.length === 1 && recipes[0].ingredients.every(ingredient =>
+      typeof ingredient?.name === 'string' && Number.isInteger(ingredient.count) &&
+      ingredient.count > 0 &&
+      (inventoryCounts(inventory).get(ingredient.name) ?? 0) >= ingredient.count)) {
+      return {
+        status: 'ready', canStart: true, strategy: 'dependency_graph',
+        dependencyAware: true, skillId: id, rootPlan,
+        steps: steps.map(step => ({ skillId: step.skillId, requiredCount: step.requiredCount,
+          status: step.status === 'satisfied' ? 'satisfied' : 'ready' })),
+        firstStep: { skillId: 'prepare_crafting_table_session', requiredCount: 1 },
+        goalCanComplete: false, goalBlocker: 'crafting_table_session_not_open',
+        reason: 'observed_pickaxe_recipe_and_all_ingredients_ready_for_table_setup'
+      };
+    }
+  }
   const first = steps.find(step => step.status !== 'satisfied');
   if (!first) return {
     status: 'ready', canStart: true, strategy: 'already_satisfied',
@@ -338,20 +365,6 @@ function planBedrockOdysseyDependencyWorkflow(world, skillId, args = {}) {
       steps: steps.map(step => ({ skillId: step.skillId, requiredCount: step.requiredCount,
         status: step.status === 'satisfied' ? 'satisfied' : 'ready' })),
       goalCanComplete: true, reason: 'repeatable_root_executor_is_ready'
-    };
-  }
-  if (first.root && id === 'craft_wooden_pickaxe' &&
-      (inventoryCounts(inventory).get('minecraft:crafting_table') ?? 0) > 0 &&
-      world.hasOpenCraftingTable?.() !== true &&
-      typeof world.startCraftingTableSetup === 'function') {
-    return {
-      status: 'ready', canStart: true, strategy: 'dependency_graph',
-      dependencyAware: true, skillId: id, rootPlan,
-      steps: steps.map(step => ({ skillId: step.skillId, requiredCount: step.requiredCount,
-        status: step.status === 'satisfied' ? 'satisfied' : 'ready' })),
-      firstStep: { skillId: 'prepare_crafting_table_session', requiredCount: 1 },
-      goalCanComplete: false, goalBlocker: 'crafting_table_session_not_open',
-      reason: 'crafted_table_available_for_verified_placement_and_opening'
     };
   }
   if (first.root) return {
