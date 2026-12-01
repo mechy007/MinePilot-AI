@@ -2339,7 +2339,7 @@ test('crafting-table setup can select a server-observed empty slot when placemen
  bridge.craftingTableSetup={status:'running',phase:'awaiting_open_hand_selection',
   requestId:'table-only',position:{x:1,y:64,z:0}};
  const result=bridge.prepareCraftingTableOpen();
- assert.equal(result.status,'accepted');
+ assert.equal(result.status,'running','the workflow remains active while server equipment confirmation is pending');
  assert.equal(bridge.craftingTableSetup.phase,'awaiting_open_hand_selection');
  assert.equal(bridge.craftingTableSetup.expectedOpenHandSlot,0);
  assert.equal(bridge.craftingTableSetup.expectedOpenHandNetworkId,0);
