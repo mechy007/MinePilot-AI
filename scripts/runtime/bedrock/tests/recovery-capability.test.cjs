@@ -150,3 +150,23 @@ test('movement watchdog ignores short no-progress bursts before its observation 
  assert.equal(result.stuck,false);
  assert.equal(result.reason,'insufficient_observation_window');
 });
+
+test('action recovery bounds retry-key and circuit-breaker registries over long sessions',()=>{
+ let now=1000;
+ const r=new ActionRecoveryCoordinator({clock:()=>now,maxRetryKeys:16,maxBreakers:8});
+ for(let i=0;i<40;i++){
+  const id='retry_'+i,action='retry_action_'+i,fingerprint='inventory_'+i;
+  r.begin({requestId:id,action,preconditionFingerprint:fingerprint});
+  r.markDispatched(id,'not_sent');
+  r.retryDecision(id,{delivery:'not_sent',preconditionsFresh:true,preconditionFingerprint:fingerprint});
+ }
+ for(let i=0;i<24;i++){
+  const id='fail_'+i,action='failing_action_'+i;
+  r.begin({requestId:id,action});r.markDispatched(id,'sent');r.fail(id,{reason:'ambiguous'});
+ }
+ const snapshot=r.snapshot();
+ assert.equal(snapshot.retryKeys,16);
+ assert.equal(snapshot.breakers.length,8);
+ assert.equal(snapshot.maxRetryKeys,16);
+ assert.equal(snapshot.maxBreakers,8);
+});
