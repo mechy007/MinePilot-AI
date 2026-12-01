@@ -2390,3 +2390,19 @@ test('movement watchdog releases manual controls when no autonomous agent owns m
  assert.deepEqual(calls,['release_manual',['stop','movement_watchdog_stall'],'reset_watchdog']);
  bridge.stop();
 });
+
+
+test('bridge records inbound server packets and successfully queued outbound inputs in bounded runtime diagnostics',()=>{
+ const client=new Client();
+ const bridge=new BedrockGameplayBridge(client).start();
+ client.emit('start_game',start);
+ client.queue('player_auth_input',{
+  position:{x:8.5,y:64,z:10.5},input_data:['up','jump'],tick:101
+ });
+ const events=bridge.snapshot().runtimeExtensions.diagnostics.recentPackets;
+ assert.equal(events.some(event=>event.direction==='in'&&event.type==='start_game'),true);
+ assert.equal(events.some(event=>event.direction==='out'&&event.type==='player_auth_input'&&
+  event.summary.input_data.includes('up')),true);
+ assert.equal(JSON.stringify(events).includes('xuid'),false);
+ bridge.stop();
+});
