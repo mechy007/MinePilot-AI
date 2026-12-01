@@ -19,10 +19,12 @@ test('runtime logger persists full bounded gameplay diagnostics and redacts iden
       gameplay: {
         position: { x: 10, y: 64, z: -2 },
         packetTelemetry: { received: 24, errors: 1, byType: { move_player: 8 },
-          lastType: 'move_player', lastSummary: { position: { x: 10, y: 64, z: -2 } } },
+          lastType: 'move_player', lastSummary: { position: { x: 10, y: 64, z: -2 } },
+          events: [{ direction: 'in', type: 'start_game',
+            summary: { player_unique_id: 'private-player-id', position: { x: 10, y: 64, z: -2 } } }] },
         commandTelemetry: { received: 4, byAction: { manual_move: 3 },
           last: { action: 'manual_move', status: 'accepted', reason: 'queued' } },
-        packetTelemetry: { events: [{ direction: 'in', type: 'start_game', summary: { player_unique_id: 'private-player-id', position: { x: 10, y: 64, z: -2 } } }] },
+
         player: { xuid: 'private-xuid', gamertag: 'private-gamertag', name: 'private-name' },
         auth: { accessToken: 'private-token' }
       }
