@@ -85,8 +85,8 @@ class ActionRecoveryCoordinator {
   verify(requestId, evidence = {}) {
     const record = this.pending.get(requestId);
     if (!record) return this.findHistory(requestId);
-    if (evidence.serverObserved === true && evidence.postconditionVerified === true &&
-        Number.isFinite(evidence.observedAt) && evidence.observedAt >= record.startedAt) {
+    if (record.serverAckAt !== null && evidence.serverObserved === true && evidence.postconditionVerified === true &&
+        Number.isFinite(evidence.observedAt) && evidence.observedAt >= record.serverAckAt) {
       record.status = 'verified';
       record.reason = 'server_observed_postcondition_verified';
       record.verifiedAt = evidence.observedAt;
