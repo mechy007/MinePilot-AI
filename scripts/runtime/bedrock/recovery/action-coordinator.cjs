@@ -31,6 +31,8 @@ class ActionRecoveryCoordinator {
     if (this.pending.has(requestId) || this.history.some(item => item.requestId === requestId))
       return { status: 'rejected', reason: 'duplicate_action_recovery_request' };
     this.expire();
+    if (this.pending.size >= this.maxPending)
+      return { status: 'blocked', reason: 'action_recovery_capacity_reached' };
     const now = this.clock();
     const breaker = this.breakers.get(input.action);
     if (breaker && breaker.failures >= this.failureThreshold) {
@@ -40,8 +42,6 @@ class ActionRecoveryCoordinator {
         return { status: 'blocked', reason: 'action_circuit_breaker_probe_in_progress' };
       breaker.probeActive = true;
     }
-    if (this.pending.size >= this.maxPending)
-      return { status: 'blocked', reason: 'action_recovery_capacity_reached' };
     const fingerprint = typeof input.preconditionFingerprint === 'string' &&
       input.preconditionFingerprint.length <= 128 ? input.preconditionFingerprint : null;
     const record = {
