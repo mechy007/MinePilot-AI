@@ -2326,3 +2326,24 @@ test('crafting-table setup frees a hotbar slot without moving the server-selecte
   assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_transfer');
   bridge.cancelCraftingTableSetup('test_cleanup');
 });
+
+
+test('crafting-table setup can select a server-observed empty slot when placement consumed the only hotbar item',()=>{
+ const client=new Client();
+ let now=50000;
+ const bridge=new BedrockGameplayBridge(client,{clock:()=>now});
+ bridge.spawned=true;bridge.closed=false;bridge.dimension=0;
+ bridge.selectedHotbarSlot=4;bridge.lastEquipmentSlot=4;
+ bridge.lastEquipmentNetworkId=77;bridge.lastEquipmentAt=now;
+ bridge.layerThree={hotbarItems:()=>({known:true,observedAt:now,slots:[]})};
+ bridge.craftingTableSetup={status:'running',phase:'awaiting_open_hand_selection',
+  requestId:'table-only',position:{x:1,y:64,z:0}};
+ const result=bridge.prepareCraftingTableOpen();
+ assert.equal(result.status,'accepted');
+ assert.equal(bridge.craftingTableSetup.phase,'awaiting_open_hand_selection');
+ assert.equal(bridge.craftingTableSetup.expectedOpenHandSlot,0);
+ assert.equal(bridge.craftingTableSetup.expectedOpenHandNetworkId,0);
+ assert.equal(client.sent.at(-1).packet,'player_hotbar');
+ assert.equal(client.sent.at(-1).value.selected_slot,0);
+ bridge.stop();
+});
