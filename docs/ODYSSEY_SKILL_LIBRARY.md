@@ -109,7 +109,7 @@ This manager is protocol infrastructure, not yet a skill executor. No ODYSSEY cr
 
 The 183 ODYSSEY compositions are now projected into a MinePilot-owned registry using stable `odyssey_<skill_id>` identifiers. The Android Skills screen groups them by all 16 upstream families and exposes read-only compatibility previews. Each entry preserves its requirements, upstream dependency links, primitive contract mappings, Bedrock API replacement notes, cross-family input/output artifacts and outstanding gaps.
 
-This registry does not enable an ODYSSEY autopilot or import Mineflayer code. Explicit composite dispatch is currently enabled only for the bounded, verified craft/make workflow described below; all other compositions remain preview-only until their transitive dependencies have Bedrock-native executors and verified server postconditions. See [ODYSSEY_BEDROCK_NATIVE_MIGRATION.md](ODYSSEY_BEDROCK_NATIVE_MIGRATION.md) for the full migration map, missing systems and acceptance gates.
+This registry does not enable an ODYSSEY autopilot or import Mineflayer code. Explicit composite dispatch is enabled for the bounded, verified craft/make workflow described below and for individual compositions whose native handler and live prerequisites are already supported. For example, `odyssey_equip_axe_or_craft_one` can dispatch tool selection and complete only after a matching server equipment packet. This does not make the remaining compositions executable: entries without a native handler or verified transitive dependencies remain preview-only or blocked. See [ODYSSEY_BEDROCK_NATIVE_MIGRATION.md](ODYSSEY_BEDROCK_NATIVE_MIGRATION.md) for the full migration map, missing systems and acceptance gates.
 
 ## End-to-end execution status
 
