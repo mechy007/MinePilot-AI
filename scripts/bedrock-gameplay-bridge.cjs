@@ -3096,7 +3096,8 @@ class BedrockGameplayBridge {
           movementSnapshot.lastServerAckAt > dispatchedAt &&
           finitePosition(this.position)) this.confirmPendingManualMovement(this.position, movementSnapshot.lastServerAckAt);
     }
-    this.runtimeExtensions?.recordCommand?.(command, result);
+    try { this.runtimeExtensions?.recordCommand?.(command, result); }
+    catch { try { this.runtimeExtensions?.recordSystem?.('action_recovery', { reason: 'command_diagnostic_write_failed' }); } catch {} }
     const completedPlacement = command?.action === 'odyssey_execute' && command?.primitive === 'placeBlock' &&
       this.lastBlockPlacement?.requestId === command?.requestId ? this.lastBlockPlacement : null;
     const receipt = {
