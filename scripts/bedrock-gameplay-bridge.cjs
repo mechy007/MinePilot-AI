@@ -3074,8 +3074,18 @@ class BedrockGameplayBridge {
     let recoveryStart = null;
     try { recoveryStart = this.runtimeExtensions?.beginAction?.(command, this) ?? null; }
     catch { this.runtimeExtensions?.recordSystem?.('action_recovery', { reason: 'action_recovery_begin_failed' }); }
-    const result = recoveryStart && ['blocked','rejected'].includes(recoveryStart.status)
-      ? recoveryStart : this.execute(command);
+    let result;
+    try {
+      result = recoveryStart && ['blocked','rejected'].includes(recoveryStart.status)
+        ? recoveryStart : this.execute(command);
+    } catch (error) {
+      // A malformed primitive or adapter exception must fail this receipt, not
+      // tear down the recurring IPC/control loop. Delivery remains ambiguous.
+      result = { status: 'failed', reason: 'command_exception',
+        errorName: ['TypeError','RangeError','SyntaxError','AbortError'].includes(error?.name)
+          ? error.name : 'Error' };
+      try { this.runtimeExtensions?.recordSystem?.('action_recovery', { reason: 'command_exception' }); } catch {}
+    }
     const dispatchedAt = this.clock();
     if (requestId) this.actionTimeManager.markDispatched(requestId, dispatchedAt);
     if (command?.action === 'manual_move' && requestId &&
