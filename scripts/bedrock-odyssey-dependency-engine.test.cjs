@@ -274,6 +274,13 @@ test('wooden-pickaxe plan can start verified table setup when every material pre
     ingredients: [{ name: 'minecraft:pale_oak_planks', count: 3 },
       { name: 'minecraft:stick', count: 2 }]
   });
+  world.recipeCatalog.recipes.push({
+    supported: true, id: 'pale_oak_wooden_pickaxe', networkId: 204,
+    resultItem: 'minecraft:wooden_pickaxe', resultCount: 1,
+    gridSize: 3, requiresCraftingTable: true,
+    ingredients: [{ name: 'minecraft:pale_oak_planks', count: 3 },
+      { name: 'minecraft:stick', count: 2 }]
+  });
   world.hasOpenCraftingTable = () => false;
   world.startCraftingTableSetup = () => ({ status: 'accepted', reason: 'moving_table_to_hotbar' });
   const plan = planBedrockOdysseyDependencyWorkflow(world, 'craft_wooden_pickaxe');
