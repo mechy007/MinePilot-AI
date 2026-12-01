@@ -44,6 +44,12 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
  const endpointCandidates=[];
  if(safe(g.x,g.y,g.z))endpointCandidates.push(g);
  else{
+  // Only detour around a positively observed solid obstruction. Unknown or
+  // hazardous terrain remains a hard blocker; nearby air is not evidence that
+  // the intended endpoint is safe.
+  let endpointTerrain='unknown';
+  try{endpointTerrain=terrain.tile(dimension,g.x,g.y,g.z);}catch{}
+  if(endpointTerrain!=='blocked')return fail('target_not_verified_walkable');
   for(let ring=1;ring<=2;ring++)for(let dx=-ring;dx<=ring;dx++)for(let dz=-ring;dz<=ring;dz++){
    if(Math.max(Math.abs(dx),Math.abs(dz))!==ring)continue;
    const candidate={x:g.x+dx,y:g.y,z:g.z+dz};
