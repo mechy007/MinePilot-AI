@@ -13,6 +13,8 @@ class ActionRecoveryCoordinator {
     this.cooldownMs = Math.max(250, Math.min(30000, options.cooldownMs ?? 1500));
     this.failureThreshold = Math.max(2, Math.min(8, options.failureThreshold ?? 3));
     this.breakerCooldownMs = Math.max(1000, Math.min(120000, options.breakerCooldownMs ?? 15000));
+    this.maxRetryKeys = Math.max(16, Math.min(512, options.maxRetryKeys ?? 128));
+    this.maxBreakers = Math.max(8, Math.min(128, options.maxBreakers ?? 64));
     this.breakers = new Map();
     this.pending = new Map();
     this.history = [];
@@ -123,6 +125,8 @@ class ActionRecoveryCoordinator {
     if (now - state.lastAt < this.cooldownMs) return { allowed: false, reason: 'safe_retry_cooldown_active' };
     state.count++;
     state.lastAt = now;
+    if (!this.retryState.has(key) && this.retryState.size >= this.maxRetryKeys)
+      this.retryState.delete(this.retryState.keys().next().value);
     this.retryState.set(key, state);
     return { allowed: true, reason: 'known_not_sent_and_preconditions_unchanged',
       attempt: state.count, maxRetries: this.maxRetries };
@@ -160,6 +164,8 @@ class ActionRecoveryCoordinator {
       next.failures++;
       next.probeActive = false;
       if (next.failures >= this.failureThreshold) next.openUntil = this.clock() + this.breakerCooldownMs;
+      if (!this.breakers.has(record.action) && this.breakers.size >= this.maxBreakers)
+        this.breakers.delete(this.breakers.keys().next().value);
       this.breakers.set(record.action, next);
     } else if (breaker?.probeActive) {
       breaker.probeActive = false;
@@ -184,7 +190,8 @@ class ActionRecoveryCoordinator {
     return { pending: [...this.pending.values()].map(record => this.view(record)),
       recent: this.history.slice(-24).map(record => this.view(record)),
       maxPending: this.maxPending, maxRetries: this.maxRetries,
-      retryKeys: this.retryState.size, breakers: [...this.breakers.entries()].map(([action,state])=>({action,...state})) };
+      retryKeys: this.retryState.size, maxRetryKeys: this.maxRetryKeys,
+      maxBreakers: this.maxBreakers, breakers: [...this.breakers.entries()].map(([action,state])=>({action,...state})) };
   }
   clear(reason = 'session_closed') {
     for (const record of [...this.pending.values()]) this.cancel(record.requestId, reason);
