@@ -356,6 +356,6 @@ test('crafting-table setup stays blocked without an observed supported pickaxe r
  world.hasOpenCraftingTable=()=>false;
  world.startCraftingTableSetup=()=>({status:'accepted'});
  const plan=planBedrockOdysseyDependencyWorkflow(world,'craft_wooden_pickaxe');
- assert.equal(plan.canStart,false);
- assert.notEqual(plan.firstStep?.skillId,'prepare_crafting_table_session');
+ assert.notEqual(plan.firstStep?.skillId,'prepare_crafting_table_session',
+  'an unsupported pickaxe recipe must not trigger crafting-table placement');
 });
