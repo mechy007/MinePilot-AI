@@ -51,6 +51,6 @@ These modules do not create a second client or send packets. No default live gam
 
 ## Reliability acceptance
 
-- Runtime tests include a two-hour simulated 100 ms control-loop soak that checks bounded packet and recovery history, redaction and cleanup behavior. This is a deterministic simulation, not a two-hour live Android session.
+- Runtime tests include a two-hour simulated 100 ms telemetry/recovery soak that exercises bounded packet recording, recovery history, redaction and cleanup behavior. It does not run the full bridge loop and is not a two-hour live Android session.
 - Movement watchdog integration tests verify autonomous waypoint failure/replanning and manual-control release. Real Android/Minecraft PE movement, server correction behavior, and long-duration stability still require device acceptance tests.
 - Action recovery is a guard and audit trail, not a substitute for primitive-specific transaction verification. Every gameplay primitive must continue to supply its own exact authoritative postconditions.
