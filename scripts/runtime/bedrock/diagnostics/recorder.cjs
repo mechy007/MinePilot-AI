@@ -1,6 +1,6 @@
 'use strict';
 
-const ALLOWED=new Set(['status','inspect','plan_obtain','plan_follow','plan_return','plan_collect','plan_workflow','manual_move','manual_stop','stop_movement','agent_start','agent_stop','learning_start','learning_stop','odyssey_observe','odyssey_execute']);
+const ALLOWED=new Set(['status','inspect','plan_obtain','plan_follow','plan_return','plan_collect','plan_workflow','manual_move','manual_stop','stop_movement','agent_start','agent_stop','learning_start','learning_stop','native_skill_start','verified_step','experimental_break','immediate_respawn','autonomy_follow','follow_player','autonomy_stop','odyssey_observe','odyssey_execute']);
 const PACKET_FIELDS=new Set(['position','delta','move_vector','input_data','input_mode','play_mode','interaction_model','yaw','pitch','head_yaw','tick','current_tick','dimension','window_id','container_id','slot','selected_slot','count','network_id','runtime_entity_id','runtime_id','block_position','block_runtime_id','movement_authority','on_ground','teleport','state','mode','action_type','movement_type','reason','status','entryCount','recordCount']);
 function safeSummary(input={}) {
   const output={};
