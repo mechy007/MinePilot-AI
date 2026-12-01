@@ -105,6 +105,7 @@ function createRuntimeExtensions(options={}) {
   if(!detail||typeof detail.requestId!=='string')return null;
   if(detail.status==='ok'&&detail.serverAcknowledged===true&&detail.postconditionVerified===true){
    const ackAt=Number.isFinite(detail.serverAckAt)?detail.serverAckAt:
+    Number.isFinite(detail.postconditionVerifiedAt)?detail.postconditionVerifiedAt:
     Number.isFinite(detail.completedAt)?detail.completedAt:clock();
    actionRecovery.acknowledge(detail.requestId,true,ackAt);
    return actionRecovery.verify(detail.requestId,{serverObserved:true,postconditionVerified:true,
