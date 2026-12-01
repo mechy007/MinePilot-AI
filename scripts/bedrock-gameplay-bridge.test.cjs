@@ -2352,7 +2352,7 @@ test('crafting-table setup can select a server-observed empty slot when placemen
 test('movement watchdog stops a stalled agent step, blocks its waypoint and requests fresh terrain',()=>{
  const calls=[];
  const movement={
-  capability:()=> 'unavailable',snapshot:()=>({active:true}),
+  capability:()=> 'unavailable',snapshot:()=>({active:false,manualOverrideActive:false}),
   releaseManual:()=>calls.push('release_manual'),stop:()=>calls.push('stop')
  };
  const runtimeExtensions={
