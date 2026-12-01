@@ -13,7 +13,7 @@ class ActionRecoveryCoordinator {
     this.cooldownMs = Math.max(250, Math.min(30000, options.cooldownMs ?? 1500));
     this.failureThreshold = Math.max(2, Math.min(8, options.failureThreshold ?? 3));
     this.breakerCooldownMs = Math.max(1000, Math.min(120000, options.breakerCooldownMs ?? 15000));
-    this.maxRetryKeys = Math.max(16, Math.min(512, options.maxRetryKeys ?? 256));
+    this.maxRetryKeys = Math.max(16, Math.min(512, options.maxRetryKeys ?? 512));
     this.maxBreakers = Math.max(8, Math.min(512, options.maxBreakers ?? 256));
     this.maxTotalRetryAuthorizations = Math.max(16, Math.min(10000, options.maxTotalRetryAuthorizations ?? 512));
     this.totalRetryAuthorizations = 0;
