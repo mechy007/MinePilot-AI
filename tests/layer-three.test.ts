@@ -146,21 +146,26 @@ test('hotbar item slots are derived only from full inventory content and fresh s
   items[0] = { network_id: 5, count: 3 };
   items[4] = { network_id: 9, count: 1 };
   p.observeInventory({ window_id: 0, input: items });
-  assert.deepEqual(p.hotbarItems(), {
-    known: true, observedAt: 1000,
-    slots: [
-      { slot: 0, itemName: 'minecraft:oak_log', count: 3, networkId: 5 },
-      { slot: 4, itemName: 'minecraft:stone', count: 1, networkId: 9 }
-    ]
-  });
+  const initial = p.hotbarItems();
+  assert.equal(initial.known, true);
+  assert.equal(initial.observedAt, 1000);
+  assert.equal(initial.slots.length, 9, 'the hotbar view includes explicit empty slots');
+  assert.deepEqual(initial.slots.filter(slot => !slot.empty), [
+    { slot: 0, itemName: 'minecraft:oak_log', count: 3, networkId: 5, empty: false },
+    { slot: 4, itemName: 'minecraft:stone', count: 1, networkId: 9, empty: false }
+  ]);
+  assert.equal(initial.slots.filter(slot => slot.empty).length, 7);
   now = 12000;
   assert.equal(p.observeInventorySlot({ window_id: 0, slot: 0,
     item: { network_id: 0, count: 0 } }), true);
   assert.equal(p.hotbarItems().observedAt, 1000,
     'a single slot update must not refresh the full hotbar snapshot age');
-  assert.deepEqual(p.hotbarItems().slots, [
-    { slot: 4, itemName: 'minecraft:stone', count: 1, networkId: 9 }
+  const afterSlotUpdate = p.hotbarItems();
+  assert.equal(afterSlotUpdate.slots.length, 9);
+  assert.deepEqual(afterSlotUpdate.slots.filter(slot => !slot.empty), [
+    { slot: 4, itemName: 'minecraft:stone', count: 1, networkId: 9, empty: false }
   ]);
+  assert.equal(afterSlotUpdate.slots[0].empty, true);
   assert.equal(p.observeInventorySlot({ window_id: 0, slot: 9,
     item: { network_id: 5, count: 1 } }), false);
   p.reset();
