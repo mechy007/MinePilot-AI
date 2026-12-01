@@ -446,7 +446,7 @@ class BedrockGameplayBridge {
   startGame(packet) {
     if (!packet || typeof packet !== 'object') return;
     stopLocalAutopilot(this, 'new_world_session');
-    this.gameplayAgent?.stop('new_world_session');
+    this.gameplayAgent?.stop?.('new_world_session');
     this.cancelPendingBlockPlacement('new_world_session');
     this.cancelCraftingTableSetup('new_world_session');
     cancelBedrockOdysseyCraftWorkflow(this, 'new_world_session');
@@ -2787,10 +2787,12 @@ class BedrockGameplayBridge {
     if (pendingTransferId && [this.craftingTableSetup.transferRequestId,
       this.craftingTableSetup.displacementRequestId].includes(pendingTransferId))
       this.gameplayTransactions.cancel(reason);
-    if (this.survivalPlacement?.snapshot?.()?.pending?.requestId === this.craftingTableSetup.placementRequestId)
-      this.survivalPlacement.cancel(reason);
-    if (this.containerOpenExecutor?.snapshot?.()?.pending?.requestId === this.craftingTableSetup.openRequestId)
-      this.containerOpenExecutor.cancel(reason);
+    const placementRequestId = this.survivalPlacement?.snapshot?.()?.pending?.requestId;
+    if (placementRequestId && placementRequestId === this.craftingTableSetup.placementRequestId)
+      this.survivalPlacement?.cancel?.(reason);
+    const openRequestId = this.containerOpenExecutor?.snapshot?.()?.pending?.requestId;
+    if (openRequestId && openRequestId === this.craftingTableSetup.openRequestId)
+      this.containerOpenExecutor?.cancel?.(reason);
     this.failCraftingTableSetup(reason); return true;
   }
 
