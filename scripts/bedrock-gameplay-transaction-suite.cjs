@@ -92,6 +92,123 @@ function matchesExpected(actual, expected) {
     item.blockRuntimeId === expected.blockRuntimeId;
 }
 
+function expectedSlotState(slot) {
+  const item = slot?.item;
+  if (!item) return null;
+  return item.empty === true
+    ? { empty: true, networkId: 0, count: 0 }
+    : { empty: false, networkId: item.networkId, count: item.count,
+        metadata: item.metadata, blockRuntimeId: item.blockRuntimeId };
+}
+
+function compatibleArmorItem(itemName, armorSlot) {
+  if (typeof itemName !== 'string') return false;
+  if (armorSlot === 0) return itemName.endsWith('_helmet');
+  if (armorSlot === 1) return itemName.endsWith('_chestplate') || itemName === 'minecraft:elytra';
+  if (armorSlot === 2) return itemName.endsWith('_leggings');
+  if (armorSlot === 3) return itemName.endsWith('_boots');
+  return false;
+}
+
+function planEquipmentChange(ledger, sourceAddress, destinationAddress, options = {}) {
+  if (!ledger || typeof ledger.getSlot !== 'function' ||
+      typeof ledger.playerInventory !== 'function' || typeof ledger.containerSnapshot !== 'function')
+    return { status: 'blocked', reason: 'inventory_ledger_unavailable', executable: false };
+  if (!validAddress(sourceAddress) || !validAddress(destinationAddress))
+    return { status: 'rejected', reason: 'invalid_inventory_slot_address', executable: false };
+
+  const maxAgeMs = options.maxAgeMs ?? 10000;
+  const inventory = ledger.playerInventory({ maxAgeMs });
+  if (!inventory.known || inventory.fresh !== true || inventory.fullSnapshotFresh !== true ||
+      inventory.registryKnown !== true || inventory.unresolvedItemCount !== 0 ||
+      inventory.slotCount !== 36)
+    return { status: 'blocked', reason: 'fresh_resolved_36_slot_inventory_required', executable: false };
+
+  const source = slotSnapshot(ledger, sourceAddress, { maxAgeMs });
+  if (source.status !== 'ready') return { ...source, executable: false };
+  if (source.slot.windowId !== inventory.windowId ||
+      source.slot.container.container_id !== inventory.container.container_id ||
+      source.slot.slot < 0 || source.slot.slot > 35)
+    return { status: 'rejected', reason: 'equipment_source_must_be_player_inventory', executable: false };
+
+  const destination = slotSnapshot(ledger, destinationAddress, { maxAgeMs });
+  if (destination.status !== 'ready') return { ...destination, executable: false };
+  const destinationContainer = destination.slot.container.container_id;
+  if (destination.slot.windowId !== 'inventory' ||
+      !['armor', 'offhand'].includes(destinationContainer))
+    return { status: 'rejected', reason: 'equipment_destination_must_be_armor_or_offhand', executable: false };
+  if (destinationContainer === 'armor' &&
+      (!Number.isInteger(destination.slot.slot) || destination.slot.slot < 0 || destination.slot.slot > 3))
+    return { status: 'rejected', reason: 'invalid_armor_slot', executable: false };
+  if (destinationContainer === 'offhand' && destination.slot.slot !== 0)
+    return { status: 'rejected', reason: 'invalid_offhand_slot', executable: false };
+  if (source.slot.generation !== inventory.generation ||
+      destination.slot.generation !== inventory.generation)
+    return { status: 'blocked', reason: 'inventory_generation_changed', executable: false };
+  if (source.slot.item.empty || source.slot.item.count < 1)
+    return { status: 'blocked', reason: 'equipment_source_item_required', executable: false };
+  if (destination.slot.item.empty && destination.slot.item.stackId !== 0)
+    return { status: 'blocked', reason: 'server_confirmed_empty_equipment_slot_required', executable: false };
+
+  const playerSnapshot = ledger.containerSnapshot({
+    window_id: inventory.windowId, container: inventory.container
+  }, { maxAgeMs });
+  const itemName = playerSnapshot.slots?.[source.slot.slot]?.itemName;
+  if (!playerSnapshot.known || playerSnapshot.fresh !== true ||
+      playerSnapshot.unresolvedItemCount !== 0 || typeof itemName !== 'string')
+    return { status: 'blocked', reason: 'resolved_equipment_item_required', executable: false };
+  if (destinationContainer === 'armor' &&
+      !compatibleArmorItem(itemName, destination.slot.slot))
+    return { status: 'blocked', reason: 'item_incompatible_with_armor_slot', itemName, executable: false };
+
+  const sourceBefore = expectedSlotState(source.slot);
+  const destinationBefore = expectedSlotState(destination.slot);
+  if (!sourceBefore || !destinationBefore)
+    return { status: 'blocked', reason: 'equipment_slot_state_unavailable', executable: false };
+  let action, sourceAfter, destinationAfter;
+  if (destination.slot.item.empty) {
+    action = {
+      type_id: 'take', count: 1,
+      source: { slot_type: { ...source.slot.container }, slot: source.slot.slot,
+        stack_id: source.slot.item.stackId },
+      destination: { slot_type: { ...destination.slot.container }, slot: destination.slot.slot,
+        stack_id: destination.slot.item.stackId }
+    };
+    sourceAfter = source.slot.item.count === 1
+      ? { empty: true, networkId: 0, count: 0 }
+      : { empty: false, networkId: source.slot.item.networkId, count: source.slot.item.count - 1,
+          metadata: source.slot.item.metadata, blockRuntimeId: source.slot.item.blockRuntimeId };
+    destinationAfter = { empty: false, networkId: source.slot.item.networkId, count: 1,
+      metadata: source.slot.item.metadata, blockRuntimeId: source.slot.item.blockRuntimeId };
+  } else {
+    if (JSON.stringify(sourceBefore) === JSON.stringify(destinationBefore))
+      return { status: 'rejected', reason: 'equipment_swap_has_no_observable_change', executable: false };
+    action = {
+      type_id: 'swap',
+      source: { slot_type: { ...source.slot.container }, slot: source.slot.slot,
+        stack_id: source.slot.item.stackId },
+      destination: { slot_type: { ...destination.slot.container }, slot: destination.slot.slot,
+        stack_id: destination.slot.item.stackId }
+    };
+    sourceAfter = destinationBefore;
+    destinationAfter = sourceBefore;
+  }
+
+  return {
+    status: 'ready', reason: 'fresh_server_observed_equipment_change_plan',
+    executable: false, execution: 'awaiting_stack_response_and_both_slot_postconditions',
+    action, itemName, equipmentSlot: { containerId: destinationContainer, slot: destination.slot.slot },
+    sourceAddress: { ...sourceAddress, container: { ...sourceAddress.container } },
+    destinationAddress: { ...destinationAddress, container: { ...destinationAddress.container } },
+    sourceBefore: { ...sourceBefore, slotRevision: source.slot.slotRevision },
+    destinationBefore: { ...destinationBefore, slotRevision: destination.slot.slotRevision },
+    sourceAfter, destinationAfter,
+    generation: inventory.generation,
+    sourceRevision: source.slot.slotRevision,
+    destinationRevision: destination.slot.slotRevision
+  };
+}
+
 class BedrockGameplayTransactionSuite {
   constructor(options = {}) {
     this.ledger = options.ledger;
@@ -102,6 +219,10 @@ class BedrockGameplayTransactionSuite {
     this.coordinator = options.coordinator ?? null;
     this.listeners = new Set();
     this.timeoutMs = options.timeoutMs ?? 10000;
+    this.retryDelayMs = Number.isInteger(options.retryDelayMs)
+      ? Math.max(10, Math.min(1000, options.retryDelayMs)) : 100;
+    this.maxSafeRetries = Number.isInteger(options.maxSafeRetries)
+      ? Math.max(0, Math.min(2, options.maxSafeRetries)) : 1;
     this.onComplete = options.onComplete ?? (() => {});
     this.pending = null;
     this.last = { status: 'idle', reason: 'no_gameplay_transaction' };
@@ -122,6 +243,17 @@ class BedrockGameplayTransactionSuite {
       type_id: 'take', count,
       source: plan.action.source, destination: plan.action.destination
     }], options);
+  }
+
+  startEquip(requestId, sourceAddress, destinationAddress, confirmed = false, options = {}) {
+    if (this.closed) return { status: 'rejected', reason: 'gameplay_transaction_suite_closed' };
+    if (confirmed !== true) return { status: 'rejected', reason: 'confirmation_required' };
+    if (this.pending) return { status: 'rejected', reason: 'gameplay_inventory_transaction_busy' };
+    if (!this.stackRequests?.snapshot?.().enabled)
+      return { status: 'blocked', reason: 'server_authoritative_inventory_not_negotiated' };
+    const plan = planEquipmentChange(this.ledger, sourceAddress, destinationAddress, options);
+    if (plan.status !== 'ready') return plan;
+    return this.dispatch(requestId, 'equip_item', plan, [plan.action], options);
   }
 
   startConsumeFood(requestId, sourceAddress, confirmed = false) {
@@ -190,7 +322,8 @@ class BedrockGameplayTransactionSuite {
         leaseOwner = requestedOwner;
         leaseToken = currentLease.token;
       } else {
-        leaseOwner = kind === 'consume_food' ? 'food_use' : 'inventory_transfer';
+        leaseOwner = kind === 'consume_food' ? 'food_use'
+          : kind === 'equip_item' ? 'equipment' : 'inventory_transfer';
         const lease = this.coordinator.acquireActionLease(leaseOwner, {
           priority: kind === 'consume_food' ? 'safety' : 'navigation',
           actionId: requestId, ttlMs: Math.min(15000, this.timeoutMs + 1000)
@@ -204,11 +337,16 @@ class BedrockGameplayTransactionSuite {
     }
     const pending = {
       requestId, kind, plan, startedAt: this.clock(),
-      acknowledged: false, cancelled: false, timer: null, leaseOwner, leaseToken, ownsLease
+      acknowledged: false, acknowledgedAt: null, cancelled: false, timer: null,
+      retryTimer: null, attempts: 0, safeRetries: 0,
+      firstDispatchedAt: null, lastDispatchedAt: null,
+      leaseOwner, leaseToken, ownsLease
     };
     this.pending = pending;
-    this.last = { status: 'awaiting_server_confirmation', reason: kind + '_request_sent',
-      requestId, kind, serverAcknowledged: false, postconditionVerified: false };
+    this.last = { status: 'awaiting_server_confirmation', reason: kind + '_request_queued',
+      stage: 'queued', requestId, kind, serverAcknowledged: false,
+      postconditionVerified: false, attempts: 0, safeRetries: 0,
+      inputReceivedAt: pending.startedAt };
     pending.timer = setTimeout(() => {
       if (this.pending === pending)
         this.finish('rejected', kind + '_server_postcondition_timeout');
@@ -223,13 +361,71 @@ class BedrockGameplayTransactionSuite {
       }, 1000);
       pending.leaseTimer.unref?.();
     }
-    this.stackRequests.send(actions, { timeoutMs: 5000 }).then(() => {
+    this.sendAttempt(pending, actions);
+    return { status: 'accepted', reason: kind + '_request_queued_waiting_for_server_postcondition',
+      requestId, kind, attempts: pending.attempts, safeRetries: pending.safeRetries,
+      awaitingServerConfirmation: true, executable: false };
+  }
+
+  preconditionsUnchanged(pending) {
+    const plan = pending?.plan;
+    if (!plan?.sourceAddress || !plan?.sourceBefore ||
+        this.ledger?.snapshot?.().generation !== plan.generation) return false;
+    const source = this.ledger.getSlot(plan.sourceAddress, { maxAgeMs: 10000 });
+    if (!matchesExpected(source, plan.sourceBefore)) return false;
+    if (plan.destinationAddress && plan.destinationBefore) {
+      const destination = this.ledger.getSlot(plan.destinationAddress, { maxAgeMs: 10000 });
+      if (!matchesExpected(destination, plan.destinationBefore)) return false;
+    }
+    return true;
+  }
+
+  sendAttempt(pending, actions) {
+    if (this.pending !== pending) return false;
+    if (!this.preconditionsUnchanged(pending))
+      return this.finish('rejected', 'inventory_precondition_changed_before_dispatch');
+    pending.attempts++;
+    const attemptedAt = this.clock();
+    const beforeRequestId = this.stackRequests?.snapshot?.().pendingRequestId ?? null;
+    let request;
+    try { request = this.stackRequests.send(actions, { timeoutMs: 5000 }); }
+    catch (error) { request = Promise.reject(error); }
+    const afterRequestId = this.stackRequests?.snapshot?.().pendingRequestId ?? null;
+    const actuallyQueued = afterRequestId !== null && afterRequestId !== beforeRequestId;
+    if (actuallyQueued) {
+      pending.lastDispatchedAt = attemptedAt;
+      if (pending.firstDispatchedAt === null) pending.firstDispatchedAt = attemptedAt;
+    }
+    this.last = { ...this.last, stage: actuallyQueued ? 'request_sent' : 'request_attempted',
+      attempts: pending.attempts, safeRetries: pending.safeRetries,
+      lastAttemptAt: attemptedAt };
+    Promise.resolve(request).then(() => {
       if (this.pending !== pending) return;
       pending.acknowledged = true;
-      this.last = { ...this.last, serverAcknowledged: true };
+      pending.acknowledgedAt = this.clock();
+      this.last = { ...this.last, stage: 'awaiting_authoritative_postcondition',
+        serverAcknowledged: true, serverAckAt: pending.acknowledgedAt,
+        attempts: pending.attempts, safeRetries: pending.safeRetries };
       this.check();
     }).catch(error => {
       if (this.pending !== pending) return;
+      if (error?.outcome === 'busy' && pending.safeRetries < this.maxSafeRetries) {
+        if (!this.preconditionsUnchanged(pending))
+          return this.finish('rejected', 'inventory_precondition_changed_before_safe_retry');
+        pending.safeRetries++;
+        this.last = { ...this.last, status: 'awaiting_server_confirmation',
+          reason: 'stack_request_busy_safe_retry_scheduled', stage: 'safe_retry_wait',
+          attempts: pending.attempts, safeRetries: pending.safeRetries, lastError: 'busy' };
+        pending.retryTimer = setTimeout(() => {
+          pending.retryTimer = null;
+          if (this.pending !== pending) return;
+          if (!this.preconditionsUnchanged(pending))
+            return this.finish('rejected', 'inventory_precondition_changed_before_safe_retry');
+          this.sendAttempt(pending, actions);
+        }, this.retryDelayMs);
+        pending.retryTimer.unref?.();
+        return;
+      }
       const reason = error?.outcome === 'server_rejected' ? 'bedrock_inventory_action_rejected'
         : error?.outcome === 'timeout' ? 'bedrock_inventory_action_timeout'
           : error?.outcome === 'unsupported' ? 'server_authoritative_inventory_not_negotiated'
@@ -237,8 +433,7 @@ class BedrockGameplayTransactionSuite {
               : 'bedrock_inventory_action_failed';
       this.finish('rejected', reason);
     });
-    return { status: 'accepted', reason: kind + '_request_queued_waiting_for_server_postcondition',
-      requestId, kind, awaitingServerConfirmation: true, executable: false };
+    return true;
   }
 
   check() {
@@ -255,7 +450,7 @@ class BedrockGameplayTransactionSuite {
     const sourceMatches = matchesExpected(source, pending.plan.sourceAfter) &&
       source.slotRevision > pending.plan.sourceBefore.slotRevision;
     let complete = sourceMatches;
-    if (pending.kind === 'transfer') {
+    if (pending.kind === 'transfer' || pending.kind === 'equip_item') {
       const destination = this.ledger.getSlot(pending.plan.destinationAddress, { maxAgeMs: 10000 });
       complete = sourceMatches && matchesExpected(destination, pending.plan.destinationAfter) &&
         destination.slotRevision > pending.plan.destinationBefore.slotRevision;
@@ -271,11 +466,20 @@ class BedrockGameplayTransactionSuite {
         hungerAfter > pending.plan.hungerBefore;
     }
     if (!complete) return false;
+    const completedAt = this.clock();
     const details = {
       status: 'ok', reason: pending.kind + '_server_ack_and_postcondition_verified',
       requestId: pending.requestId, kind: pending.kind,
       serverAcknowledged: true, postconditionVerified: true,
-      completedAt: this.clock()
+      attempts: pending.attempts, safeRetries: pending.safeRetries,
+      inputReceivedAt: pending.startedAt,
+      firstDispatchedAt: pending.firstDispatchedAt,
+      lastDispatchedAt: pending.lastDispatchedAt,
+      serverAckAt: pending.acknowledgedAt,
+      postconditionVerifiedAt: completedAt, completedAt,
+      ...(pending.kind === 'equip_item' ? {
+        equipmentSlot: { ...pending.plan.equipmentSlot }, itemName: pending.plan.itemName
+      } : {})
     };
     if (pending.kind === 'consume_food')
       details.food = pending.plan.itemName;
@@ -305,13 +509,21 @@ class BedrockGameplayTransactionSuite {
     if (!pending) return false;
     this.pending = null;
     if (pending.timer) clearTimeout(pending.timer);
+    if (pending.retryTimer) clearTimeout(pending.retryTimer);
     if (pending.leaseTimer) clearInterval(pending.leaseTimer);
     if (pending.ownsLease && pending.leaseOwner && pending.leaseToken)
       this.coordinator?.releaseActionLease?.(pending.leaseOwner, pending.leaseToken, reason);
+    const completedAt = this.clock();
     this.last = details ?? {
       status, reason, requestId: pending.requestId, kind: pending.kind,
       serverAcknowledged: pending.acknowledged === true,
-      postconditionVerified: false, completedAt: this.clock()
+      postconditionVerified: false,
+      attempts: pending.attempts, safeRetries: pending.safeRetries,
+      inputReceivedAt: pending.startedAt,
+      firstDispatchedAt: pending.firstDispatchedAt,
+      lastDispatchedAt: pending.lastDispatchedAt,
+      serverAckAt: pending.acknowledgedAt,
+      postconditionVerifiedAt: null, completedAt
     };
     try { this.onComplete({ ...this.last }); } catch {}
     for (const listener of [...this.listeners]) {
@@ -340,6 +552,8 @@ class BedrockGameplayTransactionSuite {
       pending: this.pending ? {
         requestId: this.pending.requestId, kind: this.pending.kind,
         acknowledged: this.pending.acknowledged, cancelled: this.pending.cancelled,
+        attempts: this.pending.attempts, safeRetries: this.pending.safeRetries,
+        stage: this.last.stage ?? 'queued',
         ageMs: Math.max(0, this.clock() - this.pending.startedAt)
       } : null,
       last: { ...this.last }
@@ -348,6 +562,6 @@ class BedrockGameplayTransactionSuite {
 }
 
 module.exports = {
-  BedrockGameplayTransactionSuite, planContainerTransfer, FOOD_ITEMS,
+  BedrockGameplayTransactionSuite, planContainerTransfer, planEquipmentChange, FOOD_ITEMS,
   matchesExpected, validAddress
 };

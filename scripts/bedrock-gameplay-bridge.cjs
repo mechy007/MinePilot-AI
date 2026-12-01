@@ -1774,6 +1774,11 @@ class BedrockGameplayBridge {
           raw.requestId, args.sourceAddress, raw.confirmed === true
         ) ?? { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
       }
+      if (raw.primitive === 'equipItem') {
+        return this.gameplayTransactions?.startEquip?.(
+          raw.requestId, args.sourceAddress, args.destinationAddress, raw.confirmed === true
+        ) ?? { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      }
       if (raw.primitive === 'exploreUntil') {
         const result = this.gameplayAgent?.start(this, { confirmed: true, goal: 'explore' }) ??
           { status: 'rejected', reason: 'gameplay_agent_unavailable' };
@@ -2952,9 +2957,11 @@ class BedrockGameplayBridge {
     // agent_start performs its own tick before replacing the current task.
     // All other commands share the normal single 100 ms runtime tick.
     const requestId = typeof command?.requestId === 'string' ? command.requestId : '';
+    const inputReceivedAt = this.clock();
     const timingAction = command?.action === 'odyssey_execute'
       ? ({ placeBlock: 'place_block', breakBlock: 'break_block', craftRecipe: 'craft_recipe',
-          openContainer: 'open_container', useItem: 'interact_with_block', attack: 'attack' }[command?.primitive] ?? command?.primitive)
+          openContainer: 'open_container', useItem: 'interact_with_block',
+          equipItem: 'equip_item', attack: 'attack' }[command?.primitive] ?? command?.primitive)
       : command?.action;
     if (requestId) this.actionTimeManager.begin(requestId, timingAction);
     const movementStartPosition = command?.action === 'manual_move' && finitePosition(this.position)
@@ -2979,6 +2986,10 @@ class BedrockGameplayBridge {
         ? command.requestId : '',
       status: completedPlacement?.status ?? result.status,
       reason: completedPlacement?.reason ?? result.reason,
+      ...(requestId ? { diagnostics: {
+        inputReceivedAt, dispatchedAt, serverAckAt: null,
+        postconditionVerifiedAt: null, serverConfirmed: false
+      } } : {}),
       dispatchAccepted: result.accepted === true || result.status === 'accepted' || result.status === 'ok',
       executionStage: result.status === 'rejected' || result.status === 'failed' ? 'rejected'
         : result.status === 'preview' ? 'preview_only'
@@ -3055,8 +3066,21 @@ class BedrockGameplayBridge {
         serverConfirmation: completion.kind === 'container_open' ? 'server_container_open_verified'
           : completion.kind === 'survival_placement' ? 'block_and_inventory_verified'
           : completion.kind === 'consume_food' ? 'inventory_and_hunger_verified'
-            : completion.kind === 'transfer' ? 'source_and_destination_inventory_verified'
-              : completion.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
+            : completion.kind === 'equip_item' ? 'equipment_slots_verified'
+              : completion.kind === 'transfer' ? 'source_and_destination_inventory_verified'
+                : completion.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
+        diagnostics: {
+          ...(receipt.diagnostics ?? {}),
+          serverAckAt: Number.isFinite(completion.serverAckAt) ? completion.serverAckAt : null,
+          postconditionVerifiedAt: Number.isFinite(completion.postconditionVerifiedAt)
+            ? completion.postconditionVerifiedAt
+            : completion.status === 'ok' ? completion.completedAt ?? null : null,
+          serverConfirmed: completion.status === 'ok',
+          serverAcknowledged: completion.serverAcknowledged === true,
+          postconditionVerified: completion.postconditionVerified === true,
+          attempts: Number.isInteger(completion.attempts) ? completion.attempts : null,
+          safeRetries: Number.isInteger(completion.safeRetries) ? completion.safeRetries : 0
+        },
         awaitingServerConfirmation: false,
         gameplayPostcondition: completion
       });
@@ -3079,6 +3103,7 @@ class BedrockGameplayBridge {
     if (!detail || typeof detail.requestId !== 'string') return false;
     const actionTiming = this.actionTimeManager.complete(detail.requestId, {
       status: detail.status, serverConfirmed: detail.status === 'ok',
+      serverAckAt: Number.isFinite(detail.serverAckAt) ? detail.serverAckAt : undefined,
       completedAt: detail.completedAt
     });
     const receipt = this.lastReceipt?.requestId === detail.requestId ? this.lastReceipt : null;
@@ -3091,8 +3116,21 @@ class BedrockGameplayBridge {
         serverConfirmation: detail.kind === 'container_open' ? 'server_container_open_verified'
           : detail.kind === 'survival_placement' ? 'block_and_inventory_verified'
           : detail.kind === 'consume_food' ? 'inventory_and_hunger_verified'
-            : detail.kind === 'transfer' ? 'source_and_destination_inventory_verified'
-              : detail.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
+            : detail.kind === 'equip_item' ? 'equipment_slots_verified'
+              : detail.kind === 'transfer' ? 'source_and_destination_inventory_verified'
+                : detail.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
+        diagnostics: {
+          ...(receipt.diagnostics ?? {}),
+          serverAckAt: Number.isFinite(detail.serverAckAt) ? detail.serverAckAt : null,
+          postconditionVerifiedAt: Number.isFinite(detail.postconditionVerifiedAt)
+            ? detail.postconditionVerifiedAt
+            : detail.status === 'ok' ? detail.completedAt ?? null : null,
+          serverConfirmed: detail.status === 'ok',
+          serverAcknowledged: detail.serverAcknowledged === true,
+          postconditionVerified: detail.postconditionVerified === true,
+          attempts: Number.isInteger(detail.attempts) ? detail.attempts : null,
+          safeRetries: Number.isInteger(detail.safeRetries) ? detail.safeRetries : 0
+        },
         awaitingServerConfirmation: false,
         gameplayPostcondition: { ...detail },
         ...(actionTiming ? { actionTiming } : {})

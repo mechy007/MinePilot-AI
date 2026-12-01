@@ -295,6 +295,10 @@ test('Bedrock gameplay bridge routes confirmed food and container transaction pr
       calls.push({ kind: 'consume', args });
       return { status: 'accepted', reason: 'consume_queued', requestId: args[0] };
     },
+    startEquip(...args) {
+      calls.push({ kind: 'equip', args });
+      return { status: 'accepted', reason: 'equip_queued', requestId: args[0] };
+    },
     observeInventory() { return false; },
     observeVitals() { return false; },
     snapshot() { return { pending: null, last: { status: 'idle' } }; },
@@ -313,9 +317,18 @@ test('Bedrock gameplay bridge routes confirmed food and container transaction pr
     primitive: 'consumeFood', confirmed: true,
     args: { sourceAddress: { window_id: 0, container: { container_id: 'hotbar_and_inventory' }, slot: 0 } }
   });
+  const equip = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'equip-armor', action: 'odyssey_execute',
+    primitive: 'equipItem', confirmed: true,
+    args: {
+      sourceAddress: { window_id: 0, container: { container_id: 'hotbar_and_inventory' }, slot: 10 },
+      destinationAddress: { window_id: 0, container: { container_id: 'armor' }, slot: 0 }
+    }
+  });
   assert.equal(transfer.status, 'accepted');
   assert.equal(eat.status, 'accepted');
-  assert.equal(calls.length, 2);
+  assert.equal(equip.status, 'accepted');
+  assert.equal(calls.length, 3);
   assert.equal(calls[0].kind, 'transfer');
   assert.equal(calls[0].args[0], 'container-transfer');
   assert.deepEqual(calls[0].args[2], {
@@ -326,12 +339,15 @@ test('Bedrock gameplay bridge routes confirmed food and container transaction pr
   assert.equal(calls[1].kind, 'consume');
   assert.equal(calls[1].args[0], 'consume-food');
   assert.equal(calls[1].args[2], true);
+  assert.equal(calls[2].kind, 'equip');
+  assert.equal(calls[2].args[0], 'equip-armor');
+  assert.equal(calls[2].args[3], true);
   const unconfirmed = bridge.execute({
     version: 'minepilot.gameplay.v1', requestId: 'no-confirm', action: 'odyssey_execute',
     primitive: 'consumeFood', confirmed: false, args: {}
   });
   assert.equal(unconfirmed.reason, 'confirmation_required');
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   bridge.stop();
 });
 

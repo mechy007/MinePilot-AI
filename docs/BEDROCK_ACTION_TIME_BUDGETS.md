@@ -40,3 +40,10 @@ A step's timer starts at executor dispatch and remains pending while its asynchr
 Composite goals remain unbudgeted as parent tasks. For example, a wooden-pickaxe workflow can take longer than three seconds overall; its mining, crafting, equipment, placement, and interaction steps are measured independently. Any internal primitive that is not surfaced as a scheduler step must be measured by its own bridge transaction hook before it can be considered covered by this acceptance target.
 
 The scheduler snapshot exposes the active timing category and the last completed step timing. This is instrumentation only: it does not alter execution ordering, relax safety checks, or claim that a target was met without a completed measurement.
+
+
+## Transaction retries and correlated receipts
+
+Inventory and equipment transactions may retry once when the stack-request manager reports **busy**, because that outcome is produced before a new request is sent. The retry is delayed and rechecks the same fresh source/destination slot states and inventory generation. If any precondition changed, the transaction fails closed. A server rejection, response timeout, packet write error, session close, or missing postcondition is never blindly retried: the server may already have applied a non-idempotent action even when its response was lost.
+
+The bridge receipt records command input time, local dispatch time, server acknowledgement time when exposed by the executor, and the later authoritative postcondition time. Inventory/equipment completion also records attempts and safe-retry count. A stack response alone is not success; both affected slots must show the expected fresh server state at newer slot revisions.

@@ -40,7 +40,7 @@ The source API surface is mapped to MinePilot-owned contracts:
 | inventory | Bedrock inventory ledger with freshness/revision checks | Read-only evidence available |
 | world_query | Decoded Bedrock terrain/entity observations | Partial; unknown/stale data rejected |
 | pathfinder | Existing bounded gameplay agent and shared navigation | Experimental; server-position verified |
-| equip | Server-confirmed hotbar/equipment transactions | Partial; four hotbar tools supported |
+| equip | Server-confirmed hotbar selection plus armor/offhand slot transactions | Partial; four hotbar tools and verified armor/offhand moves/swaps supported |
 | place_block | Guarded Bedrock block-placement path | Partial; single operator-only path, not survival placement |
 | item_use | Bedrock item-use transaction | Blocked pending host acknowledgement and postconditions |
 
@@ -70,7 +70,7 @@ They still depend on experimental mining/navigation and authoritative inventory 
 ## Gaps that still require actual executors
 
 1. **Mining and gathering:** bounded target discovery over decoded loaded chunks, quantity missions, capacity checks, post-break inventory verification and cancellation/reselection.
-2. **Equipment:** armor/offhand moves, complete tool tier checks, durability planning and replacement reservations.
+2. **Equipment:** armor/offhand moves and swaps now use server-issued stack IDs, a correlated stack response and fresh postconditions for both slots. Remaining work: complete tool-tier checks, durability planning, replacement reservations and broader live-device protocol coverage.
 3. **Crafting:** exact-name 2x2 and 3x3 recipe transactions are supported when the live crafting-table session gate is satisfied. Remaining work: automatic table-item hotbar preparation, safe placement-site selection, place→open orchestration, recipe ingredient reservation, and end-to-end restart/recovery.
 4. **Furnace and cooking:** container lifecycle, fuel accounting, asynchronous smelting/cooking and exact output verification.
 5. **Item use and buckets:** one-shot request/acknowledgement handling, target/range checks and server-confirmed item/world/vitals changes.
