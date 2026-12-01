@@ -2335,7 +2335,7 @@ test('crafting-table setup can select a server-observed empty slot when placemen
  bridge.spawned=true;bridge.closed=false;bridge.dimension=0;
  bridge.selectedHotbarSlot=4;bridge.lastEquipmentSlot=4;
  bridge.lastEquipmentNetworkId=77;bridge.lastEquipmentAt=now;
- bridge.layerThree={hotbarItems:()=>({known:true,observedAt:now,slots:[]})};
+ bridge.layerThree={hotbarItems:()=>({known:true,observedAt:now,slots:[]}),reset:()=>{}};
  bridge.craftingTableSetup={status:'running',phase:'awaiting_open_hand_selection',
   requestId:'table-only',position:{x:1,y:64,z:0}};
  const result=bridge.prepareCraftingTableOpen();
@@ -2364,7 +2364,8 @@ test('movement watchdog stops a stalled agent step, blocks its waypoint and requ
  });
  bridge.gameplayAgent={
   snapshot:()=>({active:true}),
-  noteFailure:reason=>calls.push(['agent_note_failure',reason])
+  noteFailure:reason=>calls.push(['agent_note_failure',reason]),
+  stop:()=>{}
  };
  assert.equal(bridge.handleMovementWatchdog({stuck:true}),true);
  assert.deepEqual(calls,[
