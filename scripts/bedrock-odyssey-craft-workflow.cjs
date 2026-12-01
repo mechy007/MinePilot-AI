@@ -158,16 +158,16 @@ function buildCraftPlan(skillId, world, args = {}) {
     }
 
     for (const ingredient of recipe.ingredients) {
-      const dependency = ensure(ingredient.name, ingredient.count * craftsNeeded, depth + 1);
+      const consumed = ingredient.count * craftsNeeded;
+      const dependency = ensure(ingredient.name, consumed, depth + 1);
       if (!dependency.ok) {
         visiting.delete(itemName);
         return dependency;
       }
-    }
-
-    for (const ingredient of recipe.ingredients) {
+      // Reserve this ingredient before planning the next one. Later ingredients
+      // may depend on the same stock (for example planks used for both sticks
+      // and a table), so planning them against unreserved stock overcommits it.
       const current = available.get(ingredient.name) ?? 0;
-      const consumed = ingredient.count * craftsNeeded;
       if (current < consumed) {
         visiting.delete(itemName);
         return { ok: false, reason: 'craft_plan_inventory_reconciliation_failed',
