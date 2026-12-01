@@ -224,7 +224,7 @@ class BedrockGameplayBridge {
           'movement_authority', 'on_ground', 'teleport', 'window_id', 'container_id',
           'slot', 'selected_slot', 'select_slot', 'count', 'network_id', 'block_id',
           'block_position', 'action_type', 'movement_type', 'flags', 'health', 'food',
-          'saturation', 'difficulty', 'enable_commands', 'permission_level', 'reason']) {
+          'saturation', 'difficulty', 'enable_commands', 'permission_level']) {
           const value = payload[key];
           if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) ||
               (typeof value === 'string' && value.length <= 96) ||
