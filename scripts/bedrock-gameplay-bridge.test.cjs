@@ -36,6 +36,31 @@ function initialized(client, bridge) {
   // later tests assert zero unsolicited *gameplay* input packets.
   client.sent.length = 0;
 }
+test('odyssey dropItem dispatches through the shared confirmed inventory transaction executor', () => {
+  const client = new Client();
+  const calls = [];
+  const gameplayTransactions = {
+    startDrop(...args) {
+      calls.push(args);
+      return { status: 'accepted', reason: 'drop_request_queued_waiting_for_server_postcondition',
+        awaitingServerConfirmation: true };
+    },
+    close() {}
+  };
+  const bridge = new BedrockGameplayBridge(client, { gameplayTransactions });
+  const sourceAddress = {
+    window_id: 0, container: { container_id: 'hotbar_and_inventory' }, slot: 4
+  };
+  const result = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'drop-bridge-1',
+    action: 'odyssey_execute', confirmed: true, primitive: 'dropItem',
+    args: { sourceAddress, count: 2 }
+  });
+  assert.equal(result.status, 'accepted');
+  assert.deepEqual(calls, [['drop-bridge-1', sourceAddress, 2, true]]);
+  bridge.stop();
+});
+
 test('manual move commands reach the active controller and release through the same bridge', () => {
   const client = new Client();
   let received = null;

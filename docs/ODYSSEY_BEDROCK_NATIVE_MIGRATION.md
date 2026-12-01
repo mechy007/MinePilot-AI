@@ -37,7 +37,7 @@ The source API surface is mapped to MinePilot-owned contracts:
 
 | ODYSSEY API | MinePilot Bedrock replacement | Current status |
 |---|---|---|
-| inventory | Bedrock inventory ledger with freshness/revision checks | Read-only evidence available |
+| inventory | Bedrock inventory ledger plus server-acknowledged transfer, drop, food-use and equipment stack transactions | Partial; fresh slot postconditions are verified; world pickup remains a separate observed-entity workflow |
 | world_query | Decoded Bedrock terrain/entity observations | Partial; unknown/stale data rejected |
 | pathfinder | Existing bounded gameplay agent and shared navigation | Experimental; server-position verified |
 | equip | Server-confirmed hotbar selection plus armor/offhand slot transactions | Partial; four hotbar tools and verified armor/offhand moves/swaps supported |
@@ -111,3 +111,10 @@ The existing survival placement and container-open executors provide individuall
 The wooden-pickaxe dependency path now invokes a bounded table-setup subworkflow after the table recipe is satisfied and before the 3x3 pickaxe recipe is dispatched. It requires a fresh, fully resolved 36-slot player inventory and a crafting-table stack. If the stack is outside the hotbar, it moves one item to a server-observed empty hotbar slot using the existing item-stack transfer transaction and waits for both the matching server acknowledgement and exact source/destination slot postconditions. It selects the table and waits for the matching server equipment packet, then searches only fresh nearby terrain for a solid support block with an observed air cell above it. The existing survival placement executor must verify the exact crafting-table block update and one-item inventory decrement. Finally, the existing container-open executor must receive a matching server window-open event; the terrain cache must still identify that position as a crafting table and the player must remain in reach. Only then does the dependency scheduler continue to the 3x3 wooden-pickaxe recipe.
 
 The setup is bounded to a 45-second deadline and is cancellable with the parent dependency workflow or world-session shutdown. It can also free a full hotbar by moving a non-selected occupied hotbar stack into a server-observed empty main-inventory slot, then moving the table into the freed hotbar slot. It never drops items or displaces the currently selected slot. It fails closed if no safe non-selected slot or empty main-inventory slot exists, if selection state is unknown, if no fresh safe placement site exists, or if mode, inventory, terrain, session or server acknowledgement checks fail. It does not navigate to a distant placement site or recover automatically from a failed placement; those cases report a blocker.
+
+
+## Server-verified inventory drop transaction
+
+The shared inventory transaction suite exposes an explicit-confirmation `dropItem` primitive. It accepts only a fresh, resolved 36-slot player inventory, the exact server-issued source stack ID, and a bounded item count. The request uses Bedrock's `drop` stack action with random dropping disabled. A matching `item_stack_response` is necessary but not sufficient: the executor also requires a newer fresh server slot revision with the exact expected source-stack decrement (or an authoritative empty slot).
+
+The common transaction dispatcher serializes the operation with inventory/equipment work, records attempts and safe retries, and retries only a known-not-sent busy request after rechecking the original slot preconditions. A timeout, rejection, session loss or ambiguous result is never blindly retried because dropping is non-idempotent. The receipt reports the server response and inventory postcondition separately. This confirms the inventory drop transaction; it does not claim that a later world pickup or entity interaction has occurred.
