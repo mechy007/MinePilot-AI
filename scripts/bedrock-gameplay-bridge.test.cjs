@@ -2407,3 +2407,29 @@ test('bridge records inbound server packets and successfully queued outbound inp
  assert.equal(JSON.stringify(events).includes('xuid'),false);
  bridge.stop();
 });
+
+
+test('action circuit-breaker rejection prevents command execution and writes a blocked receipt',()=>{
+ const directory=mkdtempSync(join(tmpdir(),'minepilot-action-breaker-'));
+ const commandPath=join(directory,'command.json'),receiptPath=join(directory,'receipt.json');
+ const client=new Client(),recorded=[];
+ const bridge=new BedrockGameplayBridge(client,{
+  commandPath,receiptPath,
+  runtimeExtensions:{
+   beginAction:()=>({status:'blocked',reason:'action_circuit_breaker_open'}),
+   recordCommand:(command,result)=>recorded.push({command,result})
+  }
+ });
+ writeFileSync(commandPath,JSON.stringify({
+  version:'minepilot.gameplay.v1',requestId:'breaker-blocked-1',
+  action:'odyssey_execute',primitive:'placeBlock',args:{}
+ }));
+ bridge.poll();
+ const receipt=JSON.parse(readFileSync(receiptPath,'utf8'));
+ assert.equal(receipt.status,'blocked');
+ assert.equal(receipt.reason,'action_circuit_breaker_open');
+ assert.equal(recorded.length,1);
+ assert.equal(client.sent.some(packet=>packet.packet==='player_auth_input'),false);
+ bridge.stop();
+ rmSync(directory,{recursive:true,force:true});
+});
