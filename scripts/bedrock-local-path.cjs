@@ -38,7 +38,23 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
  if(Math.abs(s.x-g.x)>radius||Math.abs(s.z-g.z)>radius)return fail('target_outside_verified_local_radius');
  if(Math.abs(s.y-g.y)>verticalRadius)return fail('target_outside_verified_vertical_radius');
  if(!safe(s.x,s.y,s.z))return fail('start_not_verified_walkable');
- if(!safe(g.x,g.y,g.z))return fail('target_not_verified_walkable');
+ // A bounded waypoint can land inside a newly observed obstacle even when a
+ // valid route exists around it. Try nearby verified endpoints instead of
+ // rejecting the whole goal; the A* search still proves every traversed cell.
+ const endpointCandidates=[];
+ if(safe(g.x,g.y,g.z))endpointCandidates.push(g);
+ else{
+  for(let ring=1;ring<=2;ring++)for(let dx=-ring;dx<=ring;dx++)for(let dz=-ring;dz<=ring;dz++){
+   if(Math.max(Math.abs(dx),Math.abs(dz))!==ring)continue;
+   const candidate={x:g.x+dx,y:g.y,z:g.z+dz};
+   if(Math.abs(s.x-candidate.x)>radius||Math.abs(s.z-candidate.z)>radius)continue;
+   if(safe(candidate.x,candidate.y,candidate.z))endpointCandidates.push(candidate);
+  }
+  endpointCandidates.sort((a,b)=>
+   (Math.abs(a.x-g.x)+Math.abs(a.z-g.z))-(Math.abs(b.x-g.x)+Math.abs(b.z-g.z))||
+   (Math.abs(a.x-s.x)+Math.abs(a.z-s.z))-(Math.abs(b.x-s.x)+Math.abs(b.z-s.z)));
+ }
+ if(!endpointCandidates.length)return fail('target_not_verified_walkable');
  const neighbors=p=>{
   const out=[],from=typeAt(p.x,p.y,p.z);
   for(const [dx,dz] of CARDINAL){
@@ -67,7 +83,9 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
   }
   return out;
  };
- const result=searchVoxelAStar({start:s,goal:new GoalBlock(g.x,g.y,g.z),isStandable:safe,getNeighbors:neighbors,
+ let result=null,lastFailure=null;
+ for(const endpoint of endpointCandidates){
+  const attempt=searchVoxelAStar({start:s,goal:new GoalBlock(endpoint.x,endpoint.y,endpoint.z),isStandable:safe,getNeighbors:neighbors,
   canTraverse:(from,to,edge)=>{
    const a=typeAt(from.x,from.y,from.z),b=typeAt(to.x,to.y,to.z),mode=edge?.mode;
    const dx=Math.abs(to.x-from.x),dy=Math.abs(to.y-from.y),dz=Math.abs(to.z-from.z);
@@ -84,7 +102,10 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
   },
   cost:(from,to,edge)=>estimateStepCost({mode:['climb_attach','climb_detach'].includes(edge?.mode)?'climb':edge?.mode,verified:edge?.verified===true}),
   horizontalRadius:radius,verticalRadius,maxExpanded:options.maxExpanded??768,maxPath:options.maxPathLength??96});
- if(result.status!=='preview')return fail(result.reason,result.expanded);
+  if(result.status==='preview')break;
+  lastFailure=result;
+ }
+ if(!result||result.status!=='preview')return fail(lastFailure?.reason??'no_verified_endpoint_route',lastFailure?.expanded??0);
  if(result.path.length<2)return fail('target_already_reached',result.expanded);
  for(let i=0;i<result.path.length;i++){
   const p=result.path[i];if(!safe(p.x,p.y,p.z))return fail('route_cell_not_safe',result.expanded);
