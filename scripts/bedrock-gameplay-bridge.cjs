@@ -2643,12 +2643,13 @@ class BedrockGameplayBridge {
     const candidateSlot = typeof candidate === 'number' ? candidate : candidate.slot;
     const candidateCount = typeof candidate === 'number' ? 0 : candidate.count;
     const candidateItemName = typeof candidate === 'number' ? '' : candidate.itemName;
+    const candidateNetworkId = typeof candidate === 'number' ? 0 : candidate.networkId;
     const result = candidateCount > 0
       ? this.selectHotbarItem(candidateItemName) : this.selectHotbarSlot(candidateSlot);
     if (result.status === 'ok') return this.startCraftingTableOpen();
     if (result.status !== 'accepted') return this.failCraftingTableSetup(result.reason ?? 'open_hand_selection_failed');
     state.expectedOpenHandSlot = candidateSlot;
-    state.expectedOpenHandNetworkId = candidateCount > 0 ? candidate.networkId : 0;
+    state.expectedOpenHandNetworkId = candidateCount > 0 ? candidateNetworkId : 0;
     state.phase = 'awaiting_open_hand_selection';
     return this.craftingTableSetupSnapshot();
   }
