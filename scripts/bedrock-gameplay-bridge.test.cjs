@@ -2347,3 +2347,46 @@ test('crafting-table setup can select a server-observed empty slot when placemen
  assert.equal(client.sent.at(-1).value.selected_slot,0);
  bridge.stop();
 });
+
+
+test('movement watchdog stops a stalled agent step, blocks its waypoint and requests fresh terrain',()=>{
+ const calls=[];
+ const movement={
+  capability:()=> 'unavailable',snapshot:()=>({active:true}),
+  releaseManual:()=>calls.push('release_manual'),stop:()=>calls.push('stop')
+ };
+ const runtimeExtensions={
+  markMovementRecovery:()=>calls.push('reset_watchdog'),
+  recordSystem:(type,detail)=>calls.push([type,detail.outcome])
+ };
+ const bridge=new BedrockGameplayBridge(new Client(),{
+  movement,runtimeExtensions,terrainCheck:{check:()=>{calls.push('terrain_refresh');return {columnsRequested:1};}}
+ });
+ bridge.gameplayAgent={
+  snapshot:()=>({active:true}),
+  noteFailure:reason=>calls.push(['agent_note_failure',reason])
+ };
+ assert.equal(bridge.handleMovementWatchdog({stuck:true}),true);
+ assert.deepEqual(calls,[
+  ['agent_note_failure','movement_watchdog_stall'],
+  'reset_watchdog','terrain_refresh',
+  ['movement_watchdog','agent_failed_waypoint_and_replanning']
+ ]);
+ bridge.stop();
+});
+
+test('movement watchdog releases manual controls when no autonomous agent owns movement',()=>{
+ const calls=[];
+ const movement={
+  capability:()=> 'unavailable',snapshot:()=>({active:true}),
+  releaseManual:()=>calls.push('release_manual'),
+  stop:reason=>calls.push(['stop',reason])
+ };
+ const bridge=new BedrockGameplayBridge(new Client(),{
+  movement,runtimeExtensions:{markMovementRecovery:()=>calls.push('reset_watchdog')},
+  terrainCheck:{check:()=>({columnsRequested:0})}
+ });
+ assert.equal(bridge.handleMovementWatchdog({stuck:true}),true);
+ assert.deepEqual(calls,['release_manual',['stop','movement_watchdog_stall'],'reset_watchdog']);
+ bridge.stop();
+});
