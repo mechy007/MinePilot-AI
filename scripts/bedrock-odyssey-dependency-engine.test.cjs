@@ -237,6 +237,7 @@ test('root wood mining ignores existing planks and dispatches a real log gather'
   );
   assert.equal(started.status, 'running');
   assert.equal(started.activeStep.skillId, 'mine_wood_log');
+  assert.deepEqual(started.limits, { maxGraphNodes: 183, maxStepAttempts: 8 });
   assert.ok(world.currentTarget, 'existing planks cannot satisfy a root log-mining goal');
 });
 
