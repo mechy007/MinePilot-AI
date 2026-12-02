@@ -68,6 +68,9 @@ function blocked(skill, reason, extra = {}) {
 function planBedrockOdysseyExecution(world, skillId, args = {}) {
   const skill = findSkill(skillId);
   if (!skill) return blocked(null, 'unknown_odyssey_skill', { skillId: normalizeId(skillId) });
+  if (args.count !== undefined &&
+      (!Number.isInteger(args.count) || args.count < 1 || args.count > 64))
+    return blocked(skill, 'invalid_requested_item_count', { requestedCount: args.count });
   const handler = handlerFor(skill);
   if (!handler) return blocked(skill, 'bedrock_executor_not_registered', {
     executor: null, requiredCapabilities: [...(skill.requiredCapabilities ?? [])]
@@ -86,8 +89,11 @@ function planBedrockOdysseyExecution(world, skillId, args = {}) {
     };
     const missingWood = /^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(craftPlan.missingItem ?? '');
     const needsWoodVariant = craftPlan.reason === 'matching_log_or_explicit_plank_variant_required';
+    const preferredBlockName = missingWood ? craftPlan.missingItem :
+      (typeof args.blockName === 'string' ? args.blockName : null);
     const nearbyWood = (missingWood || needsWoodVariant)
-      ? world.findNearbyResourceTarget?.('wood') : null;
+      ? world.findNearbyResourceTarget?.('wood',
+        preferredBlockName ? { blockName: preferredBlockName } : {}) : null;
     if (nearbyWood) return {
       status: 'ready', canStart: true, executable: true, executor: handler,
       skillId: skill.id, family: skill.family,
@@ -234,6 +240,10 @@ function startBedrockOdysseyExecution(world, skillId, args = {}, options = {}) {
   if (plan.executor === 'verified_craft_workflow') {
     const result = startBedrockOdysseyCraftWorkflow(world, skill.id, args, { confirmed: true });
     if (result.accepted !== true) return { ...result, accepted: false, executable: false };
+    // The craft workflow can report accepted:true after its synchronous first
+    // dispatch failed. Do not install that terminal child as a running executor.
+    if (['failed', 'rejected', 'blocked', 'interrupted', 'cancelled'].includes(result.status))
+      return { ...result, accepted: false, executable: false };
     const state = {
       mode: 'craft', executor: plan.executor, skillId: skill.id, family: skill.family,
       status: result.status === 'completed' ? 'completed' : 'running',
