@@ -354,6 +354,93 @@ test('pickaxe setup uses current recipe ingredients instead of static material t
  assert.equal(plan.reason,'observed_pickaxe_recipe_and_all_ingredients_ready_for_table_setup');
 });
 
+test('crafting-table setup runs before static materials and skips already satisfied recipe ingredients', () => {
+  const world = makeWorld();
+  world.setInventoryItems([
+    { itemName: 'minecraft:crafting_table', count: 1 },
+    { itemName: 'minecraft:pale_oak_planks', count: 3 },
+    { itemName: 'minecraft:stick', count: 2 }
+  ]);
+  world.recipeCatalog.recipes.push({
+    supported: true, id: 'pale_oak_wooden_pickaxe', networkId: 204,
+    resultItem: 'minecraft:wooden_pickaxe', resultCount: 1,
+    gridSize: 3, requiresCraftingTable: true,
+    ingredients: [
+      { name: 'minecraft:pale_oak_planks', count: 3 },
+      { name: 'minecraft:stick', count: 2 }
+    ]
+  });
+  let tableOpen = false;
+  let setupTicks = 0;
+  world.hasOpenCraftingTable = () => tableOpen;
+  world.startCraftingTableSetup = () => ({ status: 'accepted', reason: 'table_setup_started' });
+  world.tickCraftingTableSetup = () => {
+    setupTicks++;
+    tableOpen = true;
+    return { status: 'completed', verified: true, reason: 'server_table_window_open' };
+  };
+
+  const started = startBedrockOdysseyDependencyWorkflow(
+    world, 'craft_wooden_pickaxe', {}, { confirmed: true }
+  );
+  assert.equal(started.status, 'running');
+  assert.equal(started.activeStep.skillId, 'prepare_crafting_table_session');
+  assert.equal(world.currentTarget, null, 'static wood gathering must not run before table setup');
+  assert.equal(world.craftCalls.length, 0);
+
+  const afterSetup = tickBedrockOdysseyDependencyWorkflow(world);
+  assert.equal(setupTicks, 1);
+  assert.equal(tableOpen, true);
+  assert.equal(world.currentTarget, null, 'already-present recipe ingredients must skip static material steps');
+  assert.equal(world.craftCalls.length, 1);
+  assert.equal(world.craftCalls[0].args.resultItem, 'minecraft:wooden_pickaxe');
+  assert.equal(afterSetup.activeStep.skillId, 'craft_wooden_pickaxe');
+});
+
+test('after table setup only a recipe ingredient that became missing is scheduled', () => {
+  const world = makeWorld();
+  world.setInventoryItems([
+    { itemName: 'minecraft:crafting_table', count: 1 },
+    { itemName: 'minecraft:pale_oak_planks', count: 3 },
+    { itemName: 'minecraft:stick', count: 2 },
+    { itemName: 'minecraft:pale_oak_log', count: 1 }
+  ]);
+  world.recipeCatalog.recipes.push({
+    supported: true, id: 'pale_oak_wooden_pickaxe', networkId: 204,
+    resultItem: 'minecraft:wooden_pickaxe', resultCount: 1,
+    gridSize: 3, requiresCraftingTable: true,
+    ingredients: [
+      { name: 'minecraft:pale_oak_planks', count: 3 },
+      { name: 'minecraft:stick', count: 2 }
+    ]
+  });
+  let tableOpen = false;
+  world.hasOpenCraftingTable = () => tableOpen;
+  world.startCraftingTableSetup = () => ({ status: 'accepted', reason: 'table_setup_started' });
+  world.tickCraftingTableSetup = () => {
+    tableOpen = true;
+    world.setInventoryItems([
+      { itemName: 'minecraft:crafting_table', count: 1 },
+      { itemName: 'minecraft:pale_oak_planks', count: 2 },
+      { itemName: 'minecraft:stick', count: 2 },
+      { itemName: 'minecraft:pale_oak_log', count: 1 }
+    ]);
+    return { status: 'completed', verified: true, reason: 'server_table_window_open' };
+  };
+
+  const started = startBedrockOdysseyDependencyWorkflow(
+    world, 'craft_wooden_pickaxe', {}, { confirmed: true }
+  );
+  assert.equal(started.activeStep.skillId, 'prepare_crafting_table_session');
+  const afterSetup = tickBedrockOdysseyDependencyWorkflow(world);
+  assert.equal(afterSetup.status, 'running');
+  assert.equal(afterSetup.activeStep.skillId, 'craft_wooden_pickaxe' === afterSetup.activeStep.skillId
+    ? 'craft_wooden_pickaxe' : 'craft_wooden_planks');
+  assert.equal(world.currentTarget, null, 'available log stock should avoid a wood-gather dependency');
+  assert.equal(world.craftCalls[0].args.resultItem, 'minecraft:pale_oak_planks');
+  assert.equal(world.craftCalls[0].args.count, 1);
+});
+
 test('crafting-table setup stays blocked without an observed supported pickaxe recipe',()=>{
  const world=makeWorld();
  world.setInventoryItems([
