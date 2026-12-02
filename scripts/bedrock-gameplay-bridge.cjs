@@ -184,11 +184,12 @@ class BedrockGameplayBridge {
     this.spawnTrace = { respawnSeen: 0, respawnAcknowledged: 0,
       loadingCompleted: false, loadingPacketsSent: 0, handshakeErrors: 0 };
     this.lastRespawnState = null;
+    this.lastServerRespawnPacket = null;
     this.respawnRecovery = { state: 'alive', deaths: 0, requests: 0,
       actionRequests: 0, recovered: 0, attempts: 0, lastActionAt: 0,
       firstRequestAt: 0, nextActionAt: 0, serverState: null,
-      spawnObserved: false, healthConfirmed: false, position: null, resumeTask: null,
-      resumeResult: null, error: null };
+      spawnObserved: false, healthConfirmed: false, immediateRequested: false,
+      position: null, resumeTask: null, resumeResult: null, error: null };
     this.watch = null;
     this.controlWatch = null;
     this.commandPollMs = Number.isFinite(options.commandPollMs) ? Math.max(10, Math.min(100, Math.round(options.commandPollMs))) : 25;
@@ -620,6 +621,7 @@ class BedrockGameplayBridge {
       });
       recovery.actionRequests++;
       recovery.state = 'respawn_action_sent';
+      recovery.immediateRequested = false;
       recovery.error = null;
       return true;
     } catch {
@@ -632,7 +634,7 @@ class BedrockGameplayBridge {
     const recovery = this.respawnRecovery;
     if (this.closed || recovery.state === 'alive') return false;
     const now = this.clock();
-    if (!Number.isFinite(now) || now < recovery.firstRequestAt) return false;
+    if (!Number.isFinite(now) || (!recovery.immediateRequested && now < recovery.firstRequestAt)) return false;
     const position = recovery.position;
     if (!finitePosition(position)) return false;
     if (recovery.state === 'dead_waiting_for_server') {
@@ -650,7 +652,8 @@ class BedrockGameplayBridge {
       if (recovery.serverState === 0) return this.sendClientReadyToSpawn(position, now);
       return false;
     }
-    if (recovery.state === 'respawn_action_sent' && now >= recovery.nextActionAt)
+    if (recovery.state === 'respawn_action_sent' &&
+        (recovery.immediateRequested || now >= recovery.nextActionAt))
       return this.sendRespawnAction(position);
     return false;
   }
@@ -659,21 +662,19 @@ class BedrockGameplayBridge {
     if (this.closed) return { status: 'rejected', reason: 'session_closed' };
     if (recovery.state === 'alive')
       return { status: 'rejected', reason: 'bot_not_dead' };
-    if (!finitePosition(recovery.position))
-      return { status: 'rejected', reason: 'server_respawn_position_unavailable' };
-    if (recovery.serverState !== 0 && recovery.serverState !== 1)
-      return { status: 'rejected', reason: 'waiting_for_server_respawn' };
     const now = this.clock();
     if (!Number.isFinite(now))
       return { status: 'rejected', reason: 'respawn_clock_unavailable' };
-    // The manual action bypasses only the retry timer. It still follows the
-    // server's current respawn state and uses the normal Bedrock handshake.
+    // Latch the user's intent even if the server has not supplied its spawn
+    // state/position yet. The recovery tick dispatches as soon as it can.
+    recovery.immediateRequested = true;
     recovery.firstRequestAt = now;
     recovery.nextActionAt = now;
     const sent = this.tickRespawnRecovery();
     return sent
-      ? { status: 'ok', reason: 'immediate_respawn_requested' }
-      : { status: 'rejected', reason: recovery.error ?? 'respawn_not_ready' };
+      ? { status: 'ok', reason: 'immediate_respawn_requested', awaitingServerConfirmation: true }
+      : { status: 'accepted', reason: 'immediate_respawn_waiting_for_server_state',
+          awaitingServerConfirmation: true };
   }
   restoreRespawnTask(task) {
     const recovery = this.respawnRecovery;
@@ -719,7 +720,9 @@ class BedrockGameplayBridge {
     recovery.serverState = null;
     recovery.spawnObserved = false;
     recovery.healthConfirmed = false;
+    recovery.immediateRequested = false;
     recovery.position = null;
+    this.lastServerRespawnPacket = null;
     recovery.resumeTask = null;
     recovery.error = null;
     this.spawned = true;
@@ -742,17 +745,30 @@ class BedrockGameplayBridge {
         ? { goal: follow.goal, playerName: follow.targetName ?? null, autonomous }
         : null;
       const now = this.clock();
-      this.respawnRecovery.state = 'dead_waiting_for_server';
+      // Bedrock can deliver the spawn-state packet before the zero-health
+      // attribute update. Preserve a recent packet so that event ordering
+      // cannot erase the only server-provided spawn position for this death.
+      const priorRespawn = this.lastServerRespawnPacket &&
+        Number.isFinite(this.lastServerRespawnPacket.at) &&
+        now >= this.lastServerRespawnPacket.at &&
+        now - this.lastServerRespawnPacket.at <= 2000
+          ? this.lastServerRespawnPacket : null;
+      this.respawnRecovery.state = priorRespawn?.state === 1
+        ? 'client_ready_sent' : 'dead_waiting_for_server';
       this.respawnRecovery.deaths++;
       this.respawnRecovery.attempts = 0;
-      this.respawnRecovery.requests = 0;
+      this.respawnRecovery.requests = priorRespawn?.state === 1 ? 1 : 0;
       this.respawnRecovery.lastActionAt = 0;
       this.respawnRecovery.firstRequestAt = now + 4000;
       this.respawnRecovery.nextActionAt = this.respawnRecovery.firstRequestAt;
-      this.respawnRecovery.serverState = null;
-      this.respawnRecovery.spawnObserved = false;
+      this.respawnRecovery.serverState = priorRespawn &&
+        (priorRespawn.state === 0 || priorRespawn.state === 1) ? priorRespawn.state : null;
+      this.respawnRecovery.spawnObserved = priorRespawn?.state === 1 &&
+        finitePosition(priorRespawn.position);
       this.respawnRecovery.healthConfirmed = false;
-      this.respawnRecovery.position = null;
+      this.respawnRecovery.immediateRequested = false;
+      this.respawnRecovery.position = priorRespawn?.position ?? null;
+      this.lastServerRespawnPacket = null;
       this.respawnRecovery.resumeTask = resumeTask;
       this.respawnRecovery.resumeResult = null;
       this.respawnRecovery.error = null;
@@ -774,6 +790,9 @@ class BedrockGameplayBridge {
       // cannot release movement; wait for this death's server spawn position.
       this.respawnRecovery.healthConfirmed = true;
       this.completeRespawnRecovery();
+    } else {
+      // Do not retain normal join evidence as stale proof for a later death.
+      this.lastServerRespawnPacket = null;
     }
   }
   onRespawn(packet) {
@@ -782,9 +801,10 @@ class BedrockGameplayBridge {
     if (incomingId && incomingId !== '0') this.self = incomingId;
     this.spawnTrace.respawnSeen++;
     this.lastRespawnState = packet.state;
+    const position = finitePosition(packet.position) ? safePoint(packet.position) : null;
+    this.lastServerRespawnPacket = { state: packet.state, position, at: this.clock() };
     if (!this.self || typeof this.client.queue !== 'function') return;
     const recovery = this.respawnRecovery;
-    const position = finitePosition(packet.position) ? safePoint(packet.position) : null;
     if (recovery.state !== 'alive') {
       if (packet.state !== 0 && packet.state !== 1) return;
       recovery.serverState = packet.state;

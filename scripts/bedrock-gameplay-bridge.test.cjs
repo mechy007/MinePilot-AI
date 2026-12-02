@@ -764,13 +764,12 @@ test('manual immediate respawn bypasses retry delay but preserves the server han
 
   const early = bridge.execute({ version: 'minepilot.gameplay.v1',
     requestId: 'manual-respawn-early', action: 'immediate_respawn' });
-  assert.deepEqual(early, { status: 'rejected', reason: 'server_respawn_position_unavailable' });
+  assert.deepEqual(early, { status: 'accepted',
+    reason: 'immediate_respawn_waiting_for_server_state', awaitingServerConfirmation: true });
   assert.equal(client.sent.length, 0);
 
+  // The pending request is dispatched automatically when server state arrives.
   client.emit('respawn', { runtime_entity_id: 123n, state: 0, position: origin });
-  const requested = bridge.execute({ version: 'minepilot.gameplay.v1',
-    requestId: 'manual-respawn-now', action: 'immediate_respawn' });
-  assert.deepEqual(requested, { status: 'ok', reason: 'immediate_respawn_requested' });
   assert.deepEqual(client.sent.map(packet => packet.packet), ['respawn']);
   assert.equal(client.sent[0].value.state, 2);
 
@@ -778,6 +777,35 @@ test('manual immediate respawn bypasses retry delay but preserves the server han
   client.emit('respawn', { runtime_entity_id: 123n, state: 1, position: origin });
   assert.deepEqual(client.sent.map(packet => packet.packet), ['respawn', 'player_action']);
   assert.equal(client.sent[1].value.action, 'respawn');
+  bridge.stop();
+});
+
+test('respawn recovery preserves server spawn packets that arrive before zero-health attributes', () => {
+  let now = 1000;
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client, { clock: () => now }).start();
+  initialized(client, bridge);
+
+  // Exercise the alternate event order: spawn-state packets first, then health=0.
+  client.emit('respawn', { runtime_entity_id: 123n, state: 0, position: origin });
+  client.emit('respawn', { runtime_entity_id: 123n, state: 1,
+    position: { x: 14.5, y: 70, z: 9.5 } });
+  assert.deepEqual(client.sent.map(packet => packet.packet), ['respawn']);
+  client.emit('update_attributes', { runtime_entity_id: 123n,
+    attributes: [{ name: 'minecraft:health', current: 0 }] });
+
+  const recovery = bridge.snapshot().respawnRecovery;
+  assert.equal(recovery.state, 'client_ready_sent');
+  assert.equal(recovery.serverState, 1);
+  assert.deepEqual(recovery.position, { x: 14.5, y: 70, z: 9.5 });
+
+  now += 4000;
+  assert.equal(bridge.tickRespawnRecovery(), true);
+  assert.deepEqual(client.sent.map(packet => packet.packet), ['respawn', 'player_action']);
+  client.emit('update_attributes', { runtime_entity_id: 123n,
+    attributes: [{ name: 'minecraft:health', current: 20 }] });
+  assert.equal(bridge.snapshot().respawnRecovery.state, 'alive');
+  assert.equal(bridge.snapshot().respawnRecovery.recovered, 1);
   bridge.stop();
 });
 
