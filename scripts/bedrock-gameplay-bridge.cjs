@@ -2748,7 +2748,9 @@ class BedrockGameplayBridge {
       const site = this.findCraftingTablePlacementSite();
       if (!site) return this.failCraftingTableSetup('fresh_safe_support_and_air_target_not_found');
       const placementRequestId = state.requestId + '-place';
-      const placed = this.survivalPlacement.start(placementRequestId, site.support, 1, true);
+      const placed = this.survivalPlacement.start(
+        placementRequestId, site.support, 1, true, state.itemName
+      );
       if (placed.status !== 'accepted') return this.failCraftingTableSetup(placed.reason ?? 'crafting_table_placement_rejected');
       state.position = site.target; state.placementRequestId = placementRequestId; state.phase = 'awaiting_placement';
       return this.craftingTableSetupSnapshot();
