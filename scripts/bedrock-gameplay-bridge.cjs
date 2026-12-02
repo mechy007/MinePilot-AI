@@ -989,6 +989,11 @@ class BedrockGameplayBridge {
         packet?.select_slot !== true || !Number.isInteger(packet?.selected_slot) ||
         packet.selected_slot < 0 || packet.selected_slot > 8) return;
     this.selectedHotbarSlot = packet.selected_slot;
+    const verified = this.lastHotbarSelection;
+    if (verified?.status === 'verified' && verified.slot !== packet.selected_slot) {
+      this.lastHotbarSelection = { ...verified, status: 'invalidated',
+        reason: 'server_hotbar_slot_changed' };
+    }
     if (this.pendingHotbarSelection?.slot === packet.selected_slot)
       this.pendingHotbarSelection.playerHotbarAckAt = this.clock();
   }
