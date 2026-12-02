@@ -459,6 +459,82 @@ function finish(world, state, status, reason) {
   state.activeExecutor = null;
   return snapshot(world);
 }
+
+function observedWoodenPickaxeRecipe(world) {
+  const recipes = (world?.recipeCatalog?.recipes ?? []).filter(recipe =>
+    recipe?.supported === true && recipe.resultItem === 'minecraft:wooden_pickaxe' &&
+    (recipe.requiresCraftingTable === true || recipe.gridSize > 2) &&
+    Array.isArray(recipe.ingredients));
+  return recipes.length === 1 ? recipes[0] : null;
+}
+function recipeProducerForItem(itemName) {
+  if (PLANK_ITEM.test(itemName)) return 'craft_wooden_planks';
+  if (itemName === 'minecraft:stick') return 'craft_sticks';
+  for (const skill of CATALOG.compositions) {
+    if (['craft', 'make'].includes(skill.family) &&
+        resultItemForSkill(skill.id) === itemName) return skill.id;
+  }
+  for (const [skillId, output] of Object.entries(SKILL_OUTPUTS)) {
+    if (output === itemName) return skillId;
+  }
+  return null;
+}
+function preparePostSetupPickaxeSteps(world, state, setupStep) {
+  const recipe = observedWoodenPickaxeRecipe(world);
+  const inventory = inventoryOf(world);
+  if (!recipe || !inventory)
+    return { ok: false, reason: 'fresh_observed_pickaxe_recipe_and_inventory_required' };
+
+  const requiredByItem = new Map();
+  for (const ingredient of recipe.ingredients) {
+    if (!ITEM_ID.test(ingredient?.name ?? '') ||
+        !Number.isInteger(ingredient.count) || ingredient.count < 1 || ingredient.count > 64)
+      return { ok: false, reason: 'observed_pickaxe_recipe_ingredient_invalid' };
+    requiredByItem.set(ingredient.name,
+      (requiredByItem.get(ingredient.name) ?? 0) + ingredient.count);
+  }
+
+  const counts = inventoryCounts(inventory);
+  const missingSteps = [];
+  for (const [itemName, required] of requiredByItem) {
+    const current = counts.get(itemName) ?? 0;
+    const deficit = Math.max(0, required - current);
+    if (deficit === 0) continue;
+
+    const producer = recipeProducerForItem(itemName);
+    if (!producer)
+      return { ok: false, reason: 'missing_recipe_ingredient_executor_unavailable:' + itemName };
+    const producerArgs = childArgs(producer, deficit, state.skillId, state.rootArgs ?? {});
+    producerArgs.count = deficit;
+    producerArgs.resultItem = itemName;
+    const plan = planBedrockOdysseyExecution(world, producer, producerArgs);
+    if (plan.canStart !== true)
+      return { ok: false, reason: 'missing_recipe_ingredient_not_executable:' + itemName + ':' +
+        (plan.reason ?? 'producer_not_ready') };
+    missingSteps.push({
+      skillId: producer, requiredCount: required, args: producerArgs,
+      status: 'pending', attempts: 0, reason: 'recipe_ingredient_deficit_rechecked_after_table_setup',
+      root: false
+    });
+  }
+
+  setupStep.status = 'completed';
+  setupStep.reason = 'server_crafting_table_session_verified';
+  const rootCount = Number.isInteger(state.rootCount) ? state.rootCount : 1;
+  const rootArgs = { ...(state.rootArgs ?? {}) };
+  state.steps = [setupStep, ...missingSteps, {
+    skillId: state.skillId, requiredCount: rootCount, args: rootArgs,
+    status: 'pending', attempts: 0, reason: null, root: true
+  }];
+  state.stepIndex = 1;
+  state.activeStep = null;
+  state.activeExecutor = null;
+  state.goalCanComplete = true;
+  state.goalBlocker = null;
+  state.reason = 'crafting_table_session_verified_recipe_ingredients_rechecked';
+  return { ok: true, missingIngredients: missingSteps.length };
+}
+
 function dispatchNext(world, state) {
   if (state.status !== 'running') return snapshot(world);
   if (world.closed || world.spawned !== true)
@@ -468,6 +544,35 @@ function dispatchNext(world, state) {
 
   while (state.stepIndex < state.steps.length) {
     const step = state.steps[state.stepIndex];
+    if (step.skillId === 'prepare_crafting_table_session') {
+      if (world.hasOpenCraftingTable?.() === true) {
+        const prepared = preparePostSetupPickaxeSteps(world, state, step);
+        if (!prepared.ok)
+          return finish(world, state, 'blocked', 'crafting_table_setup_recheck_failed:' + prepared.reason);
+        continue;
+      }
+      const setup = world.startCraftingTableSetup?.() ??
+        { status: 'blocked', reason: 'verified_crafting_table_setup_executor_unavailable' };
+      if (setup.status === 'completed' && setup.verified === true &&
+          world.hasOpenCraftingTable?.() === true) {
+        const prepared = preparePostSetupPickaxeSteps(world, state, step);
+        if (!prepared.ok)
+          return finish(world, state, 'blocked', 'crafting_table_setup_recheck_failed:' + prepared.reason);
+        continue;
+      }
+      if (setup.status === 'accepted' || setup.status === 'running') {
+        state.activeStep = { skillId: 'prepare_crafting_table_session', requiredCount: 1, attempts: 1 };
+        state.activeExecutor = 'verified_crafting_table_setup';
+        state.phase = 'preparing_crafting_table_session';
+        state.reason = setup.reason ?? 'crafting_table_setup_running';
+        return snapshot(world);
+      }
+      step.status = 'blocked';
+      step.reason = setup.reason ?? 'crafting_table_setup_blocked';
+      state.goalBlocker = step.reason;
+      state.goalCanComplete = false;
+      return finish(world, state, 'blocked', 'crafting_table_setup_failed:' + step.reason);
+    }
     if (isSatisfied(world, step.skillId, step.requiredCount, step.args)) {
       step.status = 'satisfied';
       step.reason = 'authoritative_postcondition_already_met';
@@ -564,7 +669,11 @@ function startBedrockOdysseyDependencyWorkflow(world, skillId, args = {}, option
     : dependencyOrder(normalizeId(skillId));
   const requiredCounts = requiredCountsFor(normalizeId(skillId),
     Number.isInteger(args.count) ? Math.max(1, Math.min(64, args.count)) : 1);
-  const steps = graph.order.map(nodeId => ({
+  const tableSetupFirst = plan.firstStep?.skillId === 'prepare_crafting_table_session';
+  const steps = tableSetupFirst ? [{
+    skillId: 'prepare_crafting_table_session', requiredCount: 1, args: {},
+    status: 'pending', attempts: 0, reason: null, root: false
+  }] : graph.order.map(nodeId => ({
     skillId: nodeId,
     requiredCount: requiredCounts.get(nodeId) ?? 1,
     args: childArgs(nodeId, requiredCounts.get(nodeId) ?? 1, normalizeId(skillId), args,
@@ -576,6 +685,8 @@ function startBedrockOdysseyDependencyWorkflow(world, skillId, args = {}, option
     workflowId: 'odyssey-dependency-' + randomUUID(),
     skillId: normalizeId(skillId),
     resultItem: resultItemForSkill(normalizeId(skillId), args),
+    rootArgs: { ...args },
+    rootCount: Number.isInteger(args.count) ? Math.max(1, Math.min(64, args.count)) : 1,
     steps, stepIndex: 0, activeStep: null, activeExecutor: null,
     lastExecutor: null, dependenciesCompleted: 0, dependenciesSkipped: 0,
     goalCanComplete: plan.goalCanComplete === true,
@@ -611,8 +722,12 @@ function tickBedrockOdysseyDependencyWorkflow(world) {
       return snapshot(world);
     }
     if (setup.status === 'completed' && setup.verified === true && world.hasOpenCraftingTable?.() === true) {
-      state.activeStep = null; state.activeExecutor = null; state.goalCanComplete = true;
-      state.goalBlocker = null; state.reason = 'crafting_table_session_verified';
+      const setupStep = state.steps[state.stepIndex];
+      if (!setupStep || setupStep.skillId !== 'prepare_crafting_table_session')
+        return finish(world, state, 'failed', 'crafting_table_setup_step_state_missing');
+      const prepared = preparePostSetupPickaxeSteps(world, state, setupStep);
+      if (!prepared.ok)
+        return finish(world, state, 'blocked', 'crafting_table_setup_recheck_failed:' + prepared.reason);
       return dispatchNext(world, state);
     }
     return finish(world, state, 'blocked', 'crafting_table_setup_failed:' +
