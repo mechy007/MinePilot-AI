@@ -434,8 +434,7 @@ test('after table setup only a recipe ingredient that became missing is schedule
   assert.equal(started.activeStep.skillId, 'prepare_crafting_table_session');
   const afterSetup = tickBedrockOdysseyDependencyWorkflow(world);
   assert.equal(afterSetup.status, 'running');
-  assert.equal(afterSetup.activeStep.skillId, 'craft_wooden_pickaxe' === afterSetup.activeStep.skillId
-    ? 'craft_wooden_pickaxe' : 'craft_wooden_planks');
+  assert.equal(afterSetup.activeStep.skillId, 'craft_wooden_planks');
   assert.equal(world.currentTarget, null, 'available log stock should avoid a wood-gather dependency');
   assert.equal(world.craftCalls[0].args.resultItem, 'minecraft:pale_oak_planks');
   assert.equal(world.craftCalls[0].args.count, 1);
