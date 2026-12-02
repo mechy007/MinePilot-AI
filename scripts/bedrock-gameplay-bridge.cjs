@@ -2792,24 +2792,27 @@ class BedrockGameplayBridge {
   }
   failCraftingTableSetup(reason) {
     if (!this.craftingTableSetup) return { status: 'blocked', reason };
-    this.craftingTableSetup.status = 'blocked'; this.craftingTableSetup.phase = 'blocked';
-    this.craftingTableSetup.reason = String(reason || 'crafting_table_setup_failed').slice(0, 120);
-    this.craftingTableSetup.completedAt = this.clock();
+    const state = this.craftingTableSetup;
+    // A timeout or failed phase must release only transactions owned by this
+    // table-setup workflow, even when the phase has already become terminal.
+    const pendingTransferId = this.gameplayTransactions?.snapshot?.()?.pending?.requestId;
+    if (pendingTransferId && [state.transferRequestId, state.displacementRequestId].includes(pendingTransferId))
+      this.gameplayTransactions.cancel(reason ?? 'crafting_table_setup_failed');
+    const placementRequestId = this.survivalPlacement?.snapshot?.()?.pending?.requestId;
+    if (placementRequestId && placementRequestId === state.placementRequestId)
+      this.survivalPlacement?.cancel?.(reason ?? 'crafting_table_setup_failed');
+    const openRequestId = this.containerOpenExecutor?.snapshot?.()?.pending?.requestId;
+    if (openRequestId && openRequestId === state.openRequestId)
+      this.containerOpenExecutor?.cancel?.(reason ?? 'crafting_table_setup_failed');
+    state.status = 'blocked'; state.phase = 'blocked';
+    state.reason = String(reason || 'crafting_table_setup_failed').slice(0, 120);
+    state.completedAt = this.clock();
     return this.craftingTableSetupSnapshot();
   }
   cancelCraftingTableSetup(reason = 'cancelled') {
     if (!this.craftingTableSetup || this.craftingTableSetup.status !== 'running') return false;
-    const pendingTransferId = this.gameplayTransactions?.snapshot?.()?.pending?.requestId;
-    if (pendingTransferId && [this.craftingTableSetup.transferRequestId,
-      this.craftingTableSetup.displacementRequestId].includes(pendingTransferId))
-      this.gameplayTransactions.cancel(reason);
-    const placementRequestId = this.survivalPlacement?.snapshot?.()?.pending?.requestId;
-    if (placementRequestId && placementRequestId === this.craftingTableSetup.placementRequestId)
-      this.survivalPlacement?.cancel?.(reason);
-    const openRequestId = this.containerOpenExecutor?.snapshot?.()?.pending?.requestId;
-    if (openRequestId && openRequestId === this.craftingTableSetup.openRequestId)
-      this.containerOpenExecutor?.cancel?.(reason);
-    this.failCraftingTableSetup(reason); return true;
+    this.failCraftingTableSetup(reason);
+    return true;
   }
 
   hasOpenCraftingTable() {
