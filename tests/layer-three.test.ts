@@ -172,3 +172,26 @@ test('hotbar item slots are derived only from full inventory content and fresh s
   assert.equal(p.hotbarItems().known, false);
   assert.deepEqual(p.hotbarItems().slots, []);
 });
+
+test('unresolved occupied hotbar slots remain explicit and make the snapshot unknown', () => {
+  const p = new LayerThreePlanner(() => 1000);
+  p.observeItemRegistry(registry);
+  const items = Array.from({ length: 36 }, () => ({ network_id: 0, count: 0 }));
+  items[0] = { network_id: 99, count: 2 };
+  p.observeInventory({ window_id: 0, input: items });
+
+  const snapshot = p.hotbarItems();
+  assert.equal(snapshot.known, false,
+    'an occupied slot with an unresolved runtime ID must not be reported as a fully known hotbar');
+  assert.equal(snapshot.slots.length, 9, 'the hotbar always preserves its nine-slot shape');
+  assert.deepEqual(snapshot.slots[0], {
+    slot: 0, itemName: '', count: 2, networkId: 99, empty: false
+  });
+  assert.equal(snapshot.slots[0].empty, false);
+  assert.equal(snapshot.slots.filter(slot => slot.empty).length, 8);
+
+  assert.equal(p.observeInventorySlot({ window_id: 0, slot: 0,
+    item: { network_id: 99, count: 2 } }), true);
+  assert.equal(p.hotbarItems().slots[0].empty, false,
+    'incremental updates must preserve unresolved occupied stacks too');
+});
