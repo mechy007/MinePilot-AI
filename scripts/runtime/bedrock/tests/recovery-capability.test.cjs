@@ -151,6 +151,39 @@ test('movement watchdog ignores short no-progress bursts before its observation 
  assert.equal(result.reason,'insufficient_observation_window');
 });
 
+test('live bridge watchdog retains the full 3 second window at 100 ms control cadence',()=>{
+ let now=1000;
+ const runtime=createRuntimeExtensions({clock:()=>now});
+ const position={x:1,y:64,z:1};
+ const bridge={
+  closed:false,spawned:true,dimension:0,position,
+  movement:{
+   snapshot:()=>({active:true,lastNonNeutralAt:now,corrections:0,predictedPosition:position}),
+   capability:()=> 'ready'
+  },
+  terrain:{
+   snapshot:()=>({decodedSections:1,collisionClassificationReady:true}),
+   tile:()=> 'walkable'
+  },
+  inventoryLedger:{
+   playerInventory:()=>({known:true,fresh:true,fullSnapshotFresh:true,registryKnown:true,
+    unresolvedItemCount:0,observedAt:now,items:[]})
+  },
+  recipeCatalog:{snapshot:()=>({observedAt:now,ageMs:0})}
+ };
+ let assessment;
+ for(let tick=0;tick<=30;tick++){
+  assessment=runtime.observeBridge(bridge);
+  now+=100;
+ }
+ assert.equal(assessment.stuckRecovery.stuck,true);
+ assert.equal(assessment.stuckRecovery.reason,'movement_input_without_server_progress');
+ assert.equal(assessment.stuckRecovery.spanMs,3000);
+ assert.equal(assessment.stuckRecovery.samples,31);
+ assert.equal(runtime.snapshot().stuckRecovery.samples,31);
+ runtime.close();
+});
+
 test('action recovery bounds retry-key and circuit-breaker registries over long sessions',()=>{
  let now=1000;
  const r=new ActionRecoveryCoordinator({clock:()=>now,maxRetryKeys:16,maxBreakers:8,maxTotalRetryAuthorizations:16});
