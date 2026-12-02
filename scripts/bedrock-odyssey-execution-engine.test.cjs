@@ -126,8 +126,8 @@ test('a rejected first craft dispatch is returned as a failed start, not a runni
   assert.equal(started.status, 'failed');
   assert.equal(started.accepted, false);
   assert.equal(started.executable, false);
-  assert.equal(tickBedrockOdysseyExecution(world).status, 'idle',
-    'a rejected first dispatch must not leave a phantom running child');
+  assert.equal(tickBedrockOdysseyExecution(world).status, 'failed',
+    'the failed child remains visible as terminal failure, never as a running workflow');
 });
 
 test('hotbar equipment only completes after the matching server equipment observation', () => {
