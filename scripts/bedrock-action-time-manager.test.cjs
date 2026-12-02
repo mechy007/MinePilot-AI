@@ -30,6 +30,31 @@ test('tracks local dispatch separately from server acknowledgement', () => {
   assert.equal(result.serverConfirmed, true);
 });
 
+test('acknowledgements and verified postconditions are counted separately', () => {
+  let now = 100;
+  const manager = new BedrockActionTimeManager({ clock: () => now });
+  manager.begin('ack-unverified', 'break_block');
+  now = 110;
+  manager.markDispatched('ack-unverified');
+  now = 210;
+  manager.complete('ack-unverified', {
+    status: 'unverified', serverAckAt: 190, serverConfirmed: false
+  });
+
+  manager.begin('ack-verified', 'break_block');
+  now = 220;
+  manager.markDispatched('ack-verified');
+  now = 320;
+  manager.complete('ack-verified', {
+    status: 'ok', serverAckAt: 300, serverConfirmed: true
+  });
+
+  const summary = manager.snapshot().byAction.break_block;
+  assert.equal(summary.serverConfirmed, 1);
+  assert.equal(summary.serverAckSamples, 2);
+  assert.equal(summary.averageServerAckMs, 80);
+});
+
 test('reports target overruns without cancelling the action', () => {
   let now = 0;
   const manager = new BedrockActionTimeManager({ clock: () => now });
