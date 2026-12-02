@@ -289,8 +289,8 @@ test('dependency deadline cancels an owned crafting-table setup', () => {
   assert.equal(started.activeStep.skillId, 'prepare_crafting_table_session');
   world.setNow(started.startedAt + 121000);
   const ended = tickBedrockOdysseyDependencyWorkflow(world);
-  assert.equal(ended.status, 'failed');
-  assert.equal(world.cancelledSetup, 'dependency_workflow_time_budget_exceeded');
+  assert.equal(ended.status, 'blocked');
+  assert.match(world.cancelledSetup, /crafting_table_setup_timeout/);
 });
 
 test('dependency scheduler records each basic skill action through the shared time manager and waits for server verification', () => {
