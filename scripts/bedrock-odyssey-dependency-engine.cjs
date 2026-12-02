@@ -505,7 +505,10 @@ function preparePostSetupPickaxeSteps(world, state, setupStep) {
     if (!producer)
       return { ok: false, reason: 'missing_recipe_ingredient_executor_unavailable:' + itemName };
     const producerArgs = childArgs(producer, deficit, state.skillId, state.rootArgs ?? {});
-    producerArgs.count = deficit;
+    // Craft workflows interpret count as the total target stack size, not
+    // an incremental delta. Keep the dependency postcondition and recipe plan
+    // aligned so a partially stocked ingredient is actually topped up.
+    producerArgs.count = required;
     producerArgs.resultItem = itemName;
     const plan = planBedrockOdysseyExecution(world, producer, producerArgs);
     if (plan.canStart !== true)
