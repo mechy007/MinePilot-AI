@@ -70,6 +70,64 @@ test('unimplemented skill family fails closed with a specific executor blocker',
   assert.equal(plan.reason, 'bedrock_executor_not_registered');
 });
 
+test('craft preflight rejects invalid counts before attempting resource acquisition', () => {
+  const world = baseWorld();
+  let lookups = 0;
+  world.findNearbyResourceTarget = () => { lookups++; return { x: 1, y: 64, z: 0 }; };
+  const plan = planBedrockOdysseyExecution(world, 'craft_wooden_planks', {
+    resultItem: 'minecraft:oak_planks', count: 0
+  });
+  assert.equal(plan.canStart, false);
+  assert.equal(plan.reason, 'invalid_requested_item_count');
+  assert.equal(lookups, 0);
+});
+
+test('wood acquisition preview applies the exact missing wood variant filter', () => {
+  const world = baseWorld();
+  world.inventoryLedger = { playerInventory: () => ({
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, generation: 1, revision: 1, observedAt: 1000, items: []
+  }) };
+  world.recipeCatalog = { recipes: [{
+    supported: true, id: 'oak_planks', networkId: 201,
+    resultItem: 'minecraft:oak_planks', resultCount: 4,
+    ingredients: [{ name: 'minecraft:oak_log', count: 1 }]
+  }] };
+  let selectedOptions = null;
+  world.findNearbyResourceTarget = (_resource, options) => {
+    selectedOptions = options;
+    return null;
+  };
+  const plan = planBedrockOdysseyExecution(world, 'craft_wooden_planks', {
+    resultItem: 'minecraft:oak_planks', count: 4
+  });
+  assert.equal(plan.canStart, false);
+  assert.equal(selectedOptions.blockName, 'minecraft:oak_log');
+});
+
+test('a rejected first craft dispatch is returned as a failed start, not a running child', () => {
+  const world = baseWorld();
+  world.inventoryLedger = { playerInventory: () => ({
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, generation: 1, revision: 1, observedAt: 1000,
+    items: [{ itemName: 'minecraft:pale_oak_log', count: 1, empty: false }]
+  }) };
+  world.recipeCatalog = { recipes: [{
+    supported: true, id: 'pale_oak_planks', networkId: 201,
+    resultItem: 'minecraft:pale_oak_planks', resultCount: 4,
+    ingredients: [{ name: 'minecraft:pale_oak_log', count: 1 }]
+  }] };
+  world.startCraftRecipe = () => ({ status: 'rejected', reason: 'fixture_server_rejected' });
+  const started = startBedrockOdysseyExecution(world, 'craft_wooden_planks', {
+    resultItem: 'minecraft:pale_oak_planks', count: 4
+  }, { confirmed: true });
+  assert.equal(started.status, 'failed');
+  assert.equal(started.accepted, false);
+  assert.equal(started.executable, false);
+  assert.equal(tickBedrockOdysseyExecution(world).status, 'idle',
+    'a rejected first dispatch must not leave a phantom running child');
+});
+
 test('hotbar equipment only completes after the matching server equipment observation', () => {
   const world = baseWorld();
   let last = null;
