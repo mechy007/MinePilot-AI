@@ -2369,6 +2369,40 @@ test('crafting-table setup can select a server-observed empty slot when placemen
 });
 
 
+test('crafting-table setup failure cancels only its owned transfer, placement and open requests', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client).start();
+  const cancelled = [];
+  bridge.craftingTableSetup = {
+    status: 'running', phase: 'awaiting_placement',
+    transferRequestId: 'table-transfer',
+    displacementRequestId: 'table-displacement',
+    placementRequestId: 'table-place',
+    openRequestId: 'table-open'
+  };
+  bridge.gameplayTransactions = {
+    snapshot: () => ({ pending: { requestId: 'table-displacement' } }),
+    cancel: reason => { cancelled.push(['transfer', reason]); return true; }
+  };
+  bridge.survivalPlacement = {
+    snapshot: () => ({ pending: { requestId: 'table-place' } }),
+    cancel: reason => { cancelled.push(['placement', reason]); return true; }
+  };
+  bridge.containerOpenExecutor = {
+    snapshot: () => ({ pending: { requestId: 'table-open' } }),
+    cancel: reason => { cancelled.push(['open', reason]); return true; }
+  };
+
+  const result = bridge.failCraftingTableSetup('crafting_table_setup_timeout');
+  assert.equal(result.status, 'blocked');
+  assert.deepEqual(cancelled, [
+    ['transfer', 'crafting_table_setup_timeout'],
+    ['placement', 'crafting_table_setup_timeout'],
+    ['open', 'crafting_table_setup_timeout']
+  ]);
+  bridge.stop();
+});
+
 test('movement watchdog stops a stalled agent step, blocks its waypoint and requests fresh terrain',()=>{
  const calls=[];
  const movement={
