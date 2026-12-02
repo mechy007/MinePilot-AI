@@ -45,6 +45,8 @@ public final class DashboardActivity extends Activity {
     private String activeManualMode = "";
     private float manualJoystickX;
     private float manualJoystickY;
+    private float lastManualSentX = Float.NaN;
+    private float lastManualSentY = Float.NaN;
     private boolean manualJump;
     private boolean manualSprint;
     private boolean manualSneak;
@@ -1324,8 +1326,12 @@ public final class DashboardActivity extends Activity {
         }
         String nextMode = manualLookMode.isEmpty() ? "vector" : manualLookMode;
         boolean startPulse = !nextMode.equals(activeManualMode);
+        boolean vectorChanged = ManualMovementInput.hasMeaningfulVectorChange(
+                manualJoystickX, manualJoystickY, lastManualSentX, lastManualSentY);
         activeManualMode = nextMode;
-        if (startPulse) {
+        // The mode remains "vector" while the player drags in a new direction.
+        // Dispatch changed axes immediately instead of waiting for the repeat pulse.
+        if (startPulse || vectorChanged) {
             sendManualMotionPulse(nextMode);
             manualControlHandler.removeCallbacks(repeatManualControl);
             manualControlHandler.postDelayed(repeatManualControl, 450);
@@ -1402,6 +1408,8 @@ public final class DashboardActivity extends Activity {
         // Capture immutable request values before enqueueing; the UI may change before execution.
         final float sentMotionX = manualJoystickX;
         final float sentMotionY = manualJoystickY;
+        lastManualSentX = sentMotionX;
+        lastManualSentY = sentMotionY;
         final boolean sentJump = manualJump;
         final boolean sentSprint = manualSprint;
         final boolean sentSneak = manualSneak;
@@ -1464,6 +1472,8 @@ public final class DashboardActivity extends Activity {
         activeManualMode = "";
         manualJoystickX = 0f;
         manualJoystickY = 0f;
+        lastManualSentX = Float.NaN;
+        lastManualSentY = Float.NaN;
         manualJump = false;
         manualSprint = false;
         manualSneak = false;
