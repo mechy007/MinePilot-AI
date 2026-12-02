@@ -190,6 +190,9 @@ function outputCount(world, skillId, args = {}) {
   if (spec.kind === 'item') return counts.get(spec.itemName) ?? 0;
   if (spec.kind === 'pattern') return sumMatching(counts, spec.pattern);
   if (spec.kind === 'wood') {
+    if (args.requireLogsOnly === true) {
+      return spec.blockName ? (counts.get(spec.blockName) ?? 0) : sumMatching(counts, LOG_ITEM);
+    }
     if (spec.blockName) {
       const exact = counts.get(spec.blockName) ?? 0;
       const base = spec.blockName.replace(/^minecraft:stripped_/, 'minecraft:');
@@ -206,15 +209,15 @@ function isSatisfied(world, skillId, requiredCount = 1, args = {}) {
   const count = outputCount(world, skillId, args);
   return count !== null && count >= requiredCount;
 }
-function dependencyOrder(skillId) {
+function dependencyOrder(skillId, catalog = BY_ID) {
   const order = [], missing = [], cycles = [];
   const marks = new Map();
   function visit(id) {
     if (marks.get(id) === 2) return;
     if (marks.get(id) === 1) { cycles.push(id); return; }
-    const skill = BY_ID.get(id);
+    const skill = catalog?.get?.(id);
     if (!skill) { missing.push(id); return; }
-    if (order.length + marks.size > MAX_GRAPH_NODES) {
+    if (marks.size >= MAX_GRAPH_NODES) {
       missing.push('dependency_graph_node_limit');
       return;
     }
@@ -281,8 +284,30 @@ function planBedrockOdysseyDependencyWorkflow(world, skillId, args = {}) {
   if (!skill) return { status: 'blocked', canStart: false, skillId: id, reason: 'unknown_odyssey_skill' };
   if (!world || world.closed || world.spawned !== true)
     return { status: 'blocked', canStart: false, skillId: id, reason: 'authenticated_bedrock_world_required' };
-  const rootCount = Number.isInteger(args.count) ? Math.max(1, Math.min(64, args.count)) : 1;
-  const rootPlan = planBedrockOdysseyExecution(world, id, args);
+  if (args.count !== undefined &&
+      (!Number.isInteger(args.count) || args.count < 1 || args.count > 64))
+    return { status: 'blocked', canStart: false, skillId: id, reason: 'invalid_requested_item_count' };
+  const rootCount = args.count ?? 1;
+  const rootArgs = id === 'mine_wood_log' ? { ...args, requireLogsOnly: true } : args;
+  const rootOutputCount = outputCount(world, id, rootArgs);
+  if (rootOutputCount !== null && rootOutputCount >= rootCount) {
+    return {
+      status: 'ready', canStart: true, strategy: 'already_satisfied',
+      dependencyAware: true, skillId: id,
+      steps: [{ skillId: id, requiredCount: rootCount, status: 'satisfied' }],
+      goalCanComplete: true, reason: 'root_goal_already_satisfied_by_authoritative_state'
+    };
+  }
+  if (id === 'mine_wood_log' && rootOutputCount !== null &&
+      rootCount - rootOutputCount > MAX_STEP_ATTEMPTS) {
+    return {
+      status: 'blocked', canStart: false, skillId: id,
+      reason: 'requested_wood_gather_exceeds_safe_attempt_budget',
+      requiredCount: rootCount, observedCount: rootOutputCount,
+      maximumAdditionalGathers: MAX_STEP_ATTEMPTS
+    };
+  }
+  const rootPlan = planBedrockOdysseyExecution(world, id, rootArgs);
   const repeatedNonCraft = rootCount > 1 && !['craft', 'make'].includes(skill.family);
   if (rootPlan.canStart === true && !repeatedNonCraft) {
     return {
@@ -315,7 +340,7 @@ function planBedrockOdysseyDependencyWorkflow(world, skillId, args = {}) {
   };
   const steps = graph.order.map(nodeId => {
     const requiredCount = requiredCounts.get(nodeId) ?? 1;
-    const nodeArgs = childArgs(nodeId, requiredCount, id, args);
+    const nodeArgs = childArgs(nodeId, requiredCount, id, rootArgs);
     const satisfied = isSatisfied(world, nodeId, requiredCount, nodeArgs);
     return {
       skillId: nodeId, requiredCount, args: nodeArgs,
@@ -448,6 +473,11 @@ function completeStepTiming(world, state, outcome = {}) {
   return result;
 }
 function finish(world, state, status, reason) {
+  const setupOwned = state.activeExecutor === 'verified_crafting_table_setup' ||
+    state.steps?.[state.stepIndex]?.skillId === 'prepare_crafting_table_session';
+  if (setupOwned) {
+    try { world.cancelCraftingTableSetup?.(reason ?? 'dependency_workflow_ended'); } catch {}
+  }
   if (state.activeTimingRequestId) completeStepTiming(world, state, {
     status, serverConfirmed: false, completedAt: clockOf(world)
   });
@@ -656,22 +686,39 @@ function startBedrockOdysseyDependencyWorkflow(world, skillId, args = {}, option
     return { status: 'rejected', accepted: false, reason: 'confirmation_required' };
   if (RUNS.get(world)?.status === 'running')
     return { status: 'rejected', accepted: false, reason: 'dependency_workflow_already_running' };
-  const plan = planBedrockOdysseyDependencyWorkflow(world, skillId, args);
+  const id = normalizeId(skillId);
+  const rootArgs = id === 'mine_wood_log' ? { ...args, requireLogsOnly: true } : { ...args };
+  const plan = planBedrockOdysseyDependencyWorkflow(world, id, rootArgs);
   if (plan.canStart !== true)
     return { ...plan, accepted: false };
+  if (plan.strategy === 'already_satisfied') {
+    const now = clockOf(world);
+    const completedSteps = (plan.steps ?? []).map(step => ({
+      skillId: step.skillId, requiredCount: step.requiredCount ?? 1, args: { ...rootArgs },
+      status: 'satisfied', attempts: 0, reason: 'authoritative_postcondition_already_met',
+      root: step.skillId === id
+    }));
+    RUNS.set(world, {
+      workflowId: 'odyssey-dependency-' + randomUUID(), skillId: id,
+      resultItem: resultItemForSkill(id, rootArgs), steps: completedSteps,
+      stepIndex: completedSteps.length, activeStep: null, activeExecutor: null,
+      status: 'completed', phase: 'completed', reason: plan.reason,
+      startedAt: now, completedAt: now, dependenciesCompleted: 0,
+      dependenciesSkipped: completedSteps.filter(step => !step.root).length,
+      goalCanComplete: true, goalBlocker: null, activeTimingRequestId: null,
+      activeTimingAction: null, lastActionTiming: null
+    });
+    return snapshot(world);
+  }
   if (plan.strategy === 'verified_single_skill_executor' && !world.actionTimeManager)
-    return startBedrockOdysseyExecution(world, normalizeId(skillId), args, { confirmed: true });
-  if (plan.strategy === 'already_satisfied')
-    return { status: 'completed', accepted: true, verified: true, skillId: normalizeId(skillId),
-      reason: plan.reason, stepCount: plan.steps.length, stepIndex: plan.steps.length };
+    return startBedrockOdysseyExecution(world, id, rootArgs, { confirmed: true });
   // A ready native executor owns its own internal workflow (notably recursive
   // crafting). Keep it as a single scheduler step so timing instrumentation
   // does not expand and re-run its catalog prerequisites as separate skills.
   const graph = plan.strategy === 'verified_single_skill_executor'
     ? { order: [normalizeId(skillId)] }
     : dependencyOrder(normalizeId(skillId));
-  const requiredCounts = requiredCountsFor(normalizeId(skillId),
-    Number.isInteger(args.count) ? Math.max(1, Math.min(64, args.count)) : 1);
+  const requiredCounts = requiredCountsFor(id, rootArgs.count ?? 1);
   const tableSetupFirst = plan.firstStep?.skillId === 'prepare_crafting_table_session';
   const steps = tableSetupFirst ? [{
     skillId: 'prepare_crafting_table_session', requiredCount: 1, args: {},
@@ -679,17 +726,17 @@ function startBedrockOdysseyDependencyWorkflow(world, skillId, args = {}, option
   }] : graph.order.map(nodeId => ({
     skillId: nodeId,
     requiredCount: requiredCounts.get(nodeId) ?? 1,
-    args: childArgs(nodeId, requiredCounts.get(nodeId) ?? 1, normalizeId(skillId), args,
+    args: childArgs(nodeId, requiredCounts.get(nodeId) ?? 1, id, rootArgs,
       nodeId === 'mine_wood_log' ? plan.steps?.find(item => item.skillId === nodeId)?.blockName : null),
     status: 'pending', attempts: 0, reason: null, root: nodeId === normalizeId(skillId)
   }));
   const state = {
     status: 'running', phase: 'dependency_planning',
     workflowId: 'odyssey-dependency-' + randomUUID(),
-    skillId: normalizeId(skillId),
-    resultItem: resultItemForSkill(normalizeId(skillId), args),
-    rootArgs: { ...args },
-    rootCount: Number.isInteger(args.count) ? Math.max(1, Math.min(64, args.count)) : 1,
+    skillId: id,
+    resultItem: resultItemForSkill(id, rootArgs),
+    rootArgs: { ...rootArgs },
+    rootCount: rootArgs.count ?? 1,
     steps, stepIndex: 0, activeStep: null, activeExecutor: null,
     lastExecutor: null, dependenciesCompleted: 0, dependenciesSkipped: 0,
     goalCanComplete: plan.goalCanComplete === true,
