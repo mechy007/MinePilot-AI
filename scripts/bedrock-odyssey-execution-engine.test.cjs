@@ -84,6 +84,7 @@ test('craft preflight rejects invalid counts before attempting resource acquisit
 
 test('wood acquisition preview applies the exact missing wood variant filter', () => {
   const world = baseWorld();
+  world.itemStackNetManager = true;
   world.inventoryLedger = { playerInventory: () => ({
     known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
     unresolvedItemCount: 0, generation: 1, revision: 1, observedAt: 1000, items: []
@@ -107,6 +108,7 @@ test('wood acquisition preview applies the exact missing wood variant filter', (
 
 test('a rejected first craft dispatch is returned as a failed start, not a running child', () => {
   const world = baseWorld();
+  world.itemStackNetManager = true;
   world.inventoryLedger = { playerInventory: () => ({
     known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
     unresolvedItemCount: 0, generation: 1, revision: 1, observedAt: 1000,
