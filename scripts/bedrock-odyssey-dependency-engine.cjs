@@ -271,6 +271,7 @@ function snapshot(world) {
     lastActionTiming: state.lastActionTiming ?? null,
     startedAt: state.startedAt,
     completedAt: state.completedAt,
+    limits: { maxGraphNodes: MAX_GRAPH_NODES, maxStepAttempts: MAX_STEP_ATTEMPTS },
     steps: state.steps.slice(0, MAX_GRAPH_NODES).map(step => ({
       skillId: step.skillId, requiredCount: step.requiredCount,
       status: step.status, attempts: step.attempts,
