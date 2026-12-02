@@ -1182,6 +1182,26 @@ test('tool equip fails closed without fresh hotbar inventory or a matching tool'
 });
 
 
+test('player_hotbar slot changes invalidate a previously verified equipment receipt', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client, { clock: () => 10000 }).start();
+  initialized(client, bridge);
+  bridge.selectedHotbarSlot = 2;
+  bridge.lastHotbarSelection = {
+    status: 'verified', itemName: 'minecraft:iron_pickaxe',
+    networkId: 7, slot: 2, verifiedAt: 9000
+  };
+
+  client.emit('player_hotbar', {
+    window_id: 0, select_slot: true, selected_slot: 3
+  });
+
+  assert.equal(bridge.selectedHotbarSlot, 3);
+  assert.equal(bridge.hotbarSelectionSnapshot().last.status, 'invalidated');
+  assert.equal(bridge.hotbarSelectionSnapshot().last.reason, 'server_hotbar_slot_changed');
+  bridge.stop();
+});
+
 test('unconfirmed hotbar selection times out and can be retried without claiming success', () => {
   let now = 1000;
   const client = new Client();
