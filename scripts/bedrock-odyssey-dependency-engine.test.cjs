@@ -437,7 +437,7 @@ test('after table setup only a recipe ingredient that became missing is schedule
   assert.equal(afterSetup.activeStep.skillId, 'craft_wooden_planks');
   assert.equal(world.currentTarget, null, 'available log stock should avoid a wood-gather dependency');
   assert.equal(world.craftCalls[0].args.resultItem, 'minecraft:pale_oak_planks');
-  assert.equal(world.craftCalls[0].args.count, 1);
+  assert.equal(world.craftCalls[0].args.timesCrafted, 1);
 });
 
 test('crafting-table setup stays blocked without an observed supported pickaxe recipe',()=>{
