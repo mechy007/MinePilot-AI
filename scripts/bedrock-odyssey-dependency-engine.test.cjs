@@ -282,6 +282,7 @@ test('dependency deadline cancels an owned crafting-table setup', () => {
   let tableOpen = false;
   world.hasOpenCraftingTable = () => tableOpen;
   world.startCraftingTableSetup = () => ({ status: 'accepted', reason: 'table_setup_started' });
+  world.tickCraftingTableSetup = () => ({ status: 'blocked', reason: 'crafting_table_setup_timeout' });
   world.cancelCraftingTableSetup = reason => { world.cancelledSetup = reason; return true; };
   const started = startBedrockOdysseyDependencyWorkflow(
     world, 'craft_wooden_pickaxe', {}, { confirmed: true }
