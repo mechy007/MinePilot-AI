@@ -75,23 +75,25 @@ class BedrockActionTimeManager {
     const byAction = {};
     for (const record of this.records) {
       const entry = byAction[record.action] ??= { count: 0, withinTarget: 0, overTarget: 0,
-        averageMs: 0, p95Ms: null, averageServerAckMs: null, serverConfirmed: 0, samples: [] };
+        averageMs: 0, p95Ms: null, averageServerAckMs: null,
+        serverConfirmed: 0, serverAckSamples: 0, samples: [] };
       entry.count++;
       if (record.withinTarget === true) entry.withinTarget++;
       else if (record.withinTarget === false) entry.overTarget++;
       entry.averageMs += record.elapsedMs;
       entry.samples.push(record.elapsedMs);
+      if (record.serverConfirmed === true) entry.serverConfirmed++;
       if (record.serverAckMs != null) {
         entry.averageServerAckMs = (entry.averageServerAckMs ?? 0) + record.serverAckMs;
-        entry.serverConfirmed++;
+        entry.serverAckSamples++;
       }
     }
     for (const entry of Object.values(byAction)) {
       entry.averageMs = Math.round(entry.averageMs / entry.count);
       entry.p95Ms = percentile(entry.samples, 0.95);
       delete entry.samples;
-      if (entry.serverConfirmed) entry.averageServerAckMs =
-        Math.round(entry.averageServerAckMs / entry.serverConfirmed);
+      if (entry.serverAckSamples) entry.averageServerAckMs =
+        Math.round(entry.averageServerAckMs / entry.serverAckSamples);
       else entry.averageServerAckMs = null;
     }
     return {
