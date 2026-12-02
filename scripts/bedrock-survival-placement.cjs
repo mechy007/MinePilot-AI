@@ -101,7 +101,7 @@ class BedrockSurvivalPlacement {
     this.actionLeaseToken = null;
   }
 
-  start(requestId, supportPosition, face, confirmed = false) {
+  start(requestId, supportPosition, face, confirmed = false, expectedItemName = null) {
     const world = this.world;
     if (this.closed || world.closed) return { status: 'rejected', reason: 'world_interaction_closed' };
     if (confirmed !== true) return { status: 'rejected', reason: 'confirmation_required' };
@@ -167,6 +167,9 @@ class BedrockSurvivalPlacement {
         inventory.unresolvedItemCount !== 0)
       return { status: 'blocked', reason: 'fresh_resolved_player_inventory_required' };
     const held = inventory.slots[selectedSlot];
+    if (typeof expectedItemName === 'string' && held?.itemName !== expectedItemName)
+      return { status: 'blocked', reason: 'expected_held_block_mismatch',
+        expectedItemName, observedItemName: held?.itemName ?? null };
     if (!held || held.empty || held.fresh !== true ||
         held.networkId !== world.lastEquipmentNetworkId ||
         held.slotRevision < 1 || typeof held.itemName !== 'string' ||
