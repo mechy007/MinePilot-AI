@@ -116,6 +116,24 @@ test('all 183 catalog dependency closures are present and acyclic', () => {
   }
 });
 
+test('dependency order counts distinct nodes once and still enforces the hard graph cap', () => {
+  const wide = new Map();
+  const leaves = Array.from({ length: 100 }, (_, index) => 'leaf_' + index);
+  wide.set('root', { dependencies: leaves });
+  for (const leaf of leaves) wide.set(leaf, { dependencies: [] });
+  const valid = dependencyOrder('root', wide);
+  assert.equal(valid.isValid, true);
+  assert.equal(valid.order.length, 101);
+
+  const oversized = new Map();
+  const tooMany = Array.from({ length: 183 }, (_, index) => 'wide_leaf_' + index);
+  oversized.set('root', { dependencies: tooMany });
+  for (const leaf of tooMany) oversized.set(leaf, { dependencies: [] });
+  const rejected = dependencyOrder('root', oversized);
+  assert.equal(rejected.isValid, false);
+  assert.ok(rejected.missing.includes('dependency_graph_node_limit'));
+});
+
 test('dependency engine summary reports the native catalog and real executor coverage', () => {
   const summary = summarizeBedrockOdysseyDependencyEngine();
   assert.equal(summary.skillCount, 183);
@@ -208,6 +226,71 @@ test('missing nearby resource blocks a dependency workflow without sending gamep
   assert.equal(plan.reason, 'fresh_nearby_wood_target_required');
   assert.equal(world.currentTarget, null);
   assert.equal(world.craftCalls.length, 0);
+});
+
+test('root wood mining ignores existing planks and dispatches a real log gather', () => {
+  const world = makeWorld();
+  world.setInventory('minecraft:pale_oak_planks', 4);
+  world.actionTimeManager = new BedrockActionTimeManager({ clock: world.clock });
+  const started = startBedrockOdysseyDependencyWorkflow(
+    world, 'mine_wood_log', {}, { confirmed: true }
+  );
+  assert.equal(started.status, 'running');
+  assert.equal(started.activeStep.skillId, 'mine_wood_log');
+  assert.ok(world.currentTarget, 'existing planks cannot satisfy a root log-mining goal');
+});
+
+test('root wood requests above the safe gather-attempt budget are blocked before dispatch', () => {
+  const world = makeWorld();
+  world.setInventory('minecraft:pale_oak_planks', 4);
+  const plan = planBedrockOdysseyDependencyWorkflow(world, 'mine_wood_log', { count: 9 });
+  assert.equal(plan.canStart, false);
+  assert.equal(plan.reason, 'requested_wood_gather_exceeds_safe_attempt_budget');
+  assert.equal(world.currentTarget, null);
+});
+
+test('an already-satisfied Run is persisted as the latest completed workflow', () => {
+  const world = makeWorld();
+  world.setInventory('minecraft:pale_oak_log', 1);
+  world.actionTimeManager = new BedrockActionTimeManager({ clock: world.clock });
+  const started = startBedrockOdysseyDependencyWorkflow(
+    world, 'mine_wood_log', {}, { confirmed: true }
+  );
+  assert.equal(started.status, 'completed');
+  assert.equal(started.verified, true);
+  assert.equal(tickBedrockOdysseyDependencyWorkflow(world).status, 'completed');
+  assert.equal(tickBedrockOdysseyDependencyWorkflow(world).reason,
+    'root_goal_already_satisfied_by_authoritative_state');
+});
+
+test('dependency deadline cancels an owned crafting-table setup', () => {
+  const world = makeWorld();
+  world.setInventoryItems([
+    { itemName: 'minecraft:crafting_table', count: 1 },
+    { itemName: 'minecraft:pale_oak_planks', count: 3 },
+    { itemName: 'minecraft:stick', count: 2 }
+  ]);
+  world.recipeCatalog.recipes.push({
+    supported: true, id: 'pale_oak_wooden_pickaxe', networkId: 204,
+    resultItem: 'minecraft:wooden_pickaxe', resultCount: 1,
+    gridSize: 3, requiresCraftingTable: true,
+    ingredients: [
+      { name: 'minecraft:pale_oak_planks', count: 3 },
+      { name: 'minecraft:stick', count: 2 }
+    ]
+  });
+  let tableOpen = false;
+  world.hasOpenCraftingTable = () => tableOpen;
+  world.startCraftingTableSetup = () => ({ status: 'accepted', reason: 'table_setup_started' });
+  world.cancelCraftingTableSetup = reason => { world.cancelledSetup = reason; return true; };
+  const started = startBedrockOdysseyDependencyWorkflow(
+    world, 'craft_wooden_pickaxe', {}, { confirmed: true }
+  );
+  assert.equal(started.activeStep.skillId, 'prepare_crafting_table_session');
+  world.setNow(started.startedAt + 121000);
+  const ended = tickBedrockOdysseyDependencyWorkflow(world);
+  assert.equal(ended.status, 'failed');
+  assert.equal(world.cancelledSetup, 'dependency_workflow_time_budget_exceeded');
 });
 
 test('dependency scheduler records each basic skill action through the shared time manager and waits for server verification', () => {
