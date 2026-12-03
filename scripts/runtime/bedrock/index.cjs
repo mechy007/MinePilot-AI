@@ -61,12 +61,18 @@ function createRuntimeExtensions(options={}) {
    lastWorldAwarenessAt=now;
   }
   const correctionCount=Number.isInteger(movement.corrections)?movement.corrections:0;
-  const serverCorrected=correctionCount>lastCorrectionCount;
+  const positionFeedback=bridge.positionFeedback?.snapshot?.(now)??null;
+  const serverCorrected=correctionCount>lastCorrectionCount ||
+   positionFeedback?.source==='correction' && now-(positionFeedback.observedAt??0)<=500;
+  const recentTeleport=positionFeedback?.source==='teleport' &&
+   now-(positionFeedback.observedAt??0)<=500;
   lastCorrectionCount=correctionCount;
   lastStuckAssessment=stuckRecovery.observe({
-   at:clock(),position:bridge.position??movement.predictedPosition,
+   at:now,position:positionFeedback?.authoritative===true
+    ?positionFeedback.position:bridge.position??movement.predictedPosition,
    inputActive:movement.active===true || (Number.isFinite(movement.lastNonNeutralAt) &&
-    now>=movement.lastNonNeutralAt && now-movement.lastNonNeutralAt<=500),serverCorrected,teleport:false
+    now>=movement.lastNonNeutralAt && now-movement.lastNonNeutralAt<=500),
+   serverCorrected,teleport:recentTeleport
   });
   return {capabilities:lastCapabilityAssessment,stuckRecovery:lastStuckAssessment,worldAwareness:lastWorldAwareness};
  }
@@ -131,7 +137,8 @@ function createRuntimeExtensions(options={}) {
     return {status:'unverified',reason:'collision_registry_not_verified',path:[],cost:null,expanded:0,executable:false};
   const target=args.target??args.goal?.position??args.goal;
   const route=planLocalRoute(terrain,dimension,args.start,target,{
-   radius:args.radius,verticalRadius:args.verticalRadius,maxExpanded:args.maxExpanded,maxPathLength:args.maxPath
+   radius:args.radius,verticalRadius:args.verticalRadius,maxExpanded:args.maxExpanded,
+   maxPathLength:args.maxPath,blockedCells:args.blockedCells
   });
   return route.status==='route_found'
    ?{status:'preview',reason:route.reason,path:route.path,cost:route.cost,expanded:route.expanded,
