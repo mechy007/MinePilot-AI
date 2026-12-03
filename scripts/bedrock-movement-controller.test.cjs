@@ -123,6 +123,42 @@ test('manual hold heartbeat renews the controller deadline and shared action lea
   controller.stop('session_closed');
 });
 
+test('manual movement survives a 60-second held session with repeated direction changes', () => {
+  const { controller, world } = movementWorld();
+  let now = 1000;
+  controller.clock = () => now;
+  assert.equal(controller.startPresence(world), true);
+  const directions = [
+    { x: 0, y: 1 }, { x: 1, y: 0 }, { x: 0, y: -1 }, { x: -1, y: 0 }
+  ];
+  let directionChanges = 0;
+  let lastDirection = -1;
+  let lastFrame = null;
+  for (let step = 0; step < 1200; step++) {
+    if (step % 50 === 0) {
+      const directionIndex = (step / 50) % directions.length;
+      assert.equal(controller.runManualHold(world, {
+        mode: 'vector', vector: directions[directionIndex], ticks: 8
+      }).status, 'accepted');
+      if (lastDirection !== -1 && directionIndex !== lastDirection) directionChanges++;
+      lastDirection = directionIndex;
+    }
+    if (step % 8 === 0 && step !== 0) {
+      assert.equal(controller.refreshManualHold(world).status, 'accepted');
+    }
+    lastFrame = controller.tick(BigInt(101 + step));
+    assert.equal(controller.manualHoldActive, true, 'manual hold must remain active during the session');
+    now += 50;
+  }
+  assert.equal(directionChanges, 23, 'the test must exercise more than 20 direction changes');
+  assert.ok(lastFrame && Math.hypot(lastFrame.raw_move_vector.x, lastFrame.raw_move_vector.z) > 0.9);
+  controller.releaseManual();
+  const stopped = controller.tick(2000n);
+  assert.equal(controller.manualHoldActive, false);
+  assert.deepEqual(stopped.move_vector, { x: 0, z: 0 });
+  controller.stop('session_closed');
+});
+
 test('movement controller sends physics-backed forward input on the server tick stream', () => {
   const { controller, world } = movementWorld();
   assert.equal(controller.startPresence(world), true);
