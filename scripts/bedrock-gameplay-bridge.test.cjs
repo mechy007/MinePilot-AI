@@ -1899,6 +1899,7 @@ test('manual input mailbox persists held intent until terrain is ready and clear
     bridge.pollManualInput();
     assert.equal(attempts, 3, 'a lost hold is re-dispatched once after readiness is rechecked');
     assert.equal(bridge.snapshot().manualInput.status, 'accepted');
+    assert.equal(releases, 1, 'expired hold is released before the same held intent is retried');
 
     writeState({
       version: 'minepilot.manual-input.v1',
