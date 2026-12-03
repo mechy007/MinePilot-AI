@@ -1456,8 +1456,14 @@ public final class DashboardActivity extends Activity {
         try {
             worldReader.execute(this::drainManualDispatch);
         } catch (java.util.concurrent.RejectedExecutionException rejected) {
-            manualDispatchQueue.clear();
-            RuntimeLog.record(this, "manual_dispatch_rejected", new org.json.JSONObject());
+            if (worldReader.isShutdown()) {
+                // onDestroy() shuts down the executor after queuing manual_stop.
+                // Drain any already-accepted release inline on the current worker.
+                drainManualDispatch();
+            } else {
+                manualDispatchQueue.clear();
+                RuntimeLog.record(this, "manual_dispatch_rejected", new org.json.JSONObject());
+            }
         }
     }
 
