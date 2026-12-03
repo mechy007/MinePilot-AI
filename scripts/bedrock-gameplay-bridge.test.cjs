@@ -1841,8 +1841,10 @@ test('manual input mailbox persists held intent until terrain is ready and clear
   let attempts = 0;
   let releases = 0;
   let applied = null;
+  let refreshes = 0;
   const movement = {
     capability: () => ready ? 'ready' : 'unavailable',
+    refreshManualHold() { refreshes++; return { status: 'accepted' }; },
     releaseManual() { releases++; }
   };
   const bridge = new BedrockGameplayBridge(new Client(), {
@@ -1887,6 +1889,7 @@ test('manual input mailbox persists held intent until terrain is ready and clear
     assert.equal(bridge.snapshot().manualInput.status, 'accepted');
     bridge.pollManualInput();
     assert.equal(attempts, 2, 'an accepted state is not replayed continuously');
+    assert.equal(refreshes, 1, 'an unchanged held state refreshes the hold without replaying movement');
 
     writeState({
       version: 'minepilot.manual-input.v1',
