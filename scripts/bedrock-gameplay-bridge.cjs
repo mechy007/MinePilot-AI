@@ -2996,6 +2996,7 @@ class BedrockGameplayBridge {
             'manual_control', this.manualActionLeaseToken, 'manual_input_too_large');
           this.manualActionLeaseToken = null;
         }
+        this.lastManualInputRequestId = null;
         this.manualInputState = { active: false, status: 'rejected', reason: 'manual_input_too_large', expiresAt: null };
         this.lastManualInputFingerprint = null;
         return;
@@ -3014,6 +3015,7 @@ class BedrockGameplayBridge {
           'manual_control', this.manualActionLeaseToken, 'invalid_manual_input');
         this.manualActionLeaseToken = null;
       }
+      this.lastManualInputRequestId = null;
       this.lastManualInputFingerprint = null;
       this.manualInputState = { active: false, status: 'rejected', reason: 'invalid_manual_input', expiresAt: null };
       return;
@@ -3063,8 +3065,11 @@ class BedrockGameplayBridge {
     // the physics hold and its shared action lease without replaying movement.
     if (sameRequest && sameInput && this.manualInputState.status === 'accepted') {
       let refreshed = null;
+      const expectsActiveHold = Math.hypot(Number(state.motionX) || 0, Number(state.motionY) || 0) > 0.01 ||
+        state.jump === true || state.sprint === true || state.sneak === true ||
+        ['forward', 'backward', 'strafe_left', 'strafe_right'].includes(state.mode);
       if (typeof this.movement.refreshManualHold === 'function') {
-        refreshed = this.movement.refreshManualHold(this);
+        refreshed = this.movement.refreshManualHold(this, { requireActive: expectsActiveHold });
       } else if (this.manualActionLeaseToken) {
         refreshed = getBedrockSkillCoordinator(this).heartbeatActionLease(
           'manual_control', this.manualActionLeaseToken, 1500);
@@ -3076,9 +3081,8 @@ class BedrockGameplayBridge {
             'manual_control', this.manualActionLeaseToken, 'manual_keepalive_failed');
           this.manualActionLeaseToken = null;
         }
-        this.manualInputState = { active: false, status: 'rejected',
-          reason: refreshed.reason ?? 'manual_keepalive_failed', expiresAt: null };
-        this.lastManualInputFingerprint = null;
+        this.manualInputState = { active: true, status: 'waiting',
+          reason: refreshed.reason ?? 'manual_keepalive_failed', expiresAt };
         return;
       }
       this.manualInputState = { ...this.manualInputState, active: true,
