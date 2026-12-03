@@ -2447,7 +2447,7 @@ test('crafting-table setup failure cancels only its owned transfer, placement an
 test('movement watchdog stops a stalled agent step, blocks its waypoint and requests fresh terrain',()=>{
  const calls=[];
  const movement={
-  capability:()=> 'unavailable',snapshot:()=>({active:false,manualOverrideActive:false}),
+  capability:()=> 'unavailable',snapshot:()=>({active:true,manualOverrideActive:false}),
   releaseManual:()=>calls.push('release_manual'),stop:()=>calls.push('stop')
  };
  const runtimeExtensions={
