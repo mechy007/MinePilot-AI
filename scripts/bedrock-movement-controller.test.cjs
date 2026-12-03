@@ -103,6 +103,26 @@ function movementWorld() {
   return { data, terrain, client, controller, world };
 }
 
+test('manual hold heartbeat renews the controller deadline and shared action lease', () => {
+  const { controller, world } = movementWorld();
+  let now = 1000;
+  controller.clock = () => now;
+  assert.equal(controller.startPresence(world), true);
+  assert.equal(controller.runManualHold(world, { mode: 'forward', ticks: 8 }).status, 'accepted');
+  const originalDeadline = controller.manualHoldDeadline;
+  const leaseBefore = world.skillCoordinator.snapshot().lease.expiresAt;
+  now = 2050;
+  const refreshed = controller.refreshManualHold(world);
+  assert.equal(refreshed.status, 'accepted');
+  assert.ok(controller.manualHoldDeadline > originalDeadline);
+  assert.ok(world.skillCoordinator.snapshot().lease.expiresAt > leaseBefore);
+  now = 2101;
+  const frame = controller.tick(101n);
+  assert.ok(frame.input_data.includes('up'), 'held input survives beyond its original 1.1-second deadline');
+  assert.equal(controller.manualHoldActive, true);
+  controller.stop('session_closed');
+});
+
 test('movement controller sends physics-backed forward input on the server tick stream', () => {
   const { controller, world } = movementWorld();
   assert.equal(controller.startPresence(world), true);
