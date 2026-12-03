@@ -3,6 +3,7 @@
 // Read-only executors for ODYSSEY primitives backed by live Bedrock observations.
 // No packet writes, movement, block interaction, or inferred/unloaded terrain.
 const MAX_POSITION_AGE_MS = 5000;
+const MAX_TERRAIN_AGE_MS = 5000;
 const MAX_INVENTORY_AGE_MS = 10000;
 const finiteBlock = p => p && typeof p === 'object' &&
   ['x','y','z'].every(k => Number.isInteger(p[k]) && Math.abs(p[k]) <= 30000000);
@@ -42,6 +43,11 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
   if (!terrain || (terrain.snapshot?.().decodedSections ?? 0) < 1 ||
       (terrain.snapshot?.().registryEntries ?? 0) < 1)
     return { status: 'rejected', reason: 'decoded_terrain_registry_unavailable', executable: false };
+  const terrainObservedAt = bridge.lastWorldAt;
+  const terrainAge = Number.isFinite(terrainObservedAt)
+    ? bridge.clock() - terrainObservedAt : Infinity;
+  if (terrainAge < 0 || terrainAge > MAX_TERRAIN_AGE_MS)
+    return { status: 'rejected', reason: 'terrain_observation_stale', executable: false };
 
   if (primitive === 'checkBlockAbove') {
     if (!finiteBlock(args.position)) return { status: 'rejected', reason: 'valid_block_position_required', executable: false };
@@ -50,7 +56,7 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
     const name = terrain.blockName(bridge.dimension, p.x, p.y, p.z);
     if (id == null || !name) return { status: 'rejected', reason: 'block_not_observed', executable: false };
     return result({ position: p, runtimeId: id, name, kind: terrain.kind(bridge.dimension, p.x, p.y, p.z) },
-      null, 'decoded_bedrock_terrain_cache');
+      terrainObservedAt, 'decoded_bedrock_terrain_cache');
   }
 
   if (primitive === 'checkBlocksAround' || primitive === 'findSuitablePosition') {
@@ -77,7 +83,7 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
       if (observations.length >= 256) break;
     }
     if (primitive === 'checkBlocksAround') {
-      return result({ blocks: observations, unknownCellsOmitted: true }, bridge.lastWorldAt,
+      return result({ blocks: observations, unknownCellsOmitted: true }, terrainObservedAt,
         'decoded_bedrock_subchunk_or_server_block_update');
     }
     const candidates = [];
@@ -91,7 +97,7 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
       Math.hypot(a.x - bridge.position.x, a.z - bridge.position.z) -
       Math.hypot(b.x - bridge.position.x, b.z - bridge.position.z));
     return result({ position: candidates[0] ?? null, candidates: candidates.length,
-      unknownCellsTreatedAsUnsafe: true }, null, 'decoded_terrain_collision_registry');
+      unknownCellsTreatedAsUnsafe: true }, terrainObservedAt, 'decoded_terrain_collision_registry');
   }
 
   return { status: 'rejected', reason: 'primitive_not_supported_by_observation_executor', executable: false };
