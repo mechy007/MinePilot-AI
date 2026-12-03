@@ -39,6 +39,7 @@ final class ManualMovementDispatchQueue<T> {
             pendingInput = null;
             return next;
         }
+        drainScheduled = false;
         return null;
     }
 
