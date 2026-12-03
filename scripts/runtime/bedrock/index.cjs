@@ -62,17 +62,20 @@ function createRuntimeExtensions(options={}) {
   }
   const correctionCount=Number.isInteger(movement.corrections)?movement.corrections:0;
   const positionFeedback=bridge.positionFeedback?.snapshot?.(now)??null;
+  const feedbackFresh=Number.isFinite(positionFeedback?.observedAt)&&
+   now>=positionFeedback.observedAt&&now-positionFeedback.observedAt<=500;
   const serverCorrected=correctionCount>lastCorrectionCount ||
-   positionFeedback?.source==='correction' && now-(positionFeedback.observedAt??0)<=500;
-  const recentTeleport=positionFeedback?.source==='teleport' &&
-   now-(positionFeedback.observedAt??0)<=500;
+   positionFeedback?.source==='correction'&&feedbackFresh;
+  const recentTeleport=(positionFeedback?.source==='teleport'||positionFeedback?.source==='respawn')&&feedbackFresh;
+  const discontinuity=positionFeedback?.discontinuity===true&&feedbackFresh;
+  const reanchored=positionFeedback?.reanchored===true&&feedbackFresh;
   lastCorrectionCount=correctionCount;
   lastStuckAssessment=stuckRecovery.observe({
    at:now,position:positionFeedback?.authoritative===true
     ?positionFeedback.position:bridge.position??movement.predictedPosition,
    inputActive:movement.active===true || (Number.isFinite(movement.lastNonNeutralAt) &&
     now>=movement.lastNonNeutralAt && now-movement.lastNonNeutralAt<=500),
-   serverCorrected,teleport:recentTeleport
+   serverCorrected,teleport:recentTeleport||discontinuity||reanchored
   });
   return {capabilities:lastCapabilityAssessment,stuckRecovery:lastStuckAssessment,worldAwareness:lastWorldAwareness};
  }
@@ -99,9 +102,6 @@ function createRuntimeExtensions(options={}) {
  function recordActionDispatch(command,result) {
   const id=command?.requestId;
   if(typeof id!=='string')return null;
-  // A synchronous preflight block/rejection is known not to have reached
-  // the Bedrock packet writer. Anything else stays unknown unless the bridge
-  // has explicit evidence that the server dispatch was attempted.
   const delivery=result?.notDispatched===true ||
    (['blocked','rejected'].includes(result?.status)&&result?.serverDispatchAttempted!==true)
     ?'not_sent':result?.serverDispatchAttempted===true?'sent':'unknown';
