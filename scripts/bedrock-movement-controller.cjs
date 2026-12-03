@@ -379,9 +379,11 @@ class BedrockMovementController {
     return this.lastMovementResult;
   }
 
-  refreshManualHold(world = this.world) {
+  refreshManualHold(world = this.world, options = {}) {
     if (!this.manualHoldActive)
-      return { status: 'ok', reason: 'manual_hold_not_active' };
+      return options.requireActive === true
+        ? { status: 'expired', reason: 'manual_hold_not_active' }
+        : { status: 'ok', reason: 'manual_hold_not_active' };
     if (!world || world.closed || !world.spawned || world !== this.world) {
       this.releaseManual();
       return { status: 'rejected', reason: 'manual_world_unavailable' };
