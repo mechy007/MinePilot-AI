@@ -12,7 +12,7 @@ function fixture() {
     positionUsable: () => true, commandsEnabled: true, permissionLevel: 'operator',
     playerGameMode: 'survival', itemStackNetManager: true,
     survivalPlacement: { start() { return { status: 'accepted' }; } },
-    lastServerPositionAt: 1000, receivedChunks: new Map([['0:0:0', 1000]]),
+    lastServerPositionAt: 1000, lastWorldAt: 1000, receivedChunks: new Map([['0:0:0', 1000]]),
     terrain: {
       snapshot: () => ({ decodedSections: 1, registryEntries: 3 }),
       blockId: (_d, x, y, z) => x === 8 && y === 64 && z === 10 ? 7 : null,
