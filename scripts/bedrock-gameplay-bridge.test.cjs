@@ -1906,7 +1906,7 @@ test('manual input mailbox persists held intent until terrain is ready and clear
       active: false
     });
     bridge.pollManualInput();
-    assert.equal(releases, 1);
+    assert.equal(releases, 2, 'explicit release also clears the retried manual hold');
     assert.equal(bridge.snapshot().manualInput.reason, 'manual_control_released');
 
     writeState({
@@ -1921,7 +1921,7 @@ test('manual input mailbox persists held intent until terrain is ready and clear
     });
     now = 4000;
     bridge.pollManualInput();
-    assert.equal(releases, 2, 'expired held input actively releases the movement controller');
+    assert.equal(releases, 3, 'expired held input actively releases the movement controller');
     assert.equal(bridge.snapshot().manualInput.status, 'expired');
   } finally {
     bridge.stop();
