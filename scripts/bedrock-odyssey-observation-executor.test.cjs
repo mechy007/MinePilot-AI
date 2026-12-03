@@ -44,17 +44,34 @@ test('block observation never invents unknown cells or writes gameplay packets',
   const b = bridge();
   const above = executeBedrockObservation(b, 'checkBlockAbove', { position: { x: 0, y: 63, z: 0 } });
   assert.equal(above.result.name, 'minecraft:stone');
-  assert.equal(above.observedAt, null);
+  assert.equal(above.observedAt, b.lastWorldAt);
   const nearby = executeBedrockObservation(b, 'checkBlocksAround');
   assert.equal(nearby.result.blocks.length, 1);
   assert.equal(nearby.result.unknownCellsOmitted, true);
   const safe = executeBedrockObservation(b, 'findSuitablePosition');
   assert.deepEqual(safe.result.position, { x: 1.5, y: 64, z: 0.5 });
   assert.equal(safe.result.unknownCellsTreatedAsUnsafe, true);
+  assert.equal(safe.observedAt, b.lastWorldAt);
 });
 
 test('terrain primitives fail closed without decoded sections and registry', () => {
   const b = bridge({ terrain: { snapshot: () => ({ decodedSections: 0, registryEntries: 0 }) } });
   assert.equal(executeBedrockObservation(b, 'checkBlocksAround').reason,
     'decoded_terrain_registry_unavailable');
+});
+
+test('terrain primitives reject stale, missing, and future world observations', () => {
+  for (const lastWorldAt of [1, null, 10001]) {
+    const result = executeBedrockObservation(bridge({ lastWorldAt }), 'checkBlocksAround');
+    assert.equal(result.status, 'rejected');
+    assert.equal(result.reason, 'terrain_observation_stale');
+    assert.equal(result.executable, false);
+  }
+});
+
+test('terrain primitives accept a world observation exactly at the freshness limit', () => {
+  const b = bridge({ lastWorldAt: 5000 });
+  const result = executeBedrockObservation(b, 'checkBlocksAround');
+  assert.equal(result.status, 'ok');
+  assert.equal(result.observedAt, 5000);
 });
