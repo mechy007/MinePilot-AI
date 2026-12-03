@@ -63,7 +63,11 @@ function main() {
     }
   }
   check(parity, 'Android asset matches source IDs, families, descriptions, capabilities, primitives and dependencies');
-  check(android.familyCounts && JSON.stringify(android.familyCounts) === JSON.stringify(source.familyCounts),
+  const canonical = value => JSON.stringify(value, (_key, item) =>
+    item && !Array.isArray(item) && typeof item === 'object'
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+      : item);
+  check(android.familyCounts && canonical(android.familyCounts) === canonical(source.familyCounts),
     'Android and source family counts match');
   check(source.upstream?.integration === 'metadata-and-dependency-graph-only; upstream Mineflayer JavaScript is not bundled or executed',
     'Upstream code remains metadata-only; no Mineflayer runtime is imported');
