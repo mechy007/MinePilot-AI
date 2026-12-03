@@ -1526,8 +1526,9 @@ class BedrockGameplayBridge {
     const agent = this.gameplayAgent;
     const agentActive = agent?.snapshot?.()?.active === true;
     const movementSnapshot = this.movement?.snapshot?.() ?? {};
-    const manualOwnsMovement = movementSnapshot.manualOverrideActive === true ||
-      movementSnapshot.active === true;
+    // active also covers short autonomous verified-step pulses. Only the
+    // explicit manual override flag means a human currently owns the controls.
+    const manualOwnsMovement = movementSnapshot.manualOverrideActive === true;
     let outcome = 'manual_controls_released';
     if (manualOwnsMovement) {
       this.movement?.releaseManual?.();
