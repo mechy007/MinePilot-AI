@@ -36,9 +36,10 @@ class PositionFeedback {
     const predictedError = predicted ? distance3d(predicted, point) : null;
     const displacement = previous ? distance3d(previous.position, point) : 0;
     const elapsedMs = previous ? at - previous.at : 0;
-    const discontinuity = !!previous && source !== 'correction' &&
-      source !== 'teleport' && source !== 'respawn' &&
+    const reanchored = ['correction', 'teleport', 'respawn'].includes(source);
+    const discontinuity = !!previous && !reanchored &&
       displacement > this.maxContinuousJump;
+    const comparable = !reanchored && !discontinuity;
 
     if (source === 'correction') {
       this.correctionCount++;
@@ -48,16 +49,16 @@ class PositionFeedback {
 
     const sample = {
       at, source, position: point, predictedError,
-      displacement: discontinuity ? 0 : displacement,
+      displacement: discontinuity ? 0 : reanchored ? null : displacement,
       elapsedMs,
-      speed: elapsedMs > 0 && !discontinuity ? displacement / (elapsedMs / 1000) : null,
-      discontinuity
+      speed: comparable && elapsedMs > 0 ? displacement / (elapsedMs / 1000) : null,
+      discontinuity, reanchored
     };
     this.samples.push(sample);
     if (this.samples.length > this.maxSamples) this.samples.shift();
     this.latest = sample;
     return {
-      accepted: true, discontinuity, displacement: sample.displacement,
+      accepted: true, discontinuity, reanchored, displacement: sample.displacement,
       elapsedMs, predictedError, source
     };
   }
@@ -84,6 +85,8 @@ class PositionFeedback {
       sampleElapsedMs: latest?.elapsedMs ?? null,
       serverSpeed: latest?.speed ?? null,
       predictedError: latest?.predictedError ?? null,
+      discontinuity: latest?.discontinuity === true,
+      reanchored: latest?.reanchored === true,
       correctionCount: this.correctionCount,
       lastCorrection: this.lastCorrection ? { ...this.lastCorrection,
         position: { ...this.lastCorrection.position } } : null,
