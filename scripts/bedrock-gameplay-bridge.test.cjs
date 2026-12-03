@@ -2471,6 +2471,37 @@ test('movement watchdog stops a stalled agent step, blocks its waypoint and requ
  bridge.stop();
 });
 
+test('movement watchdog preserves manual priority and pauses an autonomous agent safely',()=>{
+ const calls=[];
+ const movement={
+  capability:()=> 'unavailable',
+  snapshot:()=>({active:true,manualOverrideActive:true}),
+  releaseManual:()=>calls.push('release_manual'),
+  stop:reason=>calls.push(['stop',reason])
+ };
+ const bridge=new BedrockGameplayBridge(new Client(),{
+  movement,
+  runtimeExtensions:{
+   markMovementRecovery:()=>calls.push('reset_watchdog'),
+   recordSystem:(type,detail)=>calls.push([type,detail.outcome])
+  },
+  terrainCheck:{check:()=>{calls.push('terrain_refresh');return {columnsRequested:0};}}
+ });
+ bridge.gameplayAgent={
+  snapshot:()=>({active:true}),
+  noteFailure:()=>calls.push('agent_note_failure'),
+  pauseForIntelligence:reason=>calls.push(['agent_pause',reason])
+ };
+ assert.equal(bridge.handleMovementWatchdog({stuck:true}),true);
+ assert.deepEqual(calls,[
+  'release_manual',['stop','movement_watchdog_stall'],
+  ['agent_pause','manual_override_preempted'],
+  'reset_watchdog','terrain_refresh',
+  ['movement_watchdog','manual_controls_released']
+ ]);
+ bridge.stop();
+});
+
 test('movement watchdog releases manual controls when no autonomous agent owns movement',()=>{
  const calls=[];
  const movement={
