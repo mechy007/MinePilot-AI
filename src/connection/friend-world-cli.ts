@@ -16,9 +16,10 @@ if (!username || !friendOwnerXuid) {
   const stop = () => { runner.stop(); process.exitCode = 0; };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
+  // A failed join has already closed its client, so do not call runner.stop():
+  // that would only add a misleading 'disconnected' event after 'failed'.
   runner.start().catch(error => {
     process.stderr.write('Join failed: ' + (error instanceof Error ? error.message : 'unknown error') + '\n');
     process.exitCode = 1;
-    runner.stop();
   });
 }
