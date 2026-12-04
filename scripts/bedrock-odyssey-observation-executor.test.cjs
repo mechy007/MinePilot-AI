@@ -18,6 +18,12 @@ function bridge(overrides = {}) {
       blockId: (_d,x,y,z) => x === 0 && y === 64 && z === 0 ? 7 : null,
       blockName: (_d,x,y,z) => x === 0 && y === 64 && z === 0 ? 'minecraft:stone' : null,
       kind: (_d,x,y,z) => x === 0 && y === 64 && z === 0 ? 'solid' : null,
+      blockObservation: (_d,x,y,z) => x === 0 && y === 64 && z === 0
+        ? { known: true, runtimeId: 7, ageMs: 0, fresh: true, name: 'minecraft:stone' }
+        : x === 1 && y === 63 && z === 0
+          ? { known: true, runtimeId: 7, ageMs: 0, fresh: true, name: 'minecraft:stone' }
+          : x === 1 && (y === 64 || y === 65) && z === 0
+            ? { known: true, runtimeId: 0, ageMs: 0, fresh: true, name: 'minecraft:air' } : null,
       tile: (_d,x,y,z) => x === 1 && y === 64 && z === 0 ? 'walkable' : 'unknown'
     },
     ...overrides
@@ -44,14 +50,15 @@ test('block observation never invents unknown cells or writes gameplay packets',
   const b = bridge();
   const above = executeBedrockObservation(b, 'checkBlockAbove', { position: { x: 0, y: 63, z: 0 } });
   assert.equal(above.result.name, 'minecraft:stone');
-  assert.equal(above.observedAt, b.lastWorldAt);
+  assert.equal(above.observedAt, 10000);
   const nearby = executeBedrockObservation(b, 'checkBlocksAround');
   assert.equal(nearby.result.blocks.length, 1);
   assert.equal(nearby.result.unknownCellsOmitted, true);
+  assert.equal(nearby.observedAt, 10000);
   const safe = executeBedrockObservation(b, 'findSuitablePosition');
   assert.deepEqual(safe.result.position, { x: 1.5, y: 64, z: 0.5 });
   assert.equal(safe.result.unknownCellsTreatedAsUnsafe, true);
-  assert.equal(safe.observedAt, b.lastWorldAt);
+  assert.equal(safe.observedAt, 10000);
 });
 
 test('terrain primitives fail closed without decoded sections and registry', () => {
@@ -60,18 +67,37 @@ test('terrain primitives fail closed without decoded sections and registry', () 
     'decoded_terrain_registry_unavailable');
 });
 
-test('terrain primitives reject stale, missing, and future world observations', () => {
-  for (const lastWorldAt of [1, null, 10001]) {
-    const result = executeBedrockObservation(bridge({ lastWorldAt }), 'checkBlocksAround');
-    assert.equal(result.status, 'rejected');
-    assert.equal(result.reason, 'terrain_observation_stale');
-    assert.equal(result.executable, false);
+test('terrain primitives reject stale, missing, and future-dated block observations', () => {
+  const cases = [
+    { known: true, runtimeId: 7, ageMs: 5001, fresh: false, name: 'minecraft:stone' },
+    null,
+    { known: true, runtimeId: 7, ageMs: -1, fresh: false, name: 'minecraft:stone' }
+  ];
+  for (const observation of cases) {
+    const terrain = { ...bridge().terrain,
+      blockObservation: () => observation,
+      blockId: () => observation?.runtimeId ?? 7 };
+    const b = bridge({ terrain });
+    for (const primitive of ['checkBlockAbove', 'checkBlocksAround', 'findSuitablePosition']) {
+      const result = executeBedrockObservation(b, primitive,
+        primitive === 'checkBlockAbove' ? { position: { x: 0, y: 63, z: 0 } } : {});
+      assert.equal(result.status, 'rejected', primitive);
+      assert.equal(result.reason, observation?.ageMs === 5001 || observation?.ageMs === -1
+        ? 'terrain_observation_stale' : 'terrain_observation_unavailable', primitive);
+      assert.equal(result.executable, false);
+    }
   }
 });
 
-test('terrain primitives accept a world observation exactly at the freshness limit', () => {
-  const b = bridge({ lastWorldAt: 5000 });
-  const result = executeBedrockObservation(b, 'checkBlocksAround');
+test('terrain primitives accept per-block observations exactly at the freshness limit', () => {
+  const base = bridge().terrain;
+  const terrain = { ...base, blockObservation: (_d,x,y,z) => {
+    if (x === 0 && y === 64 && z === 0)
+      return { known: true, runtimeId: 7, ageMs: 5000, fresh: true, name: 'minecraft:stone' };
+    return base.blockObservation(_d,x,y,z);
+  }};
+  const b = bridge({ terrain, lastWorldAt: 1 });
+  const result = executeBedrockObservation(b, 'checkBlockAbove', { position: { x: 0, y: 63, z: 0 } });
   assert.equal(result.status, 'ok');
   assert.equal(result.observedAt, 5000);
 });
