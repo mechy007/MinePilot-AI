@@ -18,6 +18,12 @@ function fixture() {
       blockId: (_d, x, y, z) => x === 8 && y === 64 && z === 10 ? 7 : null,
       blockName: (_d, x, y, z) => x === 8 && y === 64 && z === 10 ? 'minecraft:stone' : null,
       kind: (_d, x, y, z) => x === 8 && y === 64 && z === 10 ? 'solid' : null,
+      blockObservation: (_d, x, y, z) => x === 8 && y === 64 && z === 10
+        ? { known: true, runtimeId: 7, ageMs: 0, fresh: true, name: 'minecraft:stone' }
+        : x === 9 && y === 61 && z === 10
+          ? { known: true, runtimeId: 7, ageMs: 0, fresh: true, name: 'minecraft:stone' }
+          : x === 9 && (y === 62 || y === 63) && z === 10
+            ? { known: true, runtimeId: 0, ageMs: 0, fresh: true, name: 'minecraft:air' } : null,
       tile: (_d, x, y, z) => x === 9 && y === 62 && z === 10 ? 'walkable' : 'unknown'
     },
     layerThree: { inventoryItems: () => ({ known: true, observedAt: 1000, counts: {
