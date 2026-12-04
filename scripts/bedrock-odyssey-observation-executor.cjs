@@ -103,7 +103,6 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
     const observations = [];
     const freshObservedAt = [];
     let staleCells = 0;
-    let unavailableCells = 0;
     for (let x = center.x - radius; x <= center.x + radius; x++) {
       for (let z = center.z - radius; z <= center.z + radius; z++) {
         for (let y = center.y - 1; y <= center.y + 2; y++) {
@@ -112,7 +111,6 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
           const observed = observeFreshBlock(x, y, z);
           if (observed.error) {
             if (observed.error === 'terrain_observation_stale') staleCells++;
-            else unavailableCells++;
             continue;
           }
           freshObservedAt.push(observed.observedAt);
@@ -141,7 +139,6 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
         for (const item of [support, feet, head]) {
           if (item.observedAt != null) freshObservedAt.push(item.observedAt);
           else if (item.error === 'terrain_observation_stale') staleCells++;
-          else unavailableCells++;
         }
         if (support.error || feet.error || head.error) continue;
         if (terrain.tile(bridge.dimension, x, center.y, z) === 'walkable')
