@@ -82,8 +82,10 @@ test('terrain primitives reject stale, missing, and future-dated block observati
       const result = executeBedrockObservation(b, primitive,
         primitive === 'checkBlockAbove' ? { position: { x: 0, y: 63, z: 0 } } : {});
       assert.equal(result.status, 'rejected', primitive);
-      assert.equal(result.reason, observation?.ageMs === 5001 || observation?.ageMs === -1
-        ? 'terrain_observation_stale' : 'terrain_observation_unavailable', primitive);
+      const expectedReason = observation?.ageMs === 5001 || observation?.ageMs === -1
+        ? 'terrain_observation_stale'
+        : primitive === 'checkBlockAbove' ? 'block_not_observed' : 'terrain_observation_unavailable';
+      assert.equal(result.reason, expectedReason, primitive);
       assert.equal(result.executable, false);
     }
   }
