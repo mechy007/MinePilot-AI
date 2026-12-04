@@ -32,6 +32,7 @@ const { BedrockBlockBreakExecutor } = require('./bedrock-block-break.cjs');
 const { gameplaySkillManifest, tickLearningEngine, tickBedrockSkillEcosystem, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, odysseyCapabilityStates, startBedrockNativeSkill, executeBedrockNativeObservation, planBedrockNativeOdysseySkill } = require('./bedrock-skill-manifest.cjs');
 const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skill-system.cjs');
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
+const { PositionFeedback } = require('./runtime/bedrock/navigation/position-feedback.cjs');
 
 const MAX_COMMAND_BYTES = 2048;
 const MAX_VISIBLE_PLAYERS = 64;
@@ -140,6 +141,7 @@ class BedrockGameplayBridge {
     this.corrections = 0;
     this.lastWorldAt = null;
     this.lastServerPositionAt = null;
+    this.positionFeedback = options.positionFeedback ?? new PositionFeedback({ clock: this.clock });
     this.lastReceipt = null;
     this.playerGameMode = 'unknown';
     this.worldGameMode = 'unknown';
@@ -465,6 +467,8 @@ class BedrockGameplayBridge {
     this.yaw = Number.isFinite(startRotation?.z) ? startRotation.z :
       Number.isFinite(startRotation?.y) ? startRotation.y : null;
     this.lastServerPositionAt = this.position ? this.clock() : null;
+    this.positionFeedback.reset();
+    if (this.position) this.positionFeedback.observe(this.position, { at: this.lastServerPositionAt, source: 'start_game' });
     this.dimension = validDimension(packet.dimension);
     this.blockNetworkIdsAreHashes = packet.block_network_ids_are_hashes === true;
     this.serverCustomBlockPropertiesCount = Array.isArray(packet.block_properties)
@@ -815,6 +819,7 @@ class BedrockGameplayBridge {
           recovery.spawnObserved = true;
           this.position = { ...position };
           this.lastServerPositionAt = this.clock();
+          this.positionFeedback.observe(position, { at: this.lastServerPositionAt, source: 'respawn' });
           this.layerOne?.onServerPosition(this.position);
         }
       } else {
@@ -841,6 +846,7 @@ class BedrockGameplayBridge {
       this.spawnTrace.respawnAcknowledged++;
       this.position = { ...position };
       this.lastServerPositionAt = this.clock();
+      this.positionFeedback.observe(position, { at: this.lastServerPositionAt, source: 'respawn' });
       this.layerOne?.onServerPosition(this.position);
     } catch { this.spawnTrace.handshakeErrors++; }
   }
@@ -1282,8 +1288,11 @@ class BedrockGameplayBridge {
       this.lastServerPositionAt = this.clock();
       this.layerOne?.onServerPosition(pos);
       const normalPosition = rawMode === 0 || modeName === 'normal';
+      const observedAt = this.lastServerPositionAt;
+      const predictedPosition = this.movement?.snapshot?.()?.predictedPosition ?? null;
+      this.positionFeedback.observe(pos, { at: observedAt,
+        source: normalPosition ? 'move_player' : 'teleport', predictedPosition });
       if (normalPosition) {
-        const observedAt = this.clock();
         this.movement?.observeServerPosition?.(pos, observedAt);
         this.confirmPendingManualMovement(pos, observedAt);
       } else {
@@ -1303,8 +1312,11 @@ class BedrockGameplayBridge {
     if (this.closed || !packet) return;
     const pos = safePoint(packet.position);
     if (!pos || this.self == null) return;
+    const predictedPosition = this.movement?.snapshot?.()?.predictedPosition ?? null;
     this.position = pos;
     this.lastServerPositionAt = this.clock();
+    this.positionFeedback.observe(pos, { at: this.lastServerPositionAt,
+      source: 'correction', predictedPosition });
     this.corrections++;
     if (Number.isFinite(packet.rotation?.x)) this.pitch = packet.rotation.x;
     if (Number.isFinite(packet.rotation?.z)) this.yaw = packet.rotation.z;
@@ -1361,6 +1373,7 @@ class BedrockGameplayBridge {
     this.navigationRoute = null;
     this.position = null;
     this.lastServerPositionAt = null;
+    this.positionFeedback.reset();
     this.serverTick = null;
     this.serverTickObservedAt = null;
     this.movementAuthority = null;
@@ -1720,6 +1733,7 @@ class BedrockGameplayBridge {
         terrain:this.terrain
       }) } : {}),
       serverPositionAgeMs: age,
+      positionFeedback: this.positionFeedback.snapshot(),
       correctionCount: this.corrections,
       movementAuthority: this.movementAuthority,
       movementAuthoritySource: this.movementAuthoritySource,
@@ -3431,6 +3445,7 @@ class BedrockGameplayBridge {
     this.lifeSenses?.reset();
     this.intelligence?.reset();
     this.navigationRoute=null;
+    this.positionFeedback.reset();
     this.playerNames.clear();
     for (const [event, callback] of this.listeners) this.client.removeListener(event, callback);
     this.listeners = [];

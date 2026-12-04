@@ -61,12 +61,21 @@ function createRuntimeExtensions(options={}) {
    lastWorldAwarenessAt=now;
   }
   const correctionCount=Number.isInteger(movement.corrections)?movement.corrections:0;
-  const serverCorrected=correctionCount>lastCorrectionCount;
+  const positionFeedback=bridge.positionFeedback?.snapshot?.(now)??null;
+  const feedbackFresh=Number.isFinite(positionFeedback?.observedAt)&&
+   now>=positionFeedback.observedAt&&now-positionFeedback.observedAt<=500;
+  const serverCorrected=correctionCount>lastCorrectionCount ||
+   positionFeedback?.source==='correction'&&feedbackFresh;
+  const recentTeleport=(positionFeedback?.source==='teleport'||positionFeedback?.source==='respawn')&&feedbackFresh;
+  const discontinuity=positionFeedback?.discontinuity===true&&feedbackFresh;
+  const reanchored=positionFeedback?.reanchored===true&&feedbackFresh;
   lastCorrectionCount=correctionCount;
   lastStuckAssessment=stuckRecovery.observe({
-   at:clock(),position:bridge.position??movement.predictedPosition,
+   at:now,position:positionFeedback?.authoritative===true
+    ?positionFeedback.position:bridge.position??movement.predictedPosition,
    inputActive:movement.active===true || (Number.isFinite(movement.lastNonNeutralAt) &&
-    now>=movement.lastNonNeutralAt && now-movement.lastNonNeutralAt<=500),serverCorrected,teleport:false
+    now>=movement.lastNonNeutralAt && now-movement.lastNonNeutralAt<=500),
+   serverCorrected,teleport:recentTeleport||discontinuity||reanchored
   });
   return {capabilities:lastCapabilityAssessment,stuckRecovery:lastStuckAssessment,worldAwareness:lastWorldAwareness};
  }
@@ -93,9 +102,6 @@ function createRuntimeExtensions(options={}) {
  function recordActionDispatch(command,result) {
   const id=command?.requestId;
   if(typeof id!=='string')return null;
-  // A synchronous preflight block/rejection is known not to have reached
-  // the Bedrock packet writer. Anything else stays unknown unless the bridge
-  // has explicit evidence that the server dispatch was attempted.
   const delivery=result?.notDispatched===true ||
    (['blocked','rejected'].includes(result?.status)&&result?.serverDispatchAttempted!==true)
     ?'not_sent':result?.serverDispatchAttempted===true?'sent':'unknown';
@@ -131,7 +137,8 @@ function createRuntimeExtensions(options={}) {
     return {status:'unverified',reason:'collision_registry_not_verified',path:[],cost:null,expanded:0,executable:false};
   const target=args.target??args.goal?.position??args.goal;
   const route=planLocalRoute(terrain,dimension,args.start,target,{
-   radius:args.radius,verticalRadius:args.verticalRadius,maxExpanded:args.maxExpanded,maxPathLength:args.maxPath
+   radius:args.radius,verticalRadius:args.verticalRadius,maxExpanded:args.maxExpanded,
+   maxPathLength:args.maxPath,blockedCells:args.blockedCells
   });
   return route.status==='route_found'
    ?{status:'preview',reason:route.reason,path:route.path,cost:route.cost,expanded:route.expanded,
