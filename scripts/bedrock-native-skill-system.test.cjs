@@ -171,6 +171,18 @@ test('recipe crafting is experimental only when the live Bedrock craft capabilit
 });
 
 
+test('inventory count observation readiness blocks malformed server count maps', () => {
+  const { world, manifest } = fixture();
+  const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS
+    .find(item => item.id === 'count_logs');
+  for (const counts of [null, [], { 'minecraft:oak_log': -1 }, { invalid: 2 }]) {
+    world.layerThree.inventoryItems = () => ({ known: true, observedAt: 1000, counts });
+    assert.equal(evaluateBedrockSkill(definition, world, manifest).status, 'blocked');
+  }
+  world.layerThree.inventoryItems = () => ({ known: true, observedAt: 1000, counts: {} });
+  assert.equal(evaluateBedrockSkill(definition, world, manifest).status, 'ready');
+});
+
 test('five Level 1 read-only observations are advertised only with their live Bedrock prerequisites', () => {
   const { world, manifest } = fixture();
   const expected = [
