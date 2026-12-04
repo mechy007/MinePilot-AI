@@ -7,12 +7,28 @@ const MAX_TERRAIN_AGE_MS = 5000;
 const MAX_INVENTORY_AGE_MS = 10000;
 const finiteBlock = p => p && typeof p === 'object' &&
   ['x','y','z'].every(k => Number.isInteger(p[k]) && Math.abs(p[k]) <= 30000000);
-const validInventoryCounts = counts => counts && typeof counts === 'object' &&
-  !Array.isArray(counts) && Object.values(counts).every(count =>
-    Number.isSafeInteger(count) && count >= 0);
-const countMatching = (counts, pattern) => Object.entries(counts)
-  .filter(([name]) => pattern.test(name))
-  .reduce((sum, [, count]) => sum + count, 0);
+const validInventoryCounts = counts => {
+  if (!counts || typeof counts !== 'object' || Array.isArray(counts)) return false;
+  const prototype = Object.getPrototypeOf(counts);
+  if (prototype !== Object.prototype && prototype !== null) return false;
+  let total = 0;
+  for (const [name, count] of Object.entries(counts)) {
+    if (!/^minecraft:[a-z0-9_./-]{1,90}$/.test(name) ||
+        !Number.isSafeInteger(count) || count < 0) return false;
+    total += count;
+    if (!Number.isSafeInteger(total)) return false;
+  }
+  return true;
+};
+const countMatching = (counts, pattern) => {
+  let total = 0;
+  for (const [name, count] of Object.entries(counts)) {
+    if (!pattern.test(name)) continue;
+    total += count;
+    if (!Number.isSafeInteger(total)) return null;
+  }
+  return total;
+};
 
 function executeBedrockObservation(bridge, primitive, args = {}) {
   if (!bridge || bridge.closed) return { status: 'rejected', reason: 'session_closed', executable: false };
@@ -41,7 +57,10 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
     const pattern = primitive === 'getLogsCount'
       ? /^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/
       : /^minecraft:[a-z0-9_]+_planks$/;
-    return result(countMatching(inventory.counts, pattern), inventory.observedAt, 'server_inventory_content');
+    const count = countMatching(inventory.counts, pattern);
+    if (!Number.isSafeInteger(count))
+      return { status: 'rejected', reason: 'inventory_counts_unavailable', executable: false };
+    return result(count, inventory.observedAt, 'server_inventory_content');
   }
 
   const terrain = bridge.terrain;
