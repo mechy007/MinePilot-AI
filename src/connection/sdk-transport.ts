@@ -14,9 +14,10 @@ export interface BedrockSdkBridge {
 export class SdkBedrockTransport implements BedrockSessionTransport {
   constructor(private readonly sdk: BedrockSdkBridge) {}
   disconnect(): Promise<void> { return this.sdk.disconnect(); }
-  authenticate(signal: AbortSignal): Promise<void> {
-    if (signal.aborted) return Promise.reject(new Error('Connection cancelled'));
-    return this.sdk.login(signal);
+  async authenticate(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) throw new Error('Connection cancelled');
+    await this.sdk.login(signal);
+    if (signal.aborted) throw new Error('Connection cancelled');
   }
   async listFriendSessions(signal: AbortSignal): Promise<readonly FriendSession[]> {
     if (signal.aborted) throw new Error('Connection cancelled');
