@@ -25,6 +25,11 @@ export class ConnectionController {
     this.diagnostics.record(next, 'info', 'STATE_' + next.toUpperCase());
   }
   private report(level: DiagnosticLevel, code: string): void { this.diagnostics.record(this.state, level, code); }
+  /** Releases anything a failed attempt left open, so a retry never stacks a second session on the first. */
+  private async releaseFailedAttempt(): Promise<void> {
+    if (!this.driver.disconnect) return;
+    try { await this.driver.disconnect(); } catch { this.report('warning', 'DISCONNECT_FAILED'); }
+  }
   async start(): Promise<void> {
     if (this.aborter) throw new Error('Connection controller already running');
     if (this.state !== 'disconnected') throw new Error('Disconnect before restarting');
@@ -52,6 +57,8 @@ export class ConnectionController {
           if (aborter.signal.aborted) break;
           this.change('ERROR');
           this.report('warning', 'CONNECTION_ATTEMPT_FAILED');
+          await this.releaseFailedAttempt();
+          if (aborter.signal.aborted) break;
           const delay = retryDelay(++failures, this.policy);
           if (delay === null) { this.report('error', 'RETRIES_EXHAUSTED'); return; }
           await waitForRetry(delay, aborter.signal).catch(() => undefined);
