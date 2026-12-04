@@ -149,8 +149,10 @@ export class XboxLoginService {
   private phase: LoginPhase = 'signed_out';
   private flow: AuthflowLike | null = null;
   private inflight: Promise<AuthflowLike> | null = null;
+  private inflightInteractive = false;
   private abort: AbortController | null = null;
   private attempt = 0;
+  private signOutEpoch = 0;
   private signOutPending: Promise<void> | null = null;
 
   constructor(config: XboxLoginConfig, report: (event: LoginEvent) => void = () => {}) {
@@ -173,16 +175,35 @@ export class XboxLoginService {
 
   signIn(options: SignInOptions = {}): Promise<AuthflowLike> {
     if (this.signOutPending) return this.signOutPending.then(() => this.signIn(options));
-    if (this.inflight) return this.inflight;
-    const run: Promise<AuthflowLike> = this.runSignIn(options).finally(() => {
+    const interactive = options.interactive ?? true;
+    if (this.inflight) {
+      // A silent attempt in flight cannot show a code, so an interactive caller must not inherit it.
+      if (interactive && !this.inflightInteractive) {
+        const previous = this.inflight;
+        this.abort?.abort();
+        return previous.catch(() => undefined).then(() => this.signIn(options));
+      }
+      return this.inflight;
+    }
+    const run: Promise<AuthflowLike> = this.runSignIn({ ...options, interactive }).finally(() => {
       if (this.inflight === run) this.inflight = null;
     });
     this.inflight = run;
+    this.inflightInteractive = interactive;
     return run;
   }
 
+  /**
+   * After a sign-out, a cancelled login may still finish in the background and write tokens
+   * back into the cache folder. If that happens while we are still signed out, delete them again.
+   */
+  private discardStaleTokens(epoch: number): void {
+    if (epoch === this.signOutEpoch || this.phase !== 'signed_out' || this.inflight) return;
+    void rm(this.cacheDir, { recursive: true, force: true }).catch(() => {});
+  }
+
   private async runSignIn(options: SignInOptions): Promise<AuthflowLike> {
-    const interactive = options.interactive ?? false;
+    const interactive = options.interactive ?? true;
     const attempt = ++this.attempt;
     let active = true;
     const abort = new AbortController();
@@ -220,9 +241,10 @@ export class XboxLoginService {
         }
         this.emit('awaiting_code', `Enter ${code.userCode} at ${code.verificationUri}`, { code });
       };
+      const epoch = this.signOutEpoch;
       const flow = this.factory(this.username, this.cacheDir, onCode);
       const token = flow.getXboxToken();
-      token.catch(() => {});
+      token.then(() => undefined, () => undefined).then(() => this.discardStaleTokens(epoch));
       await Promise.race([token, gate]);
       if (abort.signal.aborted || attempt !== this.attempt) throw new LoginError('cancelled', FRIENDLY.cancelled);
       this.flow = flow;
@@ -248,6 +270,7 @@ export class XboxLoginService {
   async signOut(): Promise<void> {
     if (this.signOutPending) return this.signOutPending;
     this.attempt++;
+    this.signOutEpoch++;
     this.abort?.abort();
     this.abort = null;
     this.flow = null;
