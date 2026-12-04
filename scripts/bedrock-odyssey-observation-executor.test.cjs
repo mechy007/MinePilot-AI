@@ -103,3 +103,29 @@ test('terrain primitives accept per-block observations exactly at the freshness 
   assert.equal(result.status, 'ok');
   assert.equal(result.observedAt, 5000);
 });
+
+test('inventory count primitives reject malformed count maps without throwing or returning NaN', () => {
+  const malformed = [undefined, null, [], new Map(), new Date(),
+    { 'minecraft:oak_log': -1 }, { 'minecraft:oak_log': 1.5 },
+    { 'minecraft:oak_log': Number.NaN }, { 'minecraft:oak_log': Number.MAX_SAFE_INTEGER + 1 },
+    { 'not-a-bedrock-item': 2 },
+    { 'minecraft:oak_log': Number.MAX_SAFE_INTEGER, 'minecraft:birch_log': 1 }];
+  for (const counts of malformed) {
+    const b = bridge({ layerThree: { inventoryItems: () => ({ known: true, observedAt: 10000, counts }) } });
+    for (const primitive of ['getLogsCount', 'getPlanksCount']) {
+      const result = executeBedrockObservation(b, primitive);
+      assert.equal(result.status, 'rejected');
+      assert.equal(result.reason, 'inventory_counts_unavailable');
+      assert.equal(result.executable, false);
+      assert.equal(Number.isNaN(result.result), false);
+    }
+  }
+});
+
+test('a valid empty server inventory is reported as a verified zero count', () => {
+  const b = bridge({ layerThree: { inventoryItems: () => ({ known: true, observedAt: 10000, counts: {} }) } });
+  const result = executeBedrockObservation(b, 'getLogsCount');
+  assert.equal(result.status, 'ok');
+  assert.equal(result.result, 0);
+  assert.equal(result.observedAt, 10000);
+});

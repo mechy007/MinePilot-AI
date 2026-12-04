@@ -6,7 +6,7 @@
 // prerequisites are currently observable and its existing actor can execute it.
 
 const { getSkillProgression, skillProgressionSnapshot } = require('./bedrock-skill-progression.cjs');
-const { executeBedrockObservation } = require('./bedrock-odyssey-observation-executor.cjs');
+const { executeBedrockObservation, isValidInventoryCounts } = require('./bedrock-odyssey-observation-executor.cjs');
 const { evaluateBedrockSkillWorkflow, startBedrockSkillWorkflow } = require('./bedrock-skill-ecosystem.cjs');
 const { getBedrockSkillCoordinator } = require('./bedrock-skill-coordinator.cjs');
 const { planBedrockResourceProgression } = require('./bedrock-resource-progression.cjs');
@@ -175,7 +175,7 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
     if (['getLogsCount', 'getPlanksCount'].includes(definition.observationPrimitive)) {
       const inventory = world.layerThree?.inventoryItems?.() ?? null;
       if (!inventory?.known || !Number.isFinite(inventory.observedAt) ||
-          !inventory.counts || !freshness(inventory.observedAt, now, 10000))
+          !isValidInventoryCounts(inventory.counts) || !freshness(inventory.observedAt, now, 10000))
         return { status: 'blocked', reason: 'fresh_server_inventory_required', canStart: false };
       return { status: 'ready', reason: 'fresh_server_inventory_observation', canStart: true,
         readOnly: true, observationPrimitive: definition.observationPrimitive };
