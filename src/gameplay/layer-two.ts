@@ -34,7 +34,8 @@ type EquipmentSnapshot = { known: boolean; slot: number | null; itemId: string |
 const MAX_PLAYERS = 64;
 const PLAYER_TTL_MS = 8_000;
 const FOLLOW_DISTANCE = 3;
-const MAX_STEP_DISTANCE = 1.0;
+const MAX_ROUTE_HORIZON = 7;
+const MAX_VERTICAL_ROUTE_HORIZON = 3.5;
 // Modern Xbox gamertags may have a displayed #suffix.
 const namePattern = /^[a-zA-Z0-9_ #.-]{1,32}$/;
 const entityPattern = /^\d{1,20}$/;
@@ -178,13 +179,26 @@ export class LayerTwoPlanner {
     const distance = Math.hypot(horizontal, dy);
     const stopDistance = goal.type === 'follow' ? FOLLOW_DISTANCE : 1;
     if (distance <= stopDistance) return status(goal, 'at_target', 'target_within_range', { distance });
-    if (Math.abs(dy) > 1.25) return status(goal, 'route_unverified', 'vertical_path_requires_voxel_data', { distance });
-    if (horizontal < 0.0001) return status(goal, 'route_unverified', 'zero_horizontal_displacement', { distance });
-    const progress = Math.min(MAX_STEP_DISTANCE, Math.max(0, distance - stopDistance)) / horizontal;
-    const nextPoint = { x: origin.x + dx * progress, y: origin.y, z: origin.z + dz * progress };
-    const heading = ((Math.atan2(-dx, dz) * 180 / Math.PI) % 360 + 360) % 360;
+    // Keep the next search target inside the voxel planner's local bounds.
+    // Preserve elevation so stairs, ladders and water columns can be planned
+    // by the same verified 3-D route search.
+    const remaining = Math.max(0, distance - stopDistance);
+    const verticalLimit = Math.abs(dy) > 0.0001
+      ? MAX_VERTICAL_ROUTE_HORIZON / Math.abs(dy) : 1;
+    const progress = Math.min(1, MAX_ROUTE_HORIZON / distance,
+      remaining / distance, verticalLimit);
+    if (!Number.isFinite(progress) || progress <= 0)
+      return status(goal, 'route_unverified', 'no_local_route_progress', { distance });
+    const nextPoint = {
+      x: origin.x + dx * progress,
+      y: origin.y + dy * progress,
+      z: origin.z + dz * progress
+    };
+    const heading = horizontal < 0.0001 ? null :
+      ((Math.atan2(-dx, dz) * 180 / Math.PI) % 360 + 360) % 360;
     return status(goal, 'route_unverified', 'direct_route_needs_collision_data',
-      { distance: Math.round(distance * 100) / 100, heading: Math.round(heading * 100) / 100, nextPoint });
+      { distance: Math.round(distance * 100) / 100,
+        heading: heading === null ? null : Math.round(heading * 100) / 100, nextPoint });
   }
 
   snapshot(world: FollowWorld): {

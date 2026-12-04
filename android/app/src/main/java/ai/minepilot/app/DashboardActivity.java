@@ -45,6 +45,8 @@ public final class DashboardActivity extends Activity {
     private String activeManualMode = "";
     private float manualJoystickX;
     private float manualJoystickY;
+    private float lastManualSentX = Float.NaN;
+    private float lastManualSentY = Float.NaN;
     private boolean manualJump;
     private boolean manualSprint;
     private boolean manualSneak;
@@ -55,6 +57,20 @@ public final class DashboardActivity extends Activity {
     private TextView manualControlStatus;
     private boolean manualMovementReady;
     private boolean manualQueueNoticeShown;
+    private final ManualMovementDispatchQueue<ManualDispatch> manualDispatchQueue =
+            new ManualMovementDispatchQueue<>();
+    private static final class ManualDispatch {
+        final String session;
+        final Bundle extras;
+        final int generation;
+        final boolean release;
+        ManualDispatch(String session, Bundle extras, int generation, boolean release) {
+            this.session = session;
+            this.extras = new Bundle(extras);
+            this.generation = generation;
+            this.release = release;
+        }
+    }
     private final Runnable repeatManualControl = new Runnable() {
         @Override public void run() {
             if (activeManualMode.isEmpty() || !manualControlsEnabled) return;
@@ -1069,13 +1085,25 @@ public final class DashboardActivity extends Activity {
                 return;
             }
             String displayName = skillId.substring("odyssey_".length()).replace('_', ' ');
-            new android.app.AlertDialog.Builder(this)
-                    .setTitle("Bedrock compatibility · " + displayName)
-                    .setMessage("This is a read-only compatibility preview for an ODYSSEY skill migrated into MinePilot's native Bedrock registry. It checks declared prerequisites, Bedrock capability gaps and dependency information. It does not execute Minecraft actions. Unsupported or unverified actions remain blocked.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Preview", (dialog, which) ->
-                            requestGameplay("native_skill_start", true, null, null, 0, skillId))
-                    .show();
+            android.app.AlertDialog.Builder skillDialog = new android.app.AlertDialog.Builder(this)
+                    .setTitle("Bedrock skill · " + displayName)
+                    .setNegativeButton("Cancel", null);
+            boolean craftingSkill = skillId.startsWith("odyssey_craft_") ||
+                    skillId.startsWith("odyssey_make_");
+            if (craftingSkill) {
+                skillDialog.setMessage("Run this as a dependency-aware Bedrock workflow. MinePilot checks the prerequisite graph, fresh authoritative inventory and exact server recipes, then executes supported dependencies in order. It may gather nearby wood in bounded steps, with up to four nearby wood-gather operations total per workflow, and craft intermediate items; every world change and inventory result must be verified. For a wooden pickaxe, MinePilot can move a crafted table into an empty hotbar slot, select it after server equipment confirmation, find a fresh solid-support/air cell, place it, and open it. It advances to the 3×3 recipe only after the server confirms the placement, inventory decrement and nearby crafting-table window. If terrain, inventory, reach or server confirmation is missing, it stops with a blocker. Specialist-station and other non-implemented actions remain blocked.")
+                        .setNeutralButton("Preview", (dialog, which) ->
+                                requestGameplay("native_skill_start", true, null, null, 0, skillId))
+                        .setPositiveButton("Run verified workflow", (dialog, which) ->
+                                requestGameplay("native_skill_start", true, null, null, 0, skillId, true));
+            } else {
+                skillDialog.setMessage("MinePilot will resolve this skill's dependency graph and current Bedrock prerequisites. Run may gather resources, craft supported intermediates and execute verified dependencies in order. Actions without a native Bedrock executor, server recipe or required station remain blocked; Preview is read-only.")
+                        .setNeutralButton("Preview", (dialog, which) ->
+                                requestGameplay("native_skill_start", true, null, null, 0, skillId))
+                        .setPositiveButton("Run dependency workflow", (dialog, which) ->
+                                requestGameplay("native_skill_start", true, null, null, 0, skillId, true));
+            }
+            skillDialog.show();
             return;
         }
         String title;
@@ -1312,8 +1340,12 @@ public final class DashboardActivity extends Activity {
         }
         String nextMode = manualLookMode.isEmpty() ? "vector" : manualLookMode;
         boolean startPulse = !nextMode.equals(activeManualMode);
+        boolean vectorChanged = ManualMovementInput.hasMeaningfulVectorChange(
+                manualJoystickX, manualJoystickY, lastManualSentX, lastManualSentY);
         activeManualMode = nextMode;
-        if (startPulse) {
+        // The mode remains "vector" while the player drags in a new direction.
+        // Dispatch changed axes immediately instead of waiting for the repeat pulse.
+        if (startPulse || vectorChanged) {
             sendManualMotionPulse(nextMode);
             manualControlHandler.removeCallbacks(repeatManualControl);
             manualControlHandler.postDelayed(repeatManualControl, 450);
@@ -1387,61 +1419,121 @@ public final class DashboardActivity extends Activity {
         extras.putBoolean("sprint", manualSprint);
         extras.putBoolean("sneak", manualSneak);
         extras.putInt("motion_ticks", 8);
-        // Capture immutable request values before enqueueing; the UI may change before execution.
-        final float sentMotionX = manualJoystickX;
-        final float sentMotionY = manualJoystickY;
-        final boolean sentJump = manualJump;
-        final boolean sentSprint = manualSprint;
-        final boolean sentSneak = manualSneak;
-        worldReader.execute(() -> {
-            org.json.JSONObject sent = new org.json.JSONObject();
+        lastManualSentX = manualJoystickX;
+        lastManualSentY = manualJoystickY;
+
+        ManualDispatch dispatch = new ManualDispatch(session, extras, generation, false);
+        if (manualDispatchQueue.offerInput(dispatch)) {
+            scheduleManualDispatchDrain();
+        } else {
+            org.json.JSONObject coalesced = new org.json.JSONObject();
             try {
-                sent.put("mode", effectiveMode).put("motionX", sentMotionX)
-                        .put("motionY", sentMotionY).put("jump", sentJump)
-                        .put("sprint", sentSprint).put("sneak", sentSneak).put("ticks", 8);
+                coalesced.put("mode", effectiveMode).put("motionX", manualJoystickX)
+                        .put("motionY", manualJoystickY).put("jump", manualJump)
+                        .put("sprint", manualSprint).put("sneak", manualSneak);
             } catch (org.json.JSONException ignored) {}
-            RuntimeLog.record(this, "manual_input_sent", sent);
-            Bundle receipt = worldRequest("gameplay", session, extras);
-            org.json.JSONObject outcome = new org.json.JSONObject();
-            try {
-                outcome.put("mode", effectiveMode)
-                        .put("status", receipt != null && receipt.getBoolean("accepted") ? "accepted" : "rejected")
-                        .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
-                                : receipt.getString("reason", "unspecified"));
-            } catch (org.json.JSONException ignored) {}
-            RuntimeLog.record(this, receipt != null && receipt.getBoolean("accepted")
-                    ? "manual_input_accepted" : "manual_input_rejected", outcome);
-            if (receipt == null || !receipt.getBoolean("accepted")) {
-                runOnUiThread(() -> {
-                    if (generation == manualControlGeneration && !activeManualMode.isEmpty() &&
-                            !manualQueueNoticeShown) {
-                        manualQueueNoticeShown = true;
-                        showStatus("The game movement engine has not accepted this input yet. The command is sent directly; keep holding to retry while terrain and physics are checked.");
-                    }
-                });
-            } else {
-                runOnUiThread(() -> {
-                    if (generation == manualControlGeneration) manualQueueNoticeShown = false;
-                });
-            }
-        });
+            RuntimeLog.record(this, "manual_input_coalesced", coalesced);
+        }
     }
 
     private void sendManualRelease() {
         String session = worldSessionId;
-        if (session.isEmpty()) return;
+        if (session.isEmpty()) {
+            manualDispatchQueue.discardPendingInput();
+            return;
+        }
         Bundle extras = new Bundle();
         extras.putString("action", "manual_stop");
-        worldReader.execute(() -> {
-            Bundle receipt = worldRequest("gameplay", session, extras);
+        ManualDispatch dispatch = new ManualDispatch(session, extras, manualControlGeneration, true);
+        if (manualDispatchQueue.offerRelease(dispatch)) {
+            scheduleManualDispatchDrain();
+        } else {
+            RuntimeLog.record(this, "manual_input_release_queued", new org.json.JSONObject());
+        }
+    }
+
+    private void scheduleManualDispatchDrain() {
+        try {
+            worldReader.execute(this::drainManualDispatch);
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            if (worldReader.isShutdown()) {
+                // onDestroy() shuts down the executor after queuing manual_stop.
+                // Drain any already-accepted release inline on the current worker.
+                drainManualDispatch();
+            } else {
+                manualDispatchQueue.clear();
+                RuntimeLog.record(this, "manual_dispatch_rejected", new org.json.JSONObject());
+            }
+        }
+    }
+
+    private void drainManualDispatch() {
+        ManualDispatch dispatch = manualDispatchQueue.takeNext();
+        if (dispatch == null) return;
+        try {
+            if (dispatch.release) {
+                Bundle receipt = worldRequest("gameplay", dispatch.session, dispatch.extras);
+                org.json.JSONObject details = new org.json.JSONObject();
+                try {
+                    details.put("status", receipt != null && receipt.getBoolean("accepted") ? "accepted" : "rejected")
+                            .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
+                                    : receipt.getString("reason", "manual_control_released"));
+                } catch (org.json.JSONException ignored) {}
+                RuntimeLog.record(this, "manual_input_released", details);
+            } else if (dispatch.generation == manualControlGeneration &&
+                    !activeManualMode.isEmpty() && manualControlsEnabled &&
+                    dispatch.session.equals(worldSessionId)) {
+                String mode = dispatch.extras.getString("motion_mode", "");
+                org.json.JSONObject sent = new org.json.JSONObject();
+                try {
+                    sent.put("mode", mode).put("motionX", dispatch.extras.getFloat("motion_x"))
+                            .put("motionY", dispatch.extras.getFloat("motion_y"))
+                            .put("jump", dispatch.extras.getBoolean("jump"))
+                            .put("sprint", dispatch.extras.getBoolean("sprint"))
+                            .put("sneak", dispatch.extras.getBoolean("sneak"))
+                            .put("ticks", dispatch.extras.getInt("motion_ticks"));
+                } catch (org.json.JSONException ignored) {}
+                RuntimeLog.record(this, "manual_input_sent", sent);
+                Bundle receipt = worldRequest("gameplay", dispatch.session, dispatch.extras);
+                boolean accepted = receipt != null && receipt.getBoolean("accepted");
+                org.json.JSONObject outcome = new org.json.JSONObject();
+                try {
+                    outcome.put("mode", mode).put("status", accepted ? "accepted" : "rejected")
+                            .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
+                                    : receipt.getString("reason", "unspecified"));
+                } catch (org.json.JSONException ignored) {}
+                RuntimeLog.record(this, accepted ? "manual_input_accepted" : "manual_input_rejected", outcome);
+                if (!accepted) {
+                    runOnUiThread(() -> {
+                        if (dispatch.generation == manualControlGeneration && !activeManualMode.isEmpty() &&
+                                !manualQueueNoticeShown) {
+                            manualQueueNoticeShown = true;
+                            showStatus("The game movement engine has not accepted this input yet. The command is sent directly; keep holding to retry while terrain and physics are checked.");
+                        }
+                    });
+                } else {
+                    runOnUiThread(() -> {
+                        if (dispatch.generation == manualControlGeneration) manualQueueNoticeShown = false;
+                    });
+                }
+            }
+        } catch (RuntimeException failure) {
             org.json.JSONObject details = new org.json.JSONObject();
-            try {
-                details.put("status", receipt != null && receipt.getBoolean("accepted") ? "accepted" : "rejected")
-                        .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
-                                : receipt.getString("reason", "manual_control_released"));
-            } catch (org.json.JSONException ignored) {}
-            RuntimeLog.record(this, "manual_input_released", details);
-        });
+            try { details.put("reason", "manual_dispatch_exception")
+                    .put("error", failure.getClass().getSimpleName()); }
+            catch (org.json.JSONException ignored) {}
+            RuntimeLog.record(this, "manual_dispatch_failed", details);
+        } finally {
+            // Schedule at most one next dispatch. Repeated touch updates overwrite
+            // the pending vector, and release always runs before any newer input.
+            if (manualDispatchQueue.finishDispatch()) {
+                if (worldReader.isShutdown()) {
+                    drainManualDispatch();
+                } else {
+                    scheduleManualDispatchDrain();
+                }
+            }
+        }
     }
 
     private void stopManualControl() {
@@ -1452,6 +1544,8 @@ public final class DashboardActivity extends Activity {
         activeManualMode = "";
         manualJoystickX = 0f;
         manualJoystickY = 0f;
+        lastManualSentX = Float.NaN;
+        lastManualSentY = Float.NaN;
         manualJump = false;
         manualSprint = false;
         manualSneak = false;
@@ -1521,10 +1615,30 @@ public final class DashboardActivity extends Activity {
         }
         learningNextTaskId = current.getString("learning_next_task_id", "");
         boolean learningActive = playing && current.getBoolean("learning_active", false);
+        String odysseyWorkflowStatus = current.getString("odyssey_workflow_status", "");
+        boolean odysseyWorkflowRunning = playing && "running".equals(odysseyWorkflowStatus);
+        boolean odysseyWorkflowTerminal = playing &&
+                ("completed".equals(odysseyWorkflowStatus) || "failed".equals(odysseyWorkflowStatus) ||
+                 "cancelled".equals(odysseyWorkflowStatus) || "interrupted".equals(odysseyWorkflowStatus) ||
+                 "blocked".equals(odysseyWorkflowStatus) || "rejected".equals(odysseyWorkflowStatus));
         learningAutopilotEnabled = playing && current.getBoolean("learning_autopilot_enabled", false);
         if (learningState != null) {
             if (!playing) {
                 learningState.setText("Connect to a Bedrock world to load reusable skills and curriculum.");
+            } else if (odysseyWorkflowRunning) {
+                learningState.setText("ODYSSEY WORKFLOW RUNNING · "
+                        + current.getString("odyssey_workflow_skill", "crafting").replace('_', ' ')
+                        + "\nStage: " + current.getString("odyssey_workflow_phase", "crafting").replace('_', ' ')
+                        + "\nDependency steps: " + current.getInt("odyssey_workflow_step")
+                        + " / " + current.getInt("odyssey_workflow_steps")
+                        + "\nStatus: " + current.getString("odyssey_workflow_reason", "awaiting_server_confirmation")
+                        .replace('_', ' '));
+            } else if (odysseyWorkflowTerminal) {
+                learningState.setText("ODYSSEY WORKFLOW · "
+                        + odysseyWorkflowStatus.toUpperCase(java.util.Locale.ROOT)
+                        + " · " + current.getString("odyssey_workflow_skill", "skill").replace('_', ' ')
+                        + "\nResult: " + current.getString("odyssey_workflow_reason", odysseyWorkflowStatus)
+                        .replace('_', ' '));
             } else if (learningActive) {
                 learningState.setText("RUNNING · " + current.getString("learning_active_title", "Learning task")
                         + "\nGoal: " + current.getString("learning_active_goal", "unknown").replace('_', ' ')
@@ -1546,7 +1660,7 @@ public final class DashboardActivity extends Activity {
                         .replace('_', ' '));
             }
         }
-        if (learningState != null && playing) {
+        if (learningState != null && playing && !odysseyWorkflowRunning && !odysseyWorkflowTerminal) {
             String autopilotReason = current.getString("learning_autopilot_reason", "disabled");
             if (learningAutopilotEnabled && !learningActive) {
                 learningState.setText("AUTOPILOT ARMED · Waiting for a supported task"
@@ -1569,11 +1683,20 @@ public final class DashboardActivity extends Activity {
                     + current.getInt("odyssey_partial") + " partial · "
                     + current.getInt("odyssey_manual") + " manual · "
                     + current.getInt("odyssey_blocked") + " blocked");
+            if (current.containsKey("odyssey_executor_backed")) {
+                learningState.append("\nExecution handlers: " + current.getInt("odyssey_executor_backed")
+                        + " registered · " + current.getInt("odyssey_no_executor")
+                        + " awaiting Bedrock executors");
+            }
         }
         if (learningStart != null) learningStart.setVisibility(
-                playing && !learningActive && !learningNextTaskId.isEmpty() ? View.VISIBLE : View.GONE);
-        if (learningStop != null) learningStop.setVisibility(
-                learningActive ? View.VISIBLE : View.GONE);
+                playing && !learningActive && !odysseyWorkflowRunning &&
+                        !learningNextTaskId.isEmpty() ? View.VISIBLE : View.GONE);
+        if (learningStop != null) {
+            learningStop.setVisibility(learningActive || odysseyWorkflowRunning ? View.VISIBLE : View.GONE);
+            learningStop.setText(odysseyWorkflowRunning && !learningActive
+                    ? "Stop ODYSSEY workflow" : "Stop learning task");
+        }
         if (learningAutopilot != null) {
             learningAutopilot.setVisibility(playing ? View.VISIBLE : View.GONE);
             learningAutopilot.setText(learningAutopilotEnabled
@@ -2063,6 +2186,11 @@ public final class DashboardActivity extends Activity {
 
     private void requestGameplay(String action, boolean confirmed, String playerName,
                                  String itemName, int itemCount, String taskId) {
+        requestGameplay(action, confirmed, playerName, itemName, itemCount, taskId, false);
+    }
+
+    private void requestGameplay(String action, boolean confirmed, String playerName,
+                                 String itemName, int itemCount, String taskId, boolean executeOdyssey) {
         String session = worldSessionId;
         if (session.isEmpty()) return;
         Bundle extras = new Bundle();
@@ -2081,6 +2209,7 @@ public final class DashboardActivity extends Activity {
             if ("native_skill_start".equals(action)) extras.putString("skill_id", taskId);
             else extras.putString("task_id", taskId);
         }
+        if (executeOdyssey && "native_skill_start".equals(action)) extras.putBoolean("execute", true);
         int generation = worldViewGeneration;
         worldReader.execute(() -> {
             org.json.JSONObject sent = new org.json.JSONObject();
@@ -2088,7 +2217,8 @@ public final class DashboardActivity extends Activity {
                 sent.put("action", action).put("confirmed", confirmed)
                         .put("hasPlayerTarget", playerName != null)
                         .put("item", itemName == null ? "" : itemName)
-                        .put("itemCount", itemCount).put("hasTaskId", taskId != null);
+                        .put("itemCount", itemCount).put("hasTaskId", taskId != null)
+                        .put("executeOdyssey", executeOdyssey);
             } catch (org.json.JSONException ignored) {}
             RuntimeLog.record(this, "app_command_sent", sent);
             Bundle receipt = worldRequest("gameplay", session, extras);

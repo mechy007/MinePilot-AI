@@ -5,7 +5,7 @@ const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
 const { BedrockStackRequestManager } = require('./bedrock-stack-request-manager.cjs');
-const { BedrockGameplayTransactionSuite, planContainerTransfer } =
+const { BedrockGameplayTransactionSuite, planContainerTransfer, planDropItem, planEquipmentChange } =
   require('./bedrock-gameplay-transaction-suite.cjs');
 
 class Client extends EventEmitter {
@@ -114,6 +114,57 @@ test('container transfer refuses stale or closed server window ownership', () =>
   suite.close();
 });
 
+test('drop planner requires a resolved fresh player slot and builds a non-random Bedrock drop request', () => {
+  const ledger = new BedrockInventoryLedger({ clock: () => 1000 });
+  const player = { container_id: 'hotbar_and_inventory' };
+  ledger.observeItemRegistry({ itemstates: [{ runtime_id: 5, name: 'minecraft:oak_log' }] });
+  const slots = Array.from({ length: 36 }, () => empty());
+  slots[4] = item(5, 7, 41);
+  ledger.observeContent(full(0, player, slots));
+  const plan = planDropItem(ledger,
+    { window_id: 0, container: player, slot: 4 }, 3);
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.executable, false);
+  assert.equal(plan.itemName, 'minecraft:oak_log');
+  assert.equal(plan.action.type_id, 'drop');
+  assert.equal(plan.action.count, 3);
+  assert.equal(plan.action.randomly, false);
+  assert.equal(plan.action.source.stack_id, 41);
+  assert.equal(plan.sourceAfter.count, 4);
+});
+
+test('drop requires explicit confirmation and completes only after response plus exact server slot decrement', async () => {
+  const client = new Client();
+  const ledger = new BedrockInventoryLedger({ clock: () => 1000 });
+  const player = { container_id: 'hotbar_and_inventory' };
+  ledger.observeItemRegistry({ itemstates: [{ runtime_id: 5, name: 'minecraft:oak_log' }] });
+  const before = Array.from({ length: 36 }, () => empty());
+  before[4] = item(5, 7, 41);
+  ledger.observeContent(full(0, player, before));
+  const manager = new BedrockStackRequestManager(client, { isEnabled: () => true });
+  const suite = new BedrockGameplayTransactionSuite({ ledger, stackRequests: manager, clock: () => 1000 });
+  const address = { window_id: 0, container: player, slot: 4 };
+  assert.equal(suite.startDrop('drop-unconfirmed', address, 3, false).reason, 'confirmation_required');
+  const result = suite.startDrop('drop-1', address, 3, true);
+  assert.equal(result.status, 'accepted');
+  assert.equal(client.sent[0].payload.requests[0].actions[0].type_id, 'drop');
+  assert.equal(client.sent[0].payload.requests[0].actions[0].count, 3);
+  responseFor(client);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(suite.snapshot().last.status, 'awaiting_server_confirmation');
+  const after = [...before];
+  after[4] = item(5, 4, 42);
+  ledger.observeContent(full(0, player, after));
+  assert.equal(suite.observeInventory(), true);
+  assert.equal(suite.snapshot().last.status, 'ok');
+  assert.equal(suite.snapshot().last.kind, 'drop_item');
+  assert.equal(suite.snapshot().last.serverAcknowledged, true);
+  assert.equal(suite.snapshot().last.postconditionVerified, true);
+  manager.close();
+  suite.close();
+});
+
 test('consume-food action is allowlisted only for fresh safe food and low hunger, then verifies hunger plus inventory', async () => {
   const client = new Client();
   const ledger = new BedrockInventoryLedger({ clock: () => 1000 });
@@ -205,4 +256,177 @@ test('transfer planner fails closed on stale inventory, missing stack IDs and oc
   assert.equal(planContainerTransfer(ledger, source,
     { window_id: 0, container: player, slot: 2 }, 1).reason,
     'fresh_full_container_snapshot_required');
+});
+
+
+test('armor equipment move requires a fresh player and armor snapshot and verifies both slot deltas', async () => {
+  const client = new Client();
+  let now = 1000;
+  const ledger = new BedrockInventoryLedger({ clock: () => now });
+  const player = { container_id: 'hotbar_and_inventory' };
+  const armor = { container_id: 'armor' };
+  ledger.observeItemRegistry({ itemstates: [{ runtime_id: 11, name: 'minecraft:diamond_helmet' }] });
+  const playerSlots = Array.from({ length: 36 }, () => empty());
+  playerSlots[10] = item(11, 2, 111);
+  const armorSlots = Array.from({ length: 4 }, () => empty());
+  ledger.observeContent(full(0, player, playerSlots));
+  ledger.observeContent(full(0, armor, armorSlots));
+
+  const source = { window_id: 0, container: player, slot: 10 };
+  const destination = { window_id: 0, container: armor, slot: 0 };
+  const plan = planEquipmentChange(ledger, source, destination);
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.action.type_id, 'take');
+  assert.equal(plan.action.count, 1);
+  assert.equal(plan.equipmentSlot.containerId, 'armor');
+
+  const manager = new BedrockStackRequestManager(client, { isEnabled: () => true });
+  const suite = new BedrockGameplayTransactionSuite({ ledger, stackRequests: manager, clock: () => now });
+  const result = suite.startEquip('equip-diamond-helmet', source, destination, true);
+  assert.equal(result.status, 'accepted');
+  assert.equal(client.sent[0].payload.requests[0].actions[0].type_id, 'take');
+  responseFor(client);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(suite.snapshot().last.status, 'awaiting_server_confirmation');
+
+  const movedPlayer = [...playerSlots];
+  movedPlayer[10] = item(11, 1, 112);
+  const equippedArmor = [...armorSlots];
+  equippedArmor[0] = item(11, 1, 113);
+  now = 1010;
+  ledger.observeContent(full(0, player, movedPlayer));
+  ledger.observeContent(full(0, armor, equippedArmor));
+  assert.equal(suite.observeInventory(), true);
+  const completed = suite.snapshot().last;
+  assert.equal(completed.status, 'ok');
+  assert.equal(completed.kind, 'equip_item');
+  assert.equal(completed.serverAcknowledged, true);
+  assert.equal(completed.postconditionVerified, true);
+  assert.equal(completed.equipmentSlot.containerId, 'armor');
+  manager.close();
+  suite.close();
+});
+
+test('occupied armor slot uses a verified swap and rejects incompatible armor destinations', () => {
+  const ledger = new BedrockInventoryLedger({ clock: () => 1000 });
+  const player = { container_id: 'hotbar_and_inventory' };
+  const armor = { container_id: 'armor' };
+  ledger.observeItemRegistry({ itemstates: [
+    { runtime_id: 11, name: 'minecraft:diamond_helmet' },
+    { runtime_id: 12, name: 'minecraft:iron_helmet' },
+    { runtime_id: 13, name: 'minecraft:diamond_chestplate' }
+  ] });
+  const playerSlots = Array.from({ length: 36 }, () => empty());
+  playerSlots[10] = item(11, 1, 111);
+  const armorSlots = Array.from({ length: 4 }, () => empty());
+  armorSlots[0] = item(12, 1, 121);
+  ledger.observeContent(full(0, player, playerSlots));
+  ledger.observeContent(full(0, armor, armorSlots));
+
+  const source = { window_id: 0, container: player, slot: 10 };
+  const helmetSlot = { window_id: 0, container: armor, slot: 0 };
+  const plan = planEquipmentChange(ledger, source, helmetSlot);
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.action.type_id, 'swap');
+  assert.equal(plan.sourceAfter.networkId, 12);
+  assert.equal(plan.destinationAfter.networkId, 11);
+  assert.equal(planEquipmentChange(ledger, source,
+    { window_id: 0, container: armor, slot: 1 }).reason, 'item_incompatible_with_armor_slot');
+});
+
+test('inventory transaction retries one known-not-sent busy request only while its authoritative preconditions stay unchanged', async () => {
+  const client = new Client();
+  const ledger = new BedrockInventoryLedger({ clock: () => 1000 });
+  const player = { container_id: 'hotbar_and_inventory' };
+  ledger.observeItemRegistry({ itemstates: [{ runtime_id: 5, name: 'minecraft:oak_log' }] });
+  const playerSlots = Array.from({ length: 36 }, () => empty());
+  playerSlots[9] = item(5, 12, 31);
+  ledger.observeContent(full(0, player, playerSlots));
+
+  const manager = new BedrockStackRequestManager(client, { isEnabled: () => true });
+  const busyRequest = manager.send([{ type_id: 'take', count: 1,
+    source: { slot_type: { container_id: 'hotbar_and_inventory' }, slot: 9, stack_id: 31 },
+    destination: { slot_type: { container_id: 'hotbar_and_inventory' }, slot: 0, stack_id: 0 }
+  }]);
+  const suite = new BedrockGameplayTransactionSuite({
+    ledger, stackRequests: manager, clock: () => 1000, retryDelayMs: 10, maxSafeRetries: 1
+  });
+  const source = { window_id: 0, container: player, slot: 9 };
+  const destination = { window_id: 0, container: player, slot: 0 };
+  const result = suite.startTransfer('safe-busy-retry', source, destination, 4, true);
+  assert.equal(result.status, 'accepted');
+  await Promise.resolve();
+  client.emit('item_stack_response', { responses: [{ request_id: -1, status: 'ok' }] });
+  await busyRequest;
+  await new Promise(resolve => setTimeout(resolve, 25));
+
+  const requests = client.sent.filter(packet => packet.name === 'item_stack_request');
+  assert.equal(requests.length, 2, 'the busy request was retried once after the other request cleared');
+  assert.equal(requests[1].payload.requests[0].request_id, -3);
+  responseFor(client);
+  await Promise.resolve();
+  await Promise.resolve();
+  const moved = [...playerSlots];
+  moved[9] = item(5, 8, 41);
+  moved[0] = item(5, 4, 42);
+  ledger.observeContent(full(0, player, moved));
+  assert.equal(suite.observeInventory(), true);
+  assert.equal(suite.snapshot().last.status, 'ok');
+  assert.equal(suite.snapshot().last.attempts, 2);
+  assert.equal(suite.snapshot().last.safeRetries, 1);
+  manager.close();
+  suite.close();
+});
+
+
+test('offhand equipment planning uses the server-observed offhand container and one-item take', () => {
+  const ledger = new BedrockInventoryLedger({ clock: () => 1000 });
+  const player = { container_id: 'hotbar_and_inventory' };
+  const offhand = { container_id: 'offhand' };
+  ledger.observeItemRegistry({ itemstates: [{ runtime_id: 21, name: 'minecraft:shield' }] });
+  const playerSlots = Array.from({ length: 36 }, () => empty());
+  playerSlots[12] = item(21, 1, 211);
+  ledger.observeContent(full(0, player, playerSlots));
+  ledger.observeContent(full(0, offhand, [empty()]));
+  const plan = planEquipmentChange(ledger,
+    { window_id: 0, container: player, slot: 12 },
+    { window_id: 0, container: offhand, slot: 0 });
+  assert.equal(plan.status, 'ready');
+  assert.equal(plan.action.type_id, 'take');
+  assert.equal(plan.action.count, 1);
+  assert.equal(plan.equipmentSlot.containerId, 'offhand');
+});
+
+test('busy retry is cancelled when the server inventory changes before the request can be sent', async () => {
+  const client = new Client();
+  const ledger = new BedrockInventoryLedger({ clock: () => 1000 });
+  const player = { container_id: 'hotbar_and_inventory' };
+  ledger.observeItemRegistry({ itemstates: [{ runtime_id: 5, name: 'minecraft:oak_log' }] });
+  const playerSlots = Array.from({ length: 36 }, () => empty());
+  playerSlots[9] = item(5, 12, 31);
+  ledger.observeContent(full(0, player, playerSlots));
+  const manager = new BedrockStackRequestManager(client, { isEnabled: () => true });
+  const busyRequest = manager.send([{ type_id: 'take', count: 1,
+    source: { slot_type: { container_id: 'hotbar_and_inventory' }, slot: 9, stack_id: 31 },
+    destination: { slot_type: { container_id: 'hotbar_and_inventory' }, slot: 0, stack_id: 0 }
+  }]);
+  const suite = new BedrockGameplayTransactionSuite({
+    ledger, stackRequests: manager, clock: () => 1000, retryDelayMs: 10, maxSafeRetries: 1
+  });
+  const result = suite.startTransfer('stale-busy-retry',
+    { window_id: 0, container: player, slot: 9 },
+    { window_id: 0, container: player, slot: 0 }, 4, true);
+  assert.equal(result.status, 'accepted');
+  await Promise.resolve();
+  const changed = [...playerSlots];
+  changed[9] = item(5, 11, 32);
+  ledger.observeContent(full(0, player, changed));
+  client.emit('item_stack_response', { responses: [{ request_id: -1, status: 'ok' }] });
+  await busyRequest;
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(client.sent.filter(packet => packet.name === 'item_stack_request').length, 1);
+  assert.equal(suite.snapshot().last.reason, 'inventory_precondition_changed_before_safe_retry');
+  manager.close();
+  suite.close();
 });

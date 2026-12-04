@@ -225,6 +225,7 @@ cp "$root/scripts/android-friend-world-join.cjs" "$temp/android-friend-world-joi
 # The staged contract test imports the source filename; keep that alias beside it.
 cp "$temp/friend-world-session.cjs" "$temp/android-friend-world-session.cjs"
 cp "$root/scripts/bedrock-gameplay-bridge.cjs" "$temp/bedrock-gameplay-bridge.cjs"
+cp "$root/scripts/bedrock-action-time-manager.cjs" "$temp/bedrock-action-time-manager.cjs"
 cp "$root/scripts/bedrock-stack-request-manager.cjs" "$temp/bedrock-stack-request-manager.cjs"
 cp "$root/scripts/bedrock-recipe-catalog.cjs" "$temp/bedrock-recipe-catalog.cjs"
 cp "$root/scripts/bedrock-gameplay-transaction-suite.cjs" "$temp/bedrock-gameplay-transaction-suite.cjs"
@@ -264,6 +265,9 @@ cp "$root/scripts/bedrock-skill-ecosystem.cjs" "$temp/bedrock-skill-ecosystem.cj
 cp "$root/scripts/bedrock-odyssey-skill-library.cjs" "$temp/bedrock-odyssey-skill-library.cjs"
 cp "$root/scripts/bedrock-odyssey-bedrock-adapter.cjs" "$temp/bedrock-odyssey-bedrock-adapter.cjs"
 cp "$root/scripts/bedrock-odyssey-observation-executor.cjs" "$temp/bedrock-odyssey-observation-executor.cjs"
+cp "$root/scripts/bedrock-odyssey-craft-workflow.cjs" "$temp/bedrock-odyssey-craft-workflow.cjs"
+cp "$root/scripts/bedrock-odyssey-execution-engine.cjs" "$temp/bedrock-odyssey-execution-engine.cjs"
+cp "$root/scripts/bedrock-odyssey-dependency-engine.cjs" "$temp/bedrock-odyssey-dependency-engine.cjs"
 cp "$root/scripts/bedrock-odyssey-skill-catalog.json" "$temp/bedrock-odyssey-skill-catalog.json"
 cp "$root/scripts/bedrock-odyssey-native-integration.cjs" "$temp/bedrock-odyssey-native-integration.cjs"
 cp "$root/scripts/bedrock-first-person-scene.cjs" "$temp/bedrock-first-person-scene.cjs"
@@ -292,6 +296,7 @@ cp "$root/dist/src/core/bot-awareness.js" "$temp/bot-awareness.mjs"
 cp "$root/scripts/android-friend-world-session.test.cjs" "$temp/friend-world-session.test.cjs"
 cp "$root/scripts/android-friend-world-join.test.cjs" "$temp/friend-world-join.test.cjs"
 cp "$root/scripts/bedrock-gameplay-bridge.test.cjs" "$temp/bedrock-gameplay-bridge.test.cjs"
+cp "$root/scripts/bedrock-action-time-manager.test.cjs" "$temp/bedrock-action-time-manager.test.cjs"
 cp "$root/scripts/bedrock-manual-terrain.test.cjs" "$temp/bedrock-manual-terrain.test.cjs"
 cp "$root/scripts/bedrock-terrain-check.test.cjs" "$temp/bedrock-terrain-check.test.cjs"
 cp "$root/scripts/bedrock-stack-request-manager.test.cjs" "$temp/bedrock-stack-request-manager.test.cjs"
@@ -314,11 +319,11 @@ zip_path = runtime / "bedrock-sdk.zip"
 with ZipFile(zip_path, "w", ZIP_DEFLATED) as archive:
     for entrypoint in (
         "node-smoke.cjs", "xbox-auth-probe.cjs", "android-xbox-auth-probe.cjs", "friend-world-session.cjs", "android-friend-world-join.cjs",
-        "bedrock-gameplay-bridge.cjs", "bedrock-movement-controller.cjs", "bedrock-movement-recovery.cjs", "bedrock-local-path.cjs", "bedrock-collision-data.cjs",
+        "bedrock-gameplay-bridge.cjs", "bedrock-action-time-manager.cjs", "bedrock-movement-controller.cjs", "bedrock-movement-recovery.cjs", "bedrock-local-path.cjs", "bedrock-collision-data.cjs",
         "bedrock-terrain-cache.cjs", "bedrock-terrain-check.cjs", "bedrock-runtime-registry.cjs",
         "bedrock-vanilla-12660-states.json", "bedrock-vanilla-12660-hashed-states.json",
         "bedrock-autonomy-runner.cjs",
-        "bedrock-block-break.cjs", "bedrock-life-senses.cjs", "bedrock-intelligence-core.cjs", "bedrock-gameplay-agent.cjs", "bedrock-skill-manifest.cjs", "bedrock-native-skill-system.cjs", "bedrock-resource-progression.cjs", "bedrock-skill-progression.cjs", "bedrock-skill-coordinator.cjs", "bedrock-block-placement.cjs", "bedrock-open-world-skills.cjs", "bedrock-skill-ecosystem.cjs", "bedrock-odyssey-skill-library.cjs", "bedrock-odyssey-bedrock-adapter.cjs", "bedrock-odyssey-skill-catalog.json", "bedrock-odyssey-observation-executor.cjs", "bedrock-odyssey-native-integration.cjs", "bedrock-stack-request-manager.cjs", "bedrock-inventory-ledger.cjs", "bedrock-gameplay-transaction-suite.cjs", "bedrock-container-sessions.cjs", "bedrock-container-open.cjs", "bedrock-survival-placement.cjs", "bedrock-recipe-catalog.cjs", "bedrock-first-person-scene.cjs",
+        "bedrock-block-break.cjs", "bedrock-life-senses.cjs", "bedrock-intelligence-core.cjs", "bedrock-gameplay-agent.cjs", "bedrock-skill-manifest.cjs", "bedrock-native-skill-system.cjs", "bedrock-resource-progression.cjs", "bedrock-skill-progression.cjs", "bedrock-skill-coordinator.cjs", "bedrock-block-placement.cjs", "bedrock-open-world-skills.cjs", "bedrock-skill-ecosystem.cjs", "bedrock-odyssey-skill-library.cjs", "bedrock-odyssey-bedrock-adapter.cjs", "bedrock-odyssey-skill-catalog.json", "bedrock-odyssey-observation-executor.cjs", "bedrock-odyssey-craft-workflow.cjs", "bedrock-odyssey-execution-engine.cjs", "bedrock-odyssey-dependency-engine.cjs", "bedrock-odyssey-native-integration.cjs", "bedrock-stack-request-manager.cjs", "bedrock-inventory-ledger.cjs", "bedrock-gameplay-transaction-suite.cjs", "bedrock-container-sessions.cjs", "bedrock-container-open.cjs", "bedrock-survival-placement.cjs", "bedrock-recipe-catalog.cjs", "bedrock-first-person-scene.cjs",
         "prismarine-world-client.mjs", "bot-awareness.mjs",
     ):
         archive.write(runtime / entrypoint, entrypoint)
@@ -345,8 +350,8 @@ with ZipFile(zip_path, "w", ZIP_DEFLATED) as archive:
 
 with ZipFile(zip_path) as archive:
     required = {
-        "android-xbox-auth-probe.cjs", "android-friend-world-join.cjs", "bedrock-gameplay-bridge.cjs", "bedrock-terrain-check.cjs",
-        "bedrock-skill-progression.cjs", "bedrock-skill-ecosystem.cjs", "bedrock-skill-coordinator.cjs", "bedrock-resource-progression.cjs", "bedrock-gameplay-transaction-suite.cjs", "bedrock-container-sessions.cjs", "bedrock-container-open.cjs", "bedrock-survival-placement.cjs", "bedrock-odyssey-native-integration.cjs", "bedrock-movement-recovery.cjs", "bedrock-local-path.cjs",
+        "android-xbox-auth-probe.cjs", "android-friend-world-join.cjs", "bedrock-gameplay-bridge.cjs", "bedrock-action-time-manager.cjs", "bedrock-terrain-check.cjs",
+        "bedrock-skill-progression.cjs", "bedrock-skill-ecosystem.cjs", "bedrock-skill-coordinator.cjs", "bedrock-resource-progression.cjs", "bedrock-gameplay-transaction-suite.cjs", "bedrock-container-sessions.cjs", "bedrock-container-open.cjs", "bedrock-survival-placement.cjs", "bedrock-odyssey-native-integration.cjs", "bedrock-odyssey-craft-workflow.cjs", "bedrock-odyssey-execution-engine.cjs", "bedrock-odyssey-dependency-engine.cjs", "bedrock-movement-recovery.cjs", "bedrock-local-path.cjs",
         "runtime/bedrock/index.cjs",
         "runtime/bedrock/events/event-bus.cjs",
         "runtime/bedrock/adapters/packet-normalizer.cjs",
@@ -432,6 +437,7 @@ cp "$root/scripts/bedrock-movement-controller.test.cjs" "$temp/verify/"
 cp "$root/scripts/bedrock-movement-recovery.test.cjs" "$temp/verify/"
 cp "$root/scripts/bedrock-local-path.test.cjs" "$temp/verify/"
 cp "$temp/bedrock-gameplay-bridge.test.cjs" "$temp/verify/"
+cp "$temp/bedrock-action-time-manager.test.cjs" "$temp/verify/"
 cp "$temp/bedrock-manual-terrain.test.cjs" "$temp/verify/"
 cp "$temp/bedrock-terrain-check.test.cjs" "$temp/verify/"
 cp "$temp/bedrock-stack-request-manager.test.cjs" "$temp/verify/"
@@ -455,6 +461,10 @@ cp "$root/scripts/bedrock-odyssey-skill-library.test.cjs" "$temp/verify/"
 cp "$root/scripts/bedrock-odyssey-bedrock-adapter.test.cjs" "$temp/verify/"
 cp "$root/scripts/bedrock-odyssey-observation-executor.test.cjs" "$temp/verify/"
 cp "$root/scripts/bedrock-odyssey-native-integration.test.cjs" "$temp/verify/"
+cp "$root/scripts/bedrock-odyssey-craft-workflow.test.cjs" "$temp/verify/"
+cp "$root/scripts/bedrock-odyssey-craft-workflow-bridge.test.cjs" "$temp/verify/"
+cp "$root/scripts/bedrock-odyssey-execution-engine.test.cjs" "$temp/verify/"
+cp "$root/scripts/bedrock-odyssey-dependency-engine.test.cjs" "$temp/verify/"
 mkdir -p "$temp/android/app/src/main/assets"
 cp "$root/android/app/src/main/assets/odyssey_native_skill_catalog.json" "$temp/android/app/src/main/assets/odyssey_native_skill_catalog.json"
 cp "$root/scripts/bedrock-survival-mission.test.cjs" "$temp/verify/"
@@ -466,7 +476,7 @@ mkdir -p "$destination"
 cp "$temp/bedrock-sdk.zip" "$destination/bedrock-sdk.zip"
 
 if [[ "${MINEPILOT_SKIP_SDK_CONTRACT_TESTS:-0}" != "1" ]]; then
-  timeout --signal=TERM --kill-after=10s 180s node --test --test-concurrency=1 "$temp/verify/friend-world-join.test.cjs" "$temp/verify/friend-world-session.test.cjs" "$temp/verify/bedrock-movement-controller.test.cjs" "$temp/verify/bedrock-movement-recovery.test.cjs" "$temp/verify/bedrock-local-path.test.cjs" "$temp/verify/bedrock-gameplay-bridge.test.cjs" "$temp/verify/bedrock-manual-terrain.test.cjs" "$temp/verify/bedrock-terrain-check.test.cjs" "$temp/verify/bedrock-autonomy-runtime.test.cjs" "$temp/verify/bedrock-block-break.test.cjs" "$temp/verify/bedrock-respawn-recovery.test.cjs" "$temp/verify/bedrock-life-senses.test.cjs" "$temp/verify/bedrock-intelligence-core.test.cjs" "$temp/verify/bedrock-gameplay-agent.test.cjs" "$temp/verify/bedrock-voyager-learning.test.cjs" "$temp/verify/bedrock-native-skill-system.test.cjs" "$temp/verify/bedrock-resource-progression.test.cjs" "$temp/verify/bedrock-skill-level-2.test.cjs" "$temp/verify/bedrock-block-placement.test.cjs" "$temp/verify/bedrock-odyssey-skill-library.test.cjs" "$temp/verify/bedrock-odyssey-bedrock-adapter.test.cjs" "$temp/verify/bedrock-odyssey-observation-executor.test.cjs" "$temp/verify/bedrock-odyssey-native-integration.test.cjs" "$temp/verify/bedrock-stack-request-manager.test.cjs" "$temp/verify/bedrock-gameplay-transaction-suite.test.cjs" "$temp/verify/bedrock-container-sessions.test.cjs" "$temp/verify/bedrock-container-open.test.cjs" "$temp/verify/bedrock-survival-placement.test.cjs" "$temp/verify/bedrock-inventory-ledger.test.cjs" "$temp/verify/bedrock-survival-mission.test.cjs" "$temp/verify/bedrock-first-person-scene.test.cjs" "$temp/verify/bedrock-recipe-catalog.test.cjs" "$temp/verify/bedrock-skill-ecosystem.test.cjs" "$temp/verify/bedrock-skill-coordinator.test.cjs"
+  timeout --signal=TERM --kill-after=10s 180s node --test --test-concurrency=1 "$temp/verify/bedrock-action-time-manager.test.cjs" "$temp/verify/friend-world-join.test.cjs" "$temp/verify/friend-world-session.test.cjs" "$temp/verify/bedrock-movement-controller.test.cjs" "$temp/verify/bedrock-movement-recovery.test.cjs" "$temp/verify/bedrock-local-path.test.cjs" "$temp/verify/bedrock-gameplay-bridge.test.cjs" "$temp/verify/bedrock-manual-terrain.test.cjs" "$temp/verify/bedrock-terrain-check.test.cjs" "$temp/verify/bedrock-autonomy-runtime.test.cjs" "$temp/verify/bedrock-block-break.test.cjs" "$temp/verify/bedrock-respawn-recovery.test.cjs" "$temp/verify/bedrock-life-senses.test.cjs" "$temp/verify/bedrock-intelligence-core.test.cjs" "$temp/verify/bedrock-gameplay-agent.test.cjs" "$temp/verify/bedrock-voyager-learning.test.cjs" "$temp/verify/bedrock-native-skill-system.test.cjs" "$temp/verify/bedrock-resource-progression.test.cjs" "$temp/verify/bedrock-skill-level-2.test.cjs" "$temp/verify/bedrock-block-placement.test.cjs" "$temp/verify/bedrock-odyssey-skill-library.test.cjs" "$temp/verify/bedrock-odyssey-bedrock-adapter.test.cjs" "$temp/verify/bedrock-odyssey-observation-executor.test.cjs" "$temp/verify/bedrock-odyssey-native-integration.test.cjs" "$temp/verify/bedrock-odyssey-craft-workflow.test.cjs" "$temp/verify/bedrock-odyssey-craft-workflow-bridge.test.cjs" "$temp/verify/bedrock-odyssey-execution-engine.test.cjs" "$temp/verify/bedrock-odyssey-dependency-engine.test.cjs" "$temp/verify/bedrock-stack-request-manager.test.cjs" "$temp/verify/bedrock-gameplay-transaction-suite.test.cjs" "$temp/verify/bedrock-container-sessions.test.cjs" "$temp/verify/bedrock-container-open.test.cjs" "$temp/verify/bedrock-survival-placement.test.cjs" "$temp/verify/bedrock-inventory-ledger.test.cjs" "$temp/verify/bedrock-survival-mission.test.cjs" "$temp/verify/bedrock-first-person-scene.test.cjs" "$temp/verify/bedrock-recipe-catalog.test.cjs" "$temp/verify/bedrock-skill-ecosystem.test.cjs" "$temp/verify/bedrock-skill-coordinator.test.cjs"
 else
   echo "Full SDK contract suite is scheduled in its own CI job."
 fi

@@ -103,6 +103,62 @@ function movementWorld() {
   return { data, terrain, client, controller, world };
 }
 
+test('manual hold heartbeat renews the controller deadline and shared action lease', () => {
+  const { controller, world } = movementWorld();
+  let now = 1000;
+  controller.clock = () => now;
+  assert.equal(controller.startPresence(world), true);
+  assert.equal(controller.runManualHold(world, { mode: 'forward', ticks: 8 }).status, 'accepted');
+  const originalDeadline = controller.manualHoldDeadline;
+  const leaseBefore = world.skillCoordinator.snapshot().lease.expiresAt;
+  now = 2050;
+  const refreshed = controller.refreshManualHold(world);
+  assert.equal(refreshed.status, 'accepted');
+  assert.ok(controller.manualHoldDeadline > originalDeadline);
+  assert.ok(world.skillCoordinator.snapshot().lease.expiresAt > leaseBefore);
+  now = 2101;
+  const frame = controller.tick(101n);
+  assert.ok(frame.input_data.includes('up'), 'held input survives beyond its original 1.1-second deadline');
+  assert.equal(controller.manualHoldActive, true);
+  controller.stop('session_closed');
+});
+
+test('manual movement survives a 60-second held session with repeated direction changes', () => {
+  const { controller, world } = movementWorld();
+  let now = 1000;
+  controller.clock = () => now;
+  assert.equal(controller.startPresence(world), true);
+  const directions = [
+    { x: 0, y: 1 }, { x: 1, y: 0 }, { x: 0, y: -1 }, { x: -1, y: 0 }
+  ];
+  let directionChanges = 0;
+  let lastDirection = -1;
+  let lastFrame = null;
+  for (let step = 0; step < 1200; step++) {
+    if (step % 50 === 0) {
+      const directionIndex = (step / 50) % directions.length;
+      assert.equal(controller.runManualHold(world, {
+        mode: 'vector', vector: directions[directionIndex], ticks: 8
+      }).status, 'accepted');
+      if (lastDirection !== -1 && directionIndex !== lastDirection) directionChanges++;
+      lastDirection = directionIndex;
+    }
+    if (step % 8 === 0 && step !== 0) {
+      assert.equal(controller.refreshManualHold(world).status, 'accepted');
+    }
+    lastFrame = controller.tick(BigInt(101 + step));
+    assert.equal(controller.manualHoldActive, true, 'manual hold must remain active during the session');
+    now += 50;
+  }
+  assert.equal(directionChanges, 23, 'the test must exercise more than 20 direction changes');
+  assert.ok(lastFrame && Math.hypot(lastFrame.raw_move_vector.x, lastFrame.raw_move_vector.z) > 0.9);
+  controller.releaseManual();
+  const stopped = controller.tick(2000n);
+  assert.equal(controller.manualHoldActive, false);
+  assert.deepEqual(stopped.move_vector, { x: 0, z: 0 });
+  controller.stop('session_closed');
+});
+
 test('movement controller sends physics-backed forward input on the server tick stream', () => {
   const { controller, world } = movementWorld();
   assert.equal(controller.startPresence(world), true);
@@ -361,6 +417,48 @@ test('verified sprint-jump is accepted and emits both Bedrock input flags',()=>{
  controller.stop('test_cleanup');
 });
 
+test('Bedrock liquid physics predicts swim-up and swim-down from their input controls',()=>{
+ const blocks=[
+  {id:0,name:'air',minStateId:0,maxStateId:0,friction:0.6,boundingBox:'empty'},
+  {id:1,name:'stone',minStateId:1,maxStateId:1,friction:0.6,boundingBox:'block'},
+  {id:2,name:'water',minStateId:2,maxStateId:2,friction:0.8,boundingBox:'empty'}
+ ];
+ const states=[
+  {name:'air',hash:100,states:{}},
+  {name:'stone',hash:101,states:{}},
+  {name:'water',hash:102,states:{liquid_depth:0}}
+ ];
+ const collision={blocks:{air:0,stone:1,water:2},shapes:{
+  '0':[],'1':[[0,0,0,1,1,1]],'2':[]
+ }};
+ const data=buildBedrockCollisionData({blocks,states,collision},3);
+ const water=blockAt(data.profilesByHash.get(102),0,0,0);
+ const air=blockAt(data.profilesByHash.get(100),0,0,0);
+ const world={getBlock(pos){
+  const x=Math.floor(pos.x),y=Math.floor(pos.y),z=Math.floor(pos.z);
+  return y>=-2&&y<=3?{...water,position:new Vec3(x,y,z)}:
+   {...air,position:new Vec3(x,y,z)};
+ }};
+ const simulate=(control)=>{
+  const entity={position:new Vec3(0,0.5,0),velocity:new Vec3(0,0,0),onGround:false,
+   isInWater:true,isInLava:false,isInWeb:false,isCollidedHorizontally:false,
+   isCollidedVertically:false,elytraFlying:false,attributes:{},effects:{},yaw:0,pitch:0};
+  const bot={registry:data.registry,entity,jumpTicks:0,jumpQueued:false,
+   fireworkRocketDuration:0,inventory:{slots:[]},abilities:{},
+   _bedrock:{physics:{isFlying:()=>false}}};
+  const state=new PlayerState(bot,{forward:false,back:false,left:false,right:false,
+   jump:control.jump===true,sprint:false,sneak:control.sneak===true});
+  state.moveVector={x:0,z:0};
+  const physics=Physics(data.registry,world);
+  for(let i=0;i<8;i++)physics.simulatePlayer(state,world);
+  return state.pos.y;
+ };
+ const start=0.5,up=simulate({jump:true}),neutral=simulate({}),down=simulate({sneak:true});
+ assert.ok(up>start,'jump input should raise a submerged player');
+ assert.ok(neutral<=start,'neutral submerged motion should not be mistaken for an active swim-down command');
+ assert.ok(down<neutral,'sneak/swim-down input should sink faster than neutral submerged motion');
+});
+
 test('verified vertical ladder movement holds jump without forward input',()=>{
  const {controller,world,terrain}=movementWorld();
  terrain.movementCell=(_d,x,y,z)=>x===0&&z===0&&(y===0||y===1)?'climbable':y<0?'solid':'air';
@@ -368,6 +466,29 @@ test('verified vertical ladder movement holds jump without forward input',()=>{
  const result=controller.runVerifiedStep(world,{x:0,y:2.62,z:0},6,{climb:true,routeVerified:true});
  assert.equal(result.status,'accepted');assert.equal(result.reason,'verified_climb_step');
  assert.deepEqual(controller.controls,{x:0,z:0,jump:true,sprint:false,sneak:false});
+ controller.stop('test_cleanup');
+});
+
+test('verified ladder descent emits neutral controls while remaining on observed climbables',()=>{
+ const {controller,world,terrain}=movementWorld();
+ terrain.movementCell=(_d,x,y,z)=>x===0&&z===0&&(y===-1||y===0||y===1)?'climbable':y<0?'solid':'air';
+ assert.equal(controller.startPresence(world),true);
+ const result=controller.runVerifiedStep(world,{x:0,y:0.62,z:0},6,{climb:true,routeVerified:true});
+ assert.equal(result.status,'accepted');assert.equal(result.reason,'verified_climb_step');
+ assert.deepEqual(controller.controls,{x:0,z:0,jump:false,sprint:false,sneak:false});
+ controller.stop('test_cleanup');
+});
+
+test('verified swimming descent emits swim-down input only for observed water',()=>{
+ const {controller,world,terrain}=movementWorld();
+ terrain.movementCell=(_d,x,y,z)=>x===0&&z===0&&(y===-1||y===0||y===1)?'water':y<0?'solid':'air';
+ assert.equal(controller.startPresence(world),true);
+ const result=controller.runVerifiedStep(world,{x:0,y:0.62,z:0},6,{swim:true,routeVerified:true});
+ assert.equal(result.status,'accepted');assert.equal(result.reason,'verified_swim_step');
+ assert.deepEqual(controller.controls,{x:0,z:0,jump:false,sprint:false,sneak:true});
+ const frame=controller.tick(101n);
+ assert.ok(frame.input_data.includes('sneaking'));
+ assert.equal(frame.input_data.includes('jumping'),false);
  controller.stop('test_cleanup');
 });
 
@@ -380,3 +501,5 @@ test('verified swimming step requires observed water and retains the shared move
  assert.deepEqual(controller.controls,{x:0,z:1,jump:false,sprint:false,sneak:false});
  controller.stop('test_cleanup');
 });
+
+

@@ -109,4 +109,52 @@ This manager is protocol infrastructure, not yet a skill executor. No ODYSSEY cr
 
 The 183 ODYSSEY compositions are now projected into a MinePilot-owned registry using stable `odyssey_<skill_id>` identifiers. The Android Skills screen groups them by all 16 upstream families and exposes read-only compatibility previews. Each entry preserves its requirements, upstream dependency links, primitive contract mappings, Bedrock API replacement notes, cross-family input/output artifacts and outstanding gaps.
 
-This registry does not enable an ODYSSEY autopilot or import Mineflayer code. Composite dispatch remains disabled until all transitive dependencies have Bedrock-native executors and verified server postconditions. See [ODYSSEY_BEDROCK_NATIVE_MIGRATION.md](ODYSSEY_BEDROCK_NATIVE_MIGRATION.md) for the full migration map, missing systems and acceptance gates.
+This registry does not enable an ODYSSEY autopilot or import Mineflayer code. Explicit composite dispatch is enabled for the bounded, verified craft/make workflow described below and for individual compositions whose native handler and live prerequisites are already supported. For example, `odyssey_equip_axe_or_craft_one` can dispatch tool selection and complete only after a matching server equipment packet. This does not make the remaining compositions executable: entries without a native handler or verified transitive dependencies remain preview-only or blocked. See [ODYSSEY_BEDROCK_NATIVE_MIGRATION.md](ODYSSEY_BEDROCK_NATIVE_MIGRATION.md) for the full migration map, missing systems and acceptance gates.
+
+## End-to-end execution status
+
+The 183-entry ODYSSEY catalogue is not the same thing as 183 executable Bedrock workflows. The native Bedrock runtime must have a concrete executor for every primitive, a dependency planner, and server-observed postconditions before a composition can be called executable.
+
+The first explicit composite execution path is the **verified crafting workflow** in `scripts/bedrock-odyssey-craft-workflow.cjs`. It is invoked from a separate Run action in the Android Skills UI; preview remains the default action. The workflow:
+
+- accepts only ODYSSEY `craft_*` and `make_*` entries;
+- uses the live Bedrock recipe catalogue and a fresh, fully resolved authoritative player-inventory snapshot;
+- recursively schedules prerequisite recipes in dependency order, including the log → four matching planks → crafting-table chain when those server recipes and the raw log are already present;
+- serializes transactions through the existing Bedrock craft executor, correlating every request ID;
+- advances only after both the server craft response and the expected inventory increase/ingredient decrease have been verified;
+- stops on missing raw materials, an unsupported recipe, ambiguous recipe identity, stale inventory, a failed acknowledgement, world/dimension change, or user cancellation.
+
+This is a real but intentionally bounded vertical slice. It now connects missing starter wood to the existing Bedrock resource-gather executor: a fresh decoded log/wood/stem/hyphae block from any supported wood family, including stripped variants, inside the 4.5-block interaction radius can be selected; the block-break action must be observed by the server and followed by an authoritative inventory increase before the recipe plan is rebuilt. If no such log is visible, movement/presence is unavailable, or the inventory delta is not verified, the workflow stops without crafting. Wood-variant recipe selection is resolved against the observed log family.
+
+It does **not** yet make all 94 craft-family entries executable: the current recipe normalizer only accepts supported exact-ingredient recipes fitting the player 2×2 grid. It can gather multiple nearby logs as separately verified dependency steps. Exact-name 3×3 recipes are now retained and dispatchable only while a fresh, nearby server-open crafting-table window is verified against the terrain cache; the recipe response and inventory delta are still required. The dependency workflow does not yet autonomously select/move a crafted table into the hotbar, choose a safe placement site, place it, open it and continue as one uninterrupted goal. It also does not navigate to distant trees, smelt/cook, or place arbitrary crafted items as part of a general obtain loop. A skill that cannot be satisfied by the live supported recipe data remains blocked.
+
+The other ODYSSEY families still need their own Bedrock-native end-to-end executors and verifiers. In particular, combat, breeding, fishing, farming, shearing, smelting/cooking, bucket use, vehicle control, broad resource harvesting, armor/offhand equipment and multi-block building must not be advertised as executable until their Bedrock transaction and postcondition paths are implemented and tested. The registry remains 183 entries, but the full 183/183 completion target is still open.
+
+CI tests exercise recursive recipe planning, the 2-step crafting-table chain, request correlation, serial dispatch, verified completion, explicit confirmation and unsupported-family rejection. These automated tests do not replace a live Minecraft Bedrock Android-world test.
+
+
+## Native execution engine status
+
+MinePilot routes all 183 ODYSSEY composition IDs through one native Bedrock execution planner and dispatcher. A registered handler is not the same as a skill being runnable in every world: each start is preflighted against the authenticated session, current server observations, inventory and recipe data, tool availability, and any action-specific arguments.
+
+The concrete handlers cover the bounded crafting workflow for craft/make entries, server-confirmed hotbar selection for axe/hoe/pickaxe/sword acquisition entries, one-block cobblestone gathering for cobblestone mining/collection entries, and one-block wood gathering for mine_wood_log. The dispatcher exposes 104 catalog entries with a concrete handler registered; the remaining 79 currently have no native executor. A separate dependency scheduler now sequences supported prerequisites from the catalog graph and verifies each child result before advancing. Live plans can still be blocked by missing prerequisites or unavailable server data.
+
+Combat, animal feeding/breeding, fishing, cooking, smelting, farming, shearing, vehicles, water/bucket use, armor/shield equipment, generic collection, and multi-block construction remain fail-closed until their Bedrock transactions and verifiable postconditions are implemented. A registered handler does not certify real Android gameplay; test in a Bedrock friend-world before treating a skill as operational.
+
+
+## Dependency-aware gameplay engine
+
+The new \`scripts/bedrock-odyssey-dependency-engine.cjs\` turns the catalog's directed dependency graph into a bounded, sequential Bedrock workflow. It validates missing nodes/cycles, resolves current inventory/equipment postconditions before scheduling, preserves per-step quantities for the wooden/stone starter progression, and starts one Bedrock-native child executor at a time. It replans the next child against fresh world and inventory evidence after every verified result. A completed child is not counted as satisfying a prerequisite until its expected output quantity is visible in the authoritative inventory or its server-confirmed hotbar state.
+
+The supported starter preparation chain now has a native \`mine_wood_log\` transaction: it selects a fresh, reachable wood-family block, pins the selected variant across repeated gathers, and only completes after the server block change plus matching inventory increase. Wood-family matching is suffix-based for vanilla log/wood/stem/hyphae names rather than hard-coded to oak or a fixed species list. Stripped logs normalize to their corresponding wood family for plank target resolution.
+
+For \`craft_wooden_pickaxe\`, the scheduler knows the starter material budget: three logs, nine planks, two sticks and one crafting table. It can gather/craft supported prerequisites in dependency order, then re-check the goal. Because the current recipe normalizer still rejects 3×3 player-external recipes and there is no verified placed-table crafting-session executor, it must stop as \`blocked\` at the wooden-pickaxe goal rather than claim completion. The same principle applies to stone progression: it prepares only prerequisites with real executors and reports the first unsupported step.
+
+The scheduler is sequential, bounded to the 183-node catalog, has a 3-minute workflow budget and at most eight attempts per dependency step. It stops on session loss, stale/unavailable evidence, missing executors, action failure or cancellation. It does not interpret upstream JavaScript, run parallel destructive actions, infer missing blocks, or retry an action whose result was not verified. Current registered-handler coverage rises by one for \`mine_wood_log\`; the dependency scheduler itself does not turn unsupported catalog compositions into executors.
+
+A preview is non-mutating. Run requires explicit confirmation. A goal may finish \`blocked\` after supported dependencies have been prepared; that is an honest partial result, not a successful completion. Live Android Bedrock-world validation is still required.
+
+
+### Crafting-table placement and 3x3 pickaxe handoff
+
+The dependency scheduler now prepares a crafted crafting table automatically for the wooden-pickaxe goal when required materials are present. It uses a server-acknowledged inventory transfer into an empty hotbar slot when needed, server-confirmed held-item selection, fresh solid-support/air-cell discovery, verified survival placement, and a server-confirmed crafting-table window before continuing. A full hotbar, stale or incomplete terrain, unsupported mode, out-of-reach placement, or any missing acknowledgement blocks safely. This is a nearby bounded setup flow, not distant pathfinding or automatic hotbar rearrangement.

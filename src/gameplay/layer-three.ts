@@ -41,6 +41,8 @@ const RECEIPT_TTL_MS = 5000;
 const ITEM_NAME = /^minecraft:[a-z0-9_./-]{1,80}$/;
 const idNumber = (value: unknown): number | null =>
   typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 32767 ? value : null;
+const slotIdNumber = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 32767 ? value : null;
 const entityId = (value: unknown): string | null => {
   if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') return null;
   const id = String(value);
@@ -200,7 +202,7 @@ export class LayerThreePlanner {
     const hotbar = new Map<number, { networkId: number; count: number }>();
     for (let slot = 0; slot < 9; slot++) {
       const item = p.input[slot];
-      const id = idNumber(item?.network_id);
+      const id = slotIdNumber(item?.network_id);
       const count = item?.count;
       if (id != null && typeof count === 'number' && Number.isInteger(count) && count >= 1 && count <= 127)
         hotbar.set(slot, { networkId: id, count });
@@ -249,7 +251,7 @@ export class LayerThreePlanner {
     if ((p.window_id !== 0 && p.window_id !== 'inventory') ||
         !Number.isInteger(p.slot) || (p.slot as number) < 0 || (p.slot as number) > 8) return false;
     const slot = p.slot as number;
-    const id = idNumber(p.item?.network_id);
+    const id = slotIdNumber(p.item?.network_id);
     const count = p.item?.count;
     if (id != null && typeof count === 'number' && Number.isInteger(count) && count > 0 && count <= 127)
       this.hotbar.set(slot, { networkId: id, count });
@@ -261,14 +263,23 @@ export class LayerThreePlanner {
   /** Sanitized slot-level hotbar view; only populated after a full player inventory snapshot. */
   hotbarItems(): {
     known: boolean; observedAt: number | null;
-    slots: Array<{ slot: number; itemName: string; count: number; networkId: number }>;
+    slots: Array<{ slot: number; itemName: string; count: number; networkId: number; empty: boolean }>;
   } {
-    const slots = Array.from(this.hotbar.entries()).flatMap(([slot, item]) => {
+    const snapshotKnown = this.inventoryKnown && this.hotbarKnown && this.registry.size > 0;
+    if (!snapshotKnown) return { known: false, observedAt: this.hotbarSeenAt, slots: [] };
+    const slots = Array.from({ length: 9 }, (_, slot) => {
+      const item = this.hotbar.get(slot);
+      if (!item) return { slot, itemName: '', count: 0, networkId: 0, empty: true };
       const itemName = this.registry.get(item.networkId);
-      return itemName ? [{ slot, itemName, count: item.count, networkId: item.networkId }] : [];
-    }).sort((a, b) => a.slot - b.slot);
-    return { known: this.inventoryKnown && this.hotbarKnown && this.registry.size > 0,
-      observedAt: this.hotbarSeenAt, slots };
+      // Keep occupied slots visible even when the current item registry cannot
+      // resolve their network ID. An unknown stack must never become "empty".
+      return {
+        slot, itemName: itemName ?? '', count: item.count,
+        networkId: item.networkId, empty: false
+      };
+    });
+    const allOccupiedItemsResolved = slots.every(slot => slot.empty || slot.itemName.length > 0);
+    return { known: allOccupiedItemsResolved, observedAt: this.hotbarSeenAt, slots };
   }
 
   /** Sanitized, server-observed item counts for higher-layer survival/build plans. */

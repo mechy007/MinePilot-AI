@@ -57,7 +57,7 @@ test('reads Bedrock crafting_data exact-name recipes and resolves output IDs thr
   assert.equal(plan.recipe.networkId, 42);
 });
 
-test('blocks recipes with tags, MoLang, unsupported station, locked condition or 3x3 grid', () => {
+test('blocks unsafe recipes and gates valid 3x3 recipes on a live table session', () => {
   const catalog = new BedrockRecipeCatalog();
   catalog.observeItemRegistry(registry);
   catalog.observeCraftingData({ shaped_recipes: [], shapeless_recipes: [
@@ -69,8 +69,12 @@ test('blocks recipes with tags, MoLang, unsupported station, locked condition or
       type: 1, descriptor_type: 'name', name: 'minecraft:oak_log', metadata: 0
     })) })
   ] });
-  assert.equal(catalog.snapshot().supported, 0);
-  assert.equal(catalog.resolve('minecraft:oak_planks', inventory({ 'minecraft:oak_log': 64 })).status, 'blocked');
+  assert.equal(catalog.snapshot().supported, 1, 'five-slot exact recipe is retained for a 3x3 table');
+  assert.equal(catalog.resolve('minecraft:oak_planks', inventory({ 'minecraft:oak_log': 64 })).reason,
+    'crafting_table_session_required');
+  assert.equal(catalog.resolve('minecraft:oak_planks', inventory({ 'minecraft:oak_log': 64 }), {
+    craftingTableOpen: true
+  }).status, 'ready');
 });
 
 test('requires fresh authoritative inventory, sufficient ingredients and explicit recipe id when ambiguous', () => {
