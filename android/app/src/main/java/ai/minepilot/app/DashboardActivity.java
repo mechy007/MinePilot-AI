@@ -57,6 +57,20 @@ public final class DashboardActivity extends Activity {
     private TextView manualControlStatus;
     private boolean manualMovementReady;
     private boolean manualQueueNoticeShown;
+    private final ManualMovementDispatchQueue<ManualDispatch> manualDispatchQueue =
+            new ManualMovementDispatchQueue<>();
+    private static final class ManualDispatch {
+        final String session;
+        final Bundle extras;
+        final int generation;
+        final boolean release;
+        ManualDispatch(String session, Bundle extras, int generation, boolean release) {
+            this.session = session;
+            this.extras = new Bundle(extras);
+            this.generation = generation;
+            this.release = release;
+        }
+    }
     private final Runnable repeatManualControl = new Runnable() {
         @Override public void run() {
             if (activeManualMode.isEmpty() || !manualControlsEnabled) return;
@@ -1405,63 +1419,121 @@ public final class DashboardActivity extends Activity {
         extras.putBoolean("sprint", manualSprint);
         extras.putBoolean("sneak", manualSneak);
         extras.putInt("motion_ticks", 8);
-        // Capture immutable request values before enqueueing; the UI may change before execution.
-        final float sentMotionX = manualJoystickX;
-        final float sentMotionY = manualJoystickY;
-        lastManualSentX = sentMotionX;
-        lastManualSentY = sentMotionY;
-        final boolean sentJump = manualJump;
-        final boolean sentSprint = manualSprint;
-        final boolean sentSneak = manualSneak;
-        worldReader.execute(() -> {
-            org.json.JSONObject sent = new org.json.JSONObject();
+        lastManualSentX = manualJoystickX;
+        lastManualSentY = manualJoystickY;
+
+        ManualDispatch dispatch = new ManualDispatch(session, extras, generation, false);
+        if (manualDispatchQueue.offerInput(dispatch)) {
+            scheduleManualDispatchDrain();
+        } else {
+            org.json.JSONObject coalesced = new org.json.JSONObject();
             try {
-                sent.put("mode", effectiveMode).put("motionX", sentMotionX)
-                        .put("motionY", sentMotionY).put("jump", sentJump)
-                        .put("sprint", sentSprint).put("sneak", sentSneak).put("ticks", 8);
+                coalesced.put("mode", effectiveMode).put("motionX", manualJoystickX)
+                        .put("motionY", manualJoystickY).put("jump", manualJump)
+                        .put("sprint", manualSprint).put("sneak", manualSneak);
             } catch (org.json.JSONException ignored) {}
-            RuntimeLog.record(this, "manual_input_sent", sent);
-            Bundle receipt = worldRequest("gameplay", session, extras);
-            org.json.JSONObject outcome = new org.json.JSONObject();
-            try {
-                outcome.put("mode", effectiveMode)
-                        .put("status", receipt != null && receipt.getBoolean("accepted") ? "accepted" : "rejected")
-                        .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
-                                : receipt.getString("reason", "unspecified"));
-            } catch (org.json.JSONException ignored) {}
-            RuntimeLog.record(this, receipt != null && receipt.getBoolean("accepted")
-                    ? "manual_input_accepted" : "manual_input_rejected", outcome);
-            if (receipt == null || !receipt.getBoolean("accepted")) {
-                runOnUiThread(() -> {
-                    if (generation == manualControlGeneration && !activeManualMode.isEmpty() &&
-                            !manualQueueNoticeShown) {
-                        manualQueueNoticeShown = true;
-                        showStatus("The game movement engine has not accepted this input yet. The command is sent directly; keep holding to retry while terrain and physics are checked.");
-                    }
-                });
-            } else {
-                runOnUiThread(() -> {
-                    if (generation == manualControlGeneration) manualQueueNoticeShown = false;
-                });
-            }
-        });
+            RuntimeLog.record(this, "manual_input_coalesced", coalesced);
+        }
     }
 
     private void sendManualRelease() {
         String session = worldSessionId;
-        if (session.isEmpty()) return;
+        if (session.isEmpty()) {
+            manualDispatchQueue.discardPendingInput();
+            return;
+        }
         Bundle extras = new Bundle();
         extras.putString("action", "manual_stop");
-        worldReader.execute(() -> {
-            Bundle receipt = worldRequest("gameplay", session, extras);
+        ManualDispatch dispatch = new ManualDispatch(session, extras, manualControlGeneration, true);
+        if (manualDispatchQueue.offerRelease(dispatch)) {
+            scheduleManualDispatchDrain();
+        } else {
+            RuntimeLog.record(this, "manual_input_release_queued", new org.json.JSONObject());
+        }
+    }
+
+    private void scheduleManualDispatchDrain() {
+        try {
+            worldReader.execute(this::drainManualDispatch);
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            if (worldReader.isShutdown()) {
+                // onDestroy() shuts down the executor after queuing manual_stop.
+                // Drain any already-accepted release inline on the current worker.
+                drainManualDispatch();
+            } else {
+                manualDispatchQueue.clear();
+                RuntimeLog.record(this, "manual_dispatch_rejected", new org.json.JSONObject());
+            }
+        }
+    }
+
+    private void drainManualDispatch() {
+        ManualDispatch dispatch = manualDispatchQueue.takeNext();
+        if (dispatch == null) return;
+        try {
+            if (dispatch.release) {
+                Bundle receipt = worldRequest("gameplay", dispatch.session, dispatch.extras);
+                org.json.JSONObject details = new org.json.JSONObject();
+                try {
+                    details.put("status", receipt != null && receipt.getBoolean("accepted") ? "accepted" : "rejected")
+                            .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
+                                    : receipt.getString("reason", "manual_control_released"));
+                } catch (org.json.JSONException ignored) {}
+                RuntimeLog.record(this, "manual_input_released", details);
+            } else if (dispatch.generation == manualControlGeneration &&
+                    !activeManualMode.isEmpty() && manualControlsEnabled &&
+                    dispatch.session.equals(worldSessionId)) {
+                String mode = dispatch.extras.getString("motion_mode", "");
+                org.json.JSONObject sent = new org.json.JSONObject();
+                try {
+                    sent.put("mode", mode).put("motionX", dispatch.extras.getFloat("motion_x"))
+                            .put("motionY", dispatch.extras.getFloat("motion_y"))
+                            .put("jump", dispatch.extras.getBoolean("jump"))
+                            .put("sprint", dispatch.extras.getBoolean("sprint"))
+                            .put("sneak", dispatch.extras.getBoolean("sneak"))
+                            .put("ticks", dispatch.extras.getInt("motion_ticks"));
+                } catch (org.json.JSONException ignored) {}
+                RuntimeLog.record(this, "manual_input_sent", sent);
+                Bundle receipt = worldRequest("gameplay", dispatch.session, dispatch.extras);
+                boolean accepted = receipt != null && receipt.getBoolean("accepted");
+                org.json.JSONObject outcome = new org.json.JSONObject();
+                try {
+                    outcome.put("mode", mode).put("status", accepted ? "accepted" : "rejected")
+                            .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
+                                    : receipt.getString("reason", "unspecified"));
+                } catch (org.json.JSONException ignored) {}
+                RuntimeLog.record(this, accepted ? "manual_input_accepted" : "manual_input_rejected", outcome);
+                if (!accepted) {
+                    runOnUiThread(() -> {
+                        if (dispatch.generation == manualControlGeneration && !activeManualMode.isEmpty() &&
+                                !manualQueueNoticeShown) {
+                            manualQueueNoticeShown = true;
+                            showStatus("The game movement engine has not accepted this input yet. The command is sent directly; keep holding to retry while terrain and physics are checked.");
+                        }
+                    });
+                } else {
+                    runOnUiThread(() -> {
+                        if (dispatch.generation == manualControlGeneration) manualQueueNoticeShown = false;
+                    });
+                }
+            }
+        } catch (RuntimeException failure) {
             org.json.JSONObject details = new org.json.JSONObject();
-            try {
-                details.put("status", receipt != null && receipt.getBoolean("accepted") ? "accepted" : "rejected")
-                        .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
-                                : receipt.getString("reason", "manual_control_released"));
-            } catch (org.json.JSONException ignored) {}
-            RuntimeLog.record(this, "manual_input_released", details);
-        });
+            try { details.put("reason", "manual_dispatch_exception")
+                    .put("error", failure.getClass().getSimpleName()); }
+            catch (org.json.JSONException ignored) {}
+            RuntimeLog.record(this, "manual_dispatch_failed", details);
+        } finally {
+            // Schedule at most one next dispatch. Repeated touch updates overwrite
+            // the pending vector, and release always runs before any newer input.
+            if (manualDispatchQueue.finishDispatch()) {
+                if (worldReader.isShutdown()) {
+                    drainManualDispatch();
+                } else {
+                    scheduleManualDispatchDrain();
+                }
+            }
+        }
     }
 
     private void stopManualControl() {

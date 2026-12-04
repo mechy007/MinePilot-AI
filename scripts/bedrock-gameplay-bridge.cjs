@@ -80,6 +80,7 @@ class BedrockGameplayBridge {
     this.receiptPath = options.receiptPath ?? null;
     this.manualInputPath = options.manualInputPath ?? null;
     this.lastManualInputRequestId = null;
+    this.lastManualInputFingerprint = null;
     this.pendingManualMovement = null;
     this.manualInputState = { active: false, status: 'idle', reason: 'no_manual_input', expiresAt: null };
     this.movement = options.movement ?? null;
@@ -1525,8 +1526,9 @@ class BedrockGameplayBridge {
     const agent = this.gameplayAgent;
     const agentActive = agent?.snapshot?.()?.active === true;
     const movementSnapshot = this.movement?.snapshot?.() ?? {};
-    const manualOwnsMovement = movementSnapshot.manualOverrideActive === true ||
-      movementSnapshot.active === true;
+    // active also covers short autonomous verified-step pulses. Only the
+    // explicit manual override flag means a human currently owns the controls.
+    const manualOwnsMovement = movementSnapshot.manualOverrideActive === true;
     let outcome = 'manual_controls_released';
     if (manualOwnsMovement) {
       this.movement?.releaseManual?.();
@@ -2989,7 +2991,15 @@ class BedrockGameplayBridge {
     let state;
     try {
       if (statSync(this.manualInputPath).size > MAX_COMMAND_BYTES) {
+        this.movement.releaseManual?.();
+        if (this.manualActionLeaseToken) {
+          getBedrockSkillCoordinator(this).releaseActionLease(
+            'manual_control', this.manualActionLeaseToken, 'manual_input_too_large');
+          this.manualActionLeaseToken = null;
+        }
+        this.lastManualInputRequestId = null;
         this.manualInputState = { active: false, status: 'rejected', reason: 'manual_input_too_large', expiresAt: null };
+        this.lastManualInputFingerprint = null;
         return;
       }
       state = JSON.parse(readFileSync(this.manualInputPath, 'utf8'));
@@ -3000,12 +3010,21 @@ class BedrockGameplayBridge {
     }
     if (!state || state.version !== 'minepilot.manual-input.v1' ||
         typeof state.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(state.requestId)) {
+      this.movement.releaseManual?.();
+      if (this.manualActionLeaseToken) {
+        getBedrockSkillCoordinator(this).releaseActionLease(
+          'manual_control', this.manualActionLeaseToken, 'invalid_manual_input');
+        this.manualActionLeaseToken = null;
+      }
+      this.lastManualInputRequestId = null;
+      this.lastManualInputFingerprint = null;
       this.manualInputState = { active: false, status: 'rejected', reason: 'invalid_manual_input', expiresAt: null };
       return;
     }
     const requestId = state.requestId;
     if (state.active !== true) {
-      if (requestId !== this.lastManualInputRequestId) {
+      if (requestId !== this.lastManualInputRequestId || this.manualInputState.active ||
+          this.manualActionLeaseToken) {
         this.movement.releaseManual?.();
         if (this.manualActionLeaseToken) {
           getBedrockSkillCoordinator(this).releaseActionLease(
@@ -3013,13 +3032,15 @@ class BedrockGameplayBridge {
           this.manualActionLeaseToken = null;
         }
         this.lastManualInputRequestId = requestId;
+        this.lastManualInputFingerprint = null;
         this.manualInputState = { active: false, status: 'idle', reason: 'manual_control_released', expiresAt: null };
       }
       return;
     }
     const expiresAt = state.expiresAt;
     if (!Number.isFinite(expiresAt) || expiresAt <= this.clock()) {
-      if (requestId !== this.lastManualInputRequestId || this.manualInputState.active) {
+      if (requestId !== this.lastManualInputRequestId || this.manualInputState.active ||
+          this.manualActionLeaseToken) {
         this.movement.releaseManual?.();
         if (this.manualActionLeaseToken) {
           getBedrockSkillCoordinator(this).releaseActionLease(
@@ -3027,13 +3048,64 @@ class BedrockGameplayBridge {
           this.manualActionLeaseToken = null;
         }
         this.lastManualInputRequestId = requestId;
+        this.lastManualInputFingerprint = null;
         this.manualInputState = { active: false, status: 'expired', reason: 'manual_input_expired', expiresAt: null };
       }
       return;
     }
-    const samePendingInput = requestId === this.lastManualInputRequestId &&
+
+    const fingerprint = JSON.stringify({
+      mode: state.mode, ticks: state.ticks, motionX: state.motionX, motionY: state.motionY,
+      jump: state.jump === true, sprint: state.sprint === true, sneak: state.sneak === true
+    });
+    const sameRequest = requestId === this.lastManualInputRequestId;
+    const sameInput = fingerprint === this.lastManualInputFingerprint;
+
+    // The mailbox is a held-state channel. Repeated reads of an unchanged,
+    // accepted request are keepalives, not new gameplay actions. Renew both
+    // the physics hold and its shared action lease without replaying movement.
+    if (sameRequest && sameInput && this.manualInputState.status === 'accepted') {
+      let refreshed = null;
+      const expectsActiveHold = Math.hypot(Number(state.motionX) || 0, Number(state.motionY) || 0) > 0.01 ||
+        state.jump === true || state.sprint === true || state.sneak === true ||
+        ['forward', 'backward', 'strafe_left', 'strafe_right'].includes(state.mode);
+      if (typeof this.movement.refreshManualHold === 'function') {
+        refreshed = this.movement.refreshManualHold(this, { requireActive: expectsActiveHold });
+      } else if (this.manualActionLeaseToken) {
+        refreshed = getBedrockSkillCoordinator(this).heartbeatActionLease(
+          'manual_control', this.manualActionLeaseToken, 1500);
+      }
+      if (refreshed?.status === 'rejected' || refreshed?.status === 'expired') {
+        this.movement.releaseManual?.();
+        if (this.manualActionLeaseToken) {
+          getBedrockSkillCoordinator(this).releaseActionLease(
+            'manual_control', this.manualActionLeaseToken, 'manual_keepalive_failed');
+          this.manualActionLeaseToken = null;
+        }
+        this.manualInputState = { active: true, status: 'waiting',
+          reason: refreshed.reason ?? 'manual_keepalive_failed', expiresAt };
+        return;
+      }
+      this.manualInputState = { ...this.manualInputState, active: true,
+        status: 'accepted', reason: 'manual_hold_refreshed', expiresAt };
+      return;
+    }
+
+    const samePendingInput = sameRequest && sameInput &&
       this.manualInputState.status === 'waiting';
-    if (requestId === this.lastManualInputRequestId && !samePendingInput) return;
+    if (sameRequest && !sameInput && this.manualInputState.status !== 'waiting') {
+      this.manualInputState = { active: false, status: 'rejected',
+        reason: 'manual_input_request_id_reused', expiresAt: null };
+      this.movement.releaseManual?.();
+      if (this.manualActionLeaseToken) {
+        getBedrockSkillCoordinator(this).releaseActionLease(
+          'manual_control', this.manualActionLeaseToken, 'manual_input_request_id_reused');
+        this.manualActionLeaseToken = null;
+      }
+      this.lastManualInputFingerprint = null;
+      return;
+    }
+    if (sameRequest && !samePendingInput && this.manualInputState.status !== 'waiting') return;
     if (samePendingInput && this.movement.capability?.(this) !== 'ready') return;
 
     const movementStartPosition = finitePosition(this.position) ? { ...this.position } : null;
@@ -3060,6 +3132,7 @@ class BedrockGameplayBridge {
       });
     }
     this.lastManualInputRequestId = requestId;
+    this.lastManualInputFingerprint = fingerprint;
     this.manualInputState = {
       active: true,
       status: waiting ? 'waiting' : (result?.status ?? 'rejected'),

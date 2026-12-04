@@ -1841,8 +1841,11 @@ test('manual input mailbox persists held intent until terrain is ready and clear
   let attempts = 0;
   let releases = 0;
   let applied = null;
+  let refreshes = 0;
+  let refreshResult = { status: 'accepted' };
   const movement = {
     capability: () => ready ? 'ready' : 'unavailable',
+    refreshManualHold() { refreshes++; return refreshResult; },
     releaseManual() { releases++; }
   };
   const bridge = new BedrockGameplayBridge(new Client(), {
@@ -1887,6 +1890,16 @@ test('manual input mailbox persists held intent until terrain is ready and clear
     assert.equal(bridge.snapshot().manualInput.status, 'accepted');
     bridge.pollManualInput();
     assert.equal(attempts, 2, 'an accepted state is not replayed continuously');
+    assert.equal(refreshes, 1, 'an unchanged held state refreshes the hold without replaying movement');
+    refreshResult = { status: 'expired', reason: 'manual_hold_not_active' };
+    bridge.pollManualInput();
+    assert.equal(bridge.snapshot().manualInput.status, 'waiting',
+      'a lost hold returns to waiting so the still-held input can be safely re-applied');
+    refreshResult = { status: 'accepted' };
+    bridge.pollManualInput();
+    assert.equal(attempts, 3, 'a lost hold is re-dispatched once after readiness is rechecked');
+    assert.equal(bridge.snapshot().manualInput.status, 'accepted');
+    assert.equal(releases, 1, 'expired hold is released before the same held intent is retried');
 
     writeState({
       version: 'minepilot.manual-input.v1',
@@ -1894,7 +1907,7 @@ test('manual input mailbox persists held intent until terrain is ready and clear
       active: false
     });
     bridge.pollManualInput();
-    assert.equal(releases, 1);
+    assert.equal(releases, 2, 'explicit release also clears the retried manual hold');
     assert.equal(bridge.snapshot().manualInput.reason, 'manual_control_released');
 
     writeState({
@@ -1909,7 +1922,7 @@ test('manual input mailbox persists held intent until terrain is ready and clear
     });
     now = 4000;
     bridge.pollManualInput();
-    assert.equal(releases, 2, 'expired held input actively releases the movement controller');
+    assert.equal(releases, 3, 'expired held input actively releases the movement controller');
     assert.equal(bridge.snapshot().manualInput.status, 'expired');
   } finally {
     bridge.stop();
@@ -2434,7 +2447,7 @@ test('crafting-table setup failure cancels only its owned transfer, placement an
 test('movement watchdog stops a stalled agent step, blocks its waypoint and requests fresh terrain',()=>{
  const calls=[];
  const movement={
-  capability:()=> 'unavailable',snapshot:()=>({active:false,manualOverrideActive:false}),
+  capability:()=> 'unavailable',snapshot:()=>({active:true,manualOverrideActive:false}),
   releaseManual:()=>calls.push('release_manual'),stop:()=>calls.push('stop')
  };
  const runtimeExtensions={
@@ -2454,6 +2467,37 @@ test('movement watchdog stops a stalled agent step, blocks its waypoint and requ
   ['agent_note_failure','movement_watchdog_stall'],
   'reset_watchdog','terrain_refresh',
   ['movement_watchdog','agent_failed_waypoint_and_replanning']
+ ]);
+ bridge.stop();
+});
+
+test('movement watchdog preserves manual priority and pauses an autonomous agent safely',()=>{
+ const calls=[];
+ const movement={
+  capability:()=> 'unavailable',
+  snapshot:()=>({active:true,manualOverrideActive:true}),
+  releaseManual:()=>calls.push('release_manual'),
+  stop:reason=>calls.push(['stop',reason])
+ };
+ const bridge=new BedrockGameplayBridge(new Client(),{
+  movement,
+  runtimeExtensions:{
+   markMovementRecovery:()=>calls.push('reset_watchdog'),
+   recordSystem:(type,detail)=>calls.push([type,detail.outcome])
+  },
+  terrainCheck:{check:()=>{calls.push('terrain_refresh');return {columnsRequested:0};}}
+ });
+ bridge.gameplayAgent={
+  snapshot:()=>({active:true}),
+  noteFailure:()=>calls.push('agent_note_failure'),
+  pauseForIntelligence:reason=>calls.push(['agent_pause',reason])
+ };
+ assert.equal(bridge.handleMovementWatchdog({stuck:true}),true);
+ assert.deepEqual(calls,[
+  'release_manual',['stop','movement_watchdog_stall'],
+  ['agent_pause','manual_override_preempted'],
+  'reset_watchdog','terrain_refresh',
+  ['movement_watchdog','manual_controls_released']
  ]);
  bridge.stop();
 });

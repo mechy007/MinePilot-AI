@@ -379,6 +379,34 @@ class BedrockMovementController {
     return this.lastMovementResult;
   }
 
+  refreshManualHold(world = this.world, options = {}) {
+    if (!this.manualHoldActive)
+      return options.requireActive === true
+        ? { status: 'expired', reason: 'manual_hold_not_active' }
+        : { status: 'ok', reason: 'manual_hold_not_active' };
+    if (!world || world.closed || !world.spawned || world !== this.world) {
+      this.releaseManual();
+      return { status: 'rejected', reason: 'manual_world_unavailable' };
+    }
+    const now = this.clock();
+    if (!Number.isFinite(this.manualHoldDeadline) || now > this.manualHoldDeadline) {
+      this.releaseManual();
+      return { status: 'expired', reason: 'manual_hold_expired' };
+    }
+    if (this.manualLeaseToken) {
+      const coordinator = getBedrockSkillCoordinator(world, { clock: this.clock });
+      const renewed = coordinator.heartbeatActionLease('manual_control', this.manualLeaseToken, 1500);
+      if (renewed.status !== 'renewed') {
+        this.releaseManual();
+        return { status: 'rejected', reason: renewed.reason ?? 'manual_action_lease_lost' };
+      }
+    }
+    // A heartbeat renews the existing held intent; it does not enqueue a
+    // second movement action or reset the physics/input history.
+    this.manualHoldDeadline = now + 1100;
+    return { status: 'accepted', reason: 'manual_hold_refreshed' };
+  }
+
   runVerifiedStep(world, target, ticks = 8, options = {}) {
     if (this.capability(world) !== 'ready')
       return { status: 'rejected', reason: 'movement_unavailable' };
