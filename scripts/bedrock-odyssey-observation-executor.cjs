@@ -127,4 +127,4 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
   return { status: 'rejected', reason: 'primitive_not_supported_by_observation_executor', executable: false };
 }
 
-module.exports = { executeBedrockObservation };
+module.exports = { executeBedrockObservation, isValidInventoryCounts: validInventoryCounts };
