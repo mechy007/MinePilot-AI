@@ -64,6 +64,14 @@ export class PrismarineWorldClient {
   get connectionError(): Error | null { return this.lastError; }
   get lastStartGamePacket(): unknown { return this.startGamePacket; }
   private readonly onStartGame = (...args: unknown[]) => { this.startGamePacket = args[0]; };
+  /**
+   * Stays attached after spawn (and after disconnect) so a late 'error' event is recorded
+   * instead of being thrown as an unhandled EventEmitter error that would crash Node.
+   */
+  private readonly onIdleError = (...args: unknown[]) => {
+    const error = args[0];
+    this.lastError = error instanceof Error ? error : new Error('Bedrock connection error');
+  };
   get activeClient(): BedrockClientLike | null { return this.client; }
   constructor(
     private readonly username: string,
@@ -106,7 +114,10 @@ export class PrismarineWorldClient {
           client.removeListener('start_game', this.onStartGame);
           client.close();
           reject(error);
-        } else resolve();
+        } else {
+          client.on('error', this.onIdleError);
+          resolve();
+        }
       };
       const spawned = () => done();
       const failed = (...args: unknown[]) => {
