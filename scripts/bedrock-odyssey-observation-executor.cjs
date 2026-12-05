@@ -46,21 +46,28 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
   });
 
   if (primitive === 'getLogsCount' || primitive === 'getPlanksCount') {
-    const inventory = bridge.layerThree?.inventoryItems?.();
-    if (!inventory?.known || !Number.isFinite(inventory.observedAt))
-      return { status: 'rejected', reason: 'inventory_observation_unavailable', executable: false };
-    const age = bridge.clock() - inventory.observedAt;
-    if (age < 0 || age > MAX_INVENTORY_AGE_MS)
-      return { status: 'rejected', reason: 'inventory_observation_stale', executable: false };
-    if (!validInventoryCounts(inventory.counts))
+    let inventory;
+    try {
+      inventory = bridge.layerThree?.inventoryItems?.();
+      if (!inventory?.known || !Number.isFinite(inventory.observedAt))
+        return { status: 'rejected', reason: 'inventory_observation_unavailable', executable: false };
+      const age = bridge.clock() - inventory.observedAt;
+      if (age < 0 || age > MAX_INVENTORY_AGE_MS)
+        return { status: 'rejected', reason: 'inventory_observation_stale', executable: false };
+      if (!validInventoryCounts(inventory.counts))
+        return { status: 'rejected', reason: 'inventory_counts_unavailable', executable: false };
+      const pattern = primitive === 'getLogsCount'
+        ? /^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/
+        : /^minecraft:[a-z0-9_]+_planks$/;
+      const count = countMatching(inventory.counts, pattern);
+      if (!Number.isSafeInteger(count))
+        return { status: 'rejected', reason: 'inventory_counts_unavailable', executable: false };
+      return result(count, inventory.observedAt, 'server_inventory_content');
+    } catch (_) {
+      // Runtime snapshots can be supplied by adapters; a throwing accessor or
+      // proxy must fail closed rather than crash the Bedrock skill dispatcher.
       return { status: 'rejected', reason: 'inventory_counts_unavailable', executable: false };
-    const pattern = primitive === 'getLogsCount'
-      ? /^minecraft:[a-z0-9_]+_(?:log|wood|stem|hyphae)$/
-      : /^minecraft:[a-z0-9_]+_planks$/;
-    const count = countMatching(inventory.counts, pattern);
-    if (!Number.isSafeInteger(count))
-      return { status: 'rejected', reason: 'inventory_counts_unavailable', executable: false };
-    return result(count, inventory.observedAt, 'server_inventory_content');
+    }
   }
 
   const terrain = bridge.terrain;
