@@ -97,7 +97,7 @@ test('navigation skills require Bedrock navigation, perception and intelligence'
   assert.equal(evaluateBedrockSkill(skill, world, manifest).status, 'blocked');
 });
 
-test('follow, home and drop skills depend on the matching live Bedrock capability', () => {test('follow, home and drop skills depend on the matching live Bedrock capability', () => {
+test('follow, home and drop skills depend on the matching live Bedrock capability', () => {
   const { world, manifest } = fixture();
   for (const [id, name] of [
     ['follow_player', 'follow_player'],
@@ -215,7 +215,8 @@ test('five Level 1 read-only observations are advertised only with their live Be
     ['inspect_blocks_around', 'checkBlocksAround'],
     ['find_safe_position', 'findSuitablePosition'],
     ['count_logs', 'getLogsCount'],
-    ['count_planks', 'getPlanksCount']  ];
+    ['count_planks', 'getPlanksCount']
+  ];
   for (const [id, primitive] of expected) {
     const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS.find(item => item.id === id);
     assert.equal(definition.observationPrimitive, primitive);
