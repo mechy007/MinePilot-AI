@@ -1,5 +1,22 @@
 # MinePilot development roadmap
 
+## Integration checkpoint — 2026-12-06
+
+The current `main` branch includes the dependency-aware Bedrock gameplay execution foundation and its terrain/inventory hardening:
+
+- PR #145: shared Bedrock gameplay orchestration and verified action transactions.
+- PR #147: per-cell terrain freshness and authoritative observation timestamps.
+- PR #150: validated inventory count snapshots and fail-closed malformed-data handling.
+- PR #151: fail-closed inventory adapter exception handling.
+- PR #152: safe skill-readiness evaluation when inventory adapters throw.
+- PR #146: enabled daily ODYSSEY catalogue/dependency audit at 03:00 Asia/Kolkata.
+
+All six PRs are merged. Their final PR validation runs passed the engine, Bedrock SDK contract, connection dry-run, Android packaging and (where applicable) ARM64 APK verification checks. The daily ODYSSEY workflow is active. The post-merge `main` push checks on commit `f9f8ae708583fa057d35218f9fd08343f5712d85` also passed Engine CI, Bedrock SDK Smoke and Android Shell APK.
+
+**This is automated verification, not live-world acceptance.** The latest ARM64 debug APK artifact was built from the final PR #152 source tree and passed APK-content and 16 KB alignment checks: [Android Node Runtime Probe](https://github.com/mechy007/MinePilot-AI/actions/runs/47633817661). It is a debug artifact, not a signed production release.
+
+The project is still not release-verified. Real Android Minecraft PE testing must confirm joystick movement, camera look, simultaneous movement/button input, server-position feedback, collision recovery, respawn, session stability and the basic-action response-time target. The 183 ODYSSEY entries remain a catalogue; they are not 183 proven executable Bedrock skills.
+
 Target: Minecraft Bedrock 1.26.66.1 on the Vivo V2544 with 8 GB RAM.
 
 | Phase | Status | Acceptance work remaining |
