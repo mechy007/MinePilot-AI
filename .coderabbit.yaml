@@ -1,0 +1,7 @@
+# CodeRabbit configuration
+# Automatically review both draft and ready-for-review pull requests.
+reviews:
+  auto_review:
+    enabled: true
+    drafts: true
+    auto_incremental_review: true
