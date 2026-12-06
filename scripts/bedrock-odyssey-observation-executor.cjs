@@ -3,6 +3,7 @@
 // Read-only executors for ODYSSEY primitives backed by live Bedrock observations.
 // No packet writes, movement, block interaction, or inferred/unloaded terrain.
 const MAX_POSITION_AGE_MS = 5000;
+const MAX_TERRAIN_AGE_MS = 5000;
 const MAX_INVENTORY_AGE_MS = 10000;
 const finiteBlock = p => p && typeof p === 'object' &&
   ['x','y','z'].every(k => Number.isInteger(p[k]) && Math.abs(p[k]) <= 30000000);
@@ -42,15 +43,31 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
   if (!terrain || (terrain.snapshot?.().decodedSections ?? 0) < 1 ||
       (terrain.snapshot?.().registryEntries ?? 0) < 1)
     return { status: 'rejected', reason: 'decoded_terrain_registry_unavailable', executable: false };
+  const observeFreshBlock = (x, y, z) => {
+    if (typeof terrain.blockObservation !== 'function') return { error: 'terrain_observation_freshness_unavailable' };
+    const observation = terrain.blockObservation(bridge.dimension, x, y, z, MAX_TERRAIN_AGE_MS);
+    if (!observation?.known) return { error: 'block_not_observed' };
+    if (observation.fresh !== true || !Number.isFinite(observation.ageMs) ||
+        observation.ageMs < 0 || observation.ageMs > MAX_TERRAIN_AGE_MS)
+      return { error: 'terrain_observation_stale' };
+    if (!Number.isInteger(observation.runtimeId) || typeof observation.name !== 'string')
+      return { error: 'block_not_observed' };
+    // Preserve the source cache's timestamp. Reconstructing it from ageMs
+    // and a later clock sample can shift the reported observation time.
+    const observedAt = observation.observedAt;
+    if (!Number.isFinite(observedAt)) return { error: 'terrain_observation_stale' };
+    return { observation, observedAt };
+  };
 
   if (primitive === 'checkBlockAbove') {
     if (!finiteBlock(args.position)) return { status: 'rejected', reason: 'valid_block_position_required', executable: false };
     const p = { x: args.position.x, y: args.position.y + 1, z: args.position.z };
-    const id = terrain.blockId(bridge.dimension, p.x, p.y, p.z);
-    const name = terrain.blockName(bridge.dimension, p.x, p.y, p.z);
-    if (id == null || !name) return { status: 'rejected', reason: 'block_not_observed', executable: false };
-    return result({ position: p, runtimeId: id, name, kind: terrain.kind(bridge.dimension, p.x, p.y, p.z) },
-      null, 'decoded_bedrock_terrain_cache');
+    const observed = observeFreshBlock(p.x, p.y, p.z);
+    if (observed.error) return { status: 'rejected', reason: observed.error, executable: false };
+    const { observation, observedAt } = observed;
+    return result({ position: p, runtimeId: observation.runtimeId, name: observation.name,
+      kind: terrain.kind(bridge.dimension, p.x, p.y, p.z) },
+      observedAt, 'fresh_decoded_bedrock_block_observation');
   }
 
   if (primitive === 'checkBlocksAround' || primitive === 'findSuitablePosition') {
@@ -62,14 +79,22 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
     };
     const radius = primitive === 'findSuitablePosition' ? 3 : 2;
     const observations = [];
+    const freshObservedAt = [];
+    let staleCells = 0;
     for (let x = center.x - radius; x <= center.x + radius; x++) {
       for (let z = center.z - radius; z <= center.z + radius; z++) {
         for (let y = center.y - 1; y <= center.y + 2; y++) {
           const id = terrain.blockId(bridge.dimension, x, y, z);
           if (id == null) continue;
-          observations.push({ position: { x, y, z }, runtimeId: id,
-            name: terrain.blockName(bridge.dimension, x, y, z),
-            kind: terrain.kind(bridge.dimension, x, y, z) });
+          const observed = observeFreshBlock(x, y, z);
+          if (observed.error) {
+            if (observed.error === 'terrain_observation_stale') staleCells++;
+            continue;
+          }
+          freshObservedAt.push(observed.observedAt);
+          observations.push({ position: { x, y, z }, runtimeId: observed.observation.runtimeId,
+            name: observed.observation.name,
+            kind: terrain.kind(bridge.dimension, x, y, z), observedAt: observed.observedAt });
           if (observations.length >= 256) break;
         }
         if (observations.length >= 256) break;
@@ -77,21 +102,36 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
       if (observations.length >= 256) break;
     }
     if (primitive === 'checkBlocksAround') {
-      return result({ blocks: observations, unknownCellsOmitted: true }, bridge.lastWorldAt,
-        'decoded_bedrock_subchunk_or_server_block_update');
+      if (observations.length === 0)
+        return { status: 'rejected', reason: staleCells > 0 ? 'terrain_observation_stale' :
+          'terrain_observation_unavailable', executable: false };
+      return result({ blocks: observations, unknownCellsOmitted: true },
+        Math.min(...freshObservedAt), 'fresh_decoded_bedrock_block_observations');
     }
     const candidates = [];
     for (let x = center.x - radius; x <= center.x + radius; x++) {
       for (let z = center.z - radius; z <= center.z + radius; z++) {
+        const support = observeFreshBlock(x, center.y - 1, z);
+        const feet = observeFreshBlock(x, center.y, z);
+        const head = observeFreshBlock(x, center.y + 1, z);
+        for (const item of [support, feet, head]) {
+          if (item.observedAt != null) freshObservedAt.push(item.observedAt);
+          else if (item.error === 'terrain_observation_stale') staleCells++;
+        }
+        if (support.error || feet.error || head.error) continue;
         if (terrain.tile(bridge.dimension, x, center.y, z) === 'walkable')
           candidates.push({ x: x + 0.5, y: center.y, z: z + 0.5 });
       }
     }
+    if (freshObservedAt.length === 0)
+      return { status: 'rejected', reason: staleCells > 0 ? 'terrain_observation_stale' :
+        'terrain_observation_unavailable', executable: false };
     candidates.sort((a, b) =>
       Math.hypot(a.x - bridge.position.x, a.z - bridge.position.z) -
       Math.hypot(b.x - bridge.position.x, b.z - bridge.position.z));
     return result({ position: candidates[0] ?? null, candidates: candidates.length,
-      unknownCellsTreatedAsUnsafe: true }, null, 'decoded_terrain_collision_registry');
+      unknownCellsTreatedAsUnsafe: true }, Math.min(...freshObservedAt),
+      'fresh_decoded_terrain_collision_observations');
   }
 
   return { status: 'rejected', reason: 'primitive_not_supported_by_observation_executor', executable: false };
