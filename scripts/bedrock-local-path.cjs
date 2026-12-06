@@ -38,7 +38,29 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
  if(Math.abs(s.x-g.x)>radius||Math.abs(s.z-g.z)>radius)return fail('target_outside_verified_local_radius');
  if(Math.abs(s.y-g.y)>verticalRadius)return fail('target_outside_verified_vertical_radius');
  if(!safe(s.x,s.y,s.z))return fail('start_not_verified_walkable');
- if(!safe(g.x,g.y,g.z))return fail('target_not_verified_walkable');
+ // A bounded waypoint can land inside a newly observed obstacle even when a
+ // valid route exists around it. Try nearby verified endpoints instead of
+ // rejecting the whole goal; the A* search still proves every traversed cell.
+ const endpointCandidates=[];
+ if(safe(g.x,g.y,g.z))endpointCandidates.push(g);
+ else{
+  // Only detour around a positively observed solid obstruction. Unknown or
+  // hazardous terrain remains a hard blocker; nearby air is not evidence that
+  // the intended endpoint is safe.
+  let endpointTerrain='unknown';
+  try{endpointTerrain=terrain.tile(dimension,g.x,g.y,g.z);}catch{}
+  if(endpointTerrain!=='blocked')return fail('target_not_verified_walkable');
+  for(let ring=1;ring<=2;ring++)for(let dx=-ring;dx<=ring;dx++)for(let dz=-ring;dz<=ring;dz++){
+   if(Math.max(Math.abs(dx),Math.abs(dz))!==ring)continue;
+   const candidate={x:g.x+dx,y:g.y,z:g.z+dz};
+   if(Math.abs(s.x-candidate.x)>radius||Math.abs(s.z-candidate.z)>radius)continue;
+   if(safe(candidate.x,candidate.y,candidate.z))endpointCandidates.push(candidate);
+  }
+  endpointCandidates.sort((a,b)=>
+   (Math.abs(b.x-s.x)+Math.abs(b.z-s.z))-(Math.abs(a.x-s.x)+Math.abs(a.z-s.z))||
+   (Math.abs(a.x-g.x)+Math.abs(a.z-g.z))-(Math.abs(b.x-g.x)+Math.abs(b.z-g.z)));
+ }
+ if(!endpointCandidates.length)return fail('target_not_verified_walkable');
  const neighbors=p=>{
   const out=[],from=typeAt(p.x,p.y,p.z);
   for(const [dx,dz] of CARDINAL){
@@ -56,16 +78,20 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
     if(st&&safe(x,sy,z)&&from==='walk'&&st==='walk')out.push({position:{x,y:sy,z},mode:dy>0?'jump':'fall',verified:true});
    }
   }
-  // Water ascent is modeled; downward diving stays fail-closed until live-tested.
+  // Swim-up and swim-down are both explicit, observed-water transitions.
   const up=typeAt(p.x,p.y+1,p.z);
   if(from==='water'&&up==='water'&&safe(p.x,p.y+1,p.z))out.push({position:{x:p.x,y:p.y+1,z:p.z},mode:'swim',verified:true});
+  const down=typeAt(p.x,p.y-1,p.z);
+  if(from==='water'&&down==='water'&&safe(p.x,p.y-1,p.z))out.push({position:{x:p.x,y:p.y-1,z:p.z},mode:'swim',verified:true});
   for(const dy of [1,-1]){
    const y=p.y+dy,to=typeAt(p.x,y,p.z);
    if(to&&safe(p.x,y,p.z)&&from==='climb'&&to==='climb')out.push({position:{x:p.x,y,z:p.z},mode:'climb',verified:true});
   }
   return out;
  };
- const result=searchVoxelAStar({start:s,goal:new GoalBlock(g.x,g.y,g.z),isStandable:safe,getNeighbors:neighbors,
+ let result=null,lastFailure=null;
+ for(const endpoint of endpointCandidates){
+  result=searchVoxelAStar({start:s,goal:new GoalBlock(endpoint.x,endpoint.y,endpoint.z),isStandable:safe,getNeighbors:neighbors,
   canTraverse:(from,to,edge)=>{
    const a=typeAt(from.x,from.y,from.z),b=typeAt(to.x,to.y,to.z),mode=edge?.mode;
    const dx=Math.abs(to.x-from.x),dy=Math.abs(to.y-from.y),dz=Math.abs(to.z-from.z);
@@ -73,16 +99,19 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
    // A one-block step-up/down is a diagonal voxel transition: one horizontal
    // cell plus one vertical cell. Keep it distinct from cardinal walking.
    if(mode==='jump'||mode==='fall')return dx+dz===1&&dy===1&&a==='walk'&&b==='walk';
-   if(mode==='swim')return ((dx+dz===1&&dy===0)||(dx+dz===0&&dy===1))&&
+   if(mode==='swim')return ((dx+dz===1&&dy===0)||(dx+dz===0&&Math.abs(dy)===1))&&
      (a==='water'||b==='water')&&['water','walk'].includes(a)&&['water','walk'].includes(b);
-   if(mode==='climb')return a==='climb'&&b==='climb'&&dx+dz===0&&dy===1;
+   if(mode==='climb')return a==='climb'&&b==='climb'&&dx+dz===0&&Math.abs(dy)===1;
    if(mode==='climb_attach')return a==='walk'&&b==='climb'&&dy===0&&dx+dz===1;
    if(mode==='climb_detach')return a==='climb'&&b==='walk'&&dy===0&&dx+dz===1;
    return false;
   },
   cost:(from,to,edge)=>estimateStepCost({mode:['climb_attach','climb_detach'].includes(edge?.mode)?'climb':edge?.mode,verified:edge?.verified===true}),
   horizontalRadius:radius,verticalRadius,maxExpanded:options.maxExpanded??768,maxPath:options.maxPathLength??96});
- if(result.status!=='preview')return fail(result.reason,result.expanded);
+  if(result.status==='preview'&&result.path.length>=2)break;
+  lastFailure=result;
+ }
+ if(!result||result.status!=='preview')return fail(lastFailure?.reason??'no_verified_endpoint_route',lastFailure?.expanded??0);
  if(result.path.length<2)return fail('target_already_reached',result.expanded);
  for(let i=0;i<result.path.length;i++){
   const p=result.path[i];if(!safe(p.x,p.y,p.z))return fail('route_cell_not_safe',result.expanded);
@@ -90,8 +119,8 @@ function planLocalRoute(terrain,dimension,start,target,options={}){
    const prev=result.path[i-1],dx=Math.abs(p.x-prev.x)+Math.abs(p.z-prev.z),dy=Math.abs(p.y-prev.y),mode=p.mode;
    const valid=mode==='walk'?(dx===1&&dy===0):
     (mode==='jump'||mode==='fall')?(dx===1&&dy===1):
-    mode==='swim'?((dx===1&&dy===0)||(dx===0&&dy===1)):
-    mode==='climb'?(dx===0&&dy===1):
+    mode==='swim'?((dx===1&&dy===0)||(dx===0&&Math.abs(dy)===1)):
+    mode==='climb'?(dx===0&&Math.abs(dy)===1):
     (mode==='climb_attach'||mode==='climb_detach')?(dx===1&&dy===0):false;
    if(!valid)return fail('route_discontinuous',result.expanded);
   }

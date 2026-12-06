@@ -99,6 +99,10 @@ const BEDROCK = Object.freeze({
   flyStopDamping: f32(0.375), // extra damping of every axis on a tick without movement input
   defaultFlySpeed: 0.05,
   waterJump: f32(0.04),
+  // The Bedrock swim-down control is the downward counterpart to swim-up.
+  // Keep the deterministic predictor symmetric until live Android/BDS traces
+  // can calibrate the exact per-tick impulse for the supported game build.
+  waterDive: f32(0.04),
   waterFlow: f32(0.014)
 })
 
@@ -746,6 +750,12 @@ function Physics (registry, world) {
       }
     } else {
       entity.jumpTicks = 0
+    }
+    // Bedrock's underwater swim-down control uses sneak. The controller sends
+    // this only for a verified downward water waypoint, not ordinary land
+    // movement. Jump takes precedence if both inputs are held.
+    if (entity.isInWater && entity.control.sneak && !entity.control.jump && !entity.flying) {
+      vel.y = f32(vel.y - BEDROCK.waterDive)
     }
     entity.jumpQueued = false
 

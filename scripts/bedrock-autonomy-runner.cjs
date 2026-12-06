@@ -180,8 +180,8 @@ class VerifiedAutonomyRunner {
     if(movement?.snapshot()?.active)return;
     const predictedBefore=movement?.snapshot?.()?.predictedPosition;
     const movementOptions={jump:route.jump===true};
-    if(route.swim===true)movementOptions.swim=true;
-    if(route.climb===true)movementOptions.climb=true;
+    if(route.swim===true){movementOptions.swim=true;movementOptions.routeVerified=true;}
+    if(route.climb===true){movementOptions.climb=true;movementOptions.routeVerified=true;}
     if(route.sprint===true){movementOptions.sprint=true;movementOptions.routeVerified=true;}
     if(route.sprintJump===true){movementOptions.sprint=true;movementOptions.sprintJump=true;movementOptions.routeVerified=true;}
     const result=movement?.runVerifiedStep(w,route.waypoint,8,movementOptions);

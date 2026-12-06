@@ -8,6 +8,15 @@
 const { readFileSync, writeFileSync, renameSync, unlinkSync, statSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { executeBedrockObservation } = require('./bedrock-odyssey-observation-executor.cjs');
+const { startBedrockOdysseyCraftWorkflow, tickBedrockOdysseyCraftWorkflow,
+  cancelBedrockOdysseyCraftWorkflow, snapshotBedrockOdysseyCraftWorkflow } =
+  require('./bedrock-odyssey-craft-workflow.cjs');
+const { planBedrockOdysseyDependencyWorkflow, startBedrockOdysseyDependencyWorkflow,
+  tickBedrockOdysseyDependencyWorkflow, cancelBedrockOdysseyDependencyWorkflow,
+  snapshotBedrockOdysseyDependencyWorkflow, summarizeBedrockOdysseyDependencyEngine } =
+  require('./bedrock-odyssey-dependency-engine.cjs');
+const { cancelBedrockOdysseyExecution } = require('./bedrock-odyssey-execution-engine.cjs');
+const { BedrockActionTimeManager } = require('./bedrock-action-time-manager.cjs');
 const { normalizeBedrockBlockId, validateBedrockBlockPosition, isBedrockAirBlock, buildBedrockSetBlockCommand } = require('./bedrock-block-placement.cjs');
 const { BedrockStackRequestManager } = require('./bedrock-stack-request-manager.cjs');
 const { BedrockInventoryLedger } = require('./bedrock-inventory-ledger.cjs');
@@ -19,9 +28,11 @@ const { BedrockContainerOpenExecutor } = require('./bedrock-container-open.cjs')
 const { getBedrockSkillCoordinator } = require('./bedrock-skill-coordinator.cjs');
 const { buildFirstPersonScene } = require('./bedrock-first-person-scene.cjs');
 const { BedrockTerrainCheck } = require('./bedrock-terrain-check.cjs');
+const { BedrockBlockBreakExecutor } = require('./bedrock-block-break.cjs');
 const { gameplaySkillManifest, tickLearningEngine, tickBedrockSkillEcosystem, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, odysseyCapabilityStates, startBedrockNativeSkill, executeBedrockNativeObservation, planBedrockNativeOdysseySkill } = require('./bedrock-skill-manifest.cjs');
 const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skill-system.cjs');
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
+const { PositionFeedback } = require('./runtime/bedrock/navigation/position-feedback.cjs');
 
 const MAX_COMMAND_BYTES = 2048;
 const MAX_VISIBLE_PLAYERS = 64;
@@ -64,10 +75,14 @@ class BedrockGameplayBridge {
       throw new TypeError('Bedrock client is required');
     }
     this.client = client;
+    this.clock = options.clock ?? Date.now;
+    this.actionTimeManager = options.actionTimeManager ?? new BedrockActionTimeManager({ clock: this.clock });
     this.commandPath = options.commandPath ?? null;
     this.receiptPath = options.receiptPath ?? null;
     this.manualInputPath = options.manualInputPath ?? null;
     this.lastManualInputRequestId = null;
+    this.lastManualInputFingerprint = null;
+    this.pendingManualMovement = null;
     this.manualInputState = { active: false, status: 'idle', reason: 'no_manual_input', expiresAt: null };
     this.movement = options.movement ?? null;
     this.movementPresence = { state: 'idle', reason: 'not_started', attempts: 0, lastAttemptAt: null };
@@ -100,13 +115,13 @@ class BedrockGameplayBridge {
     this.blockNetworkIdsAreHashes = false;
     this.serverCustomBlockPropertiesCount = 0;
     this.autonomy = options.autonomy ?? null;
-    this.blockBreaker = options.blockBreaker ?? null;
-    if (typeof this.movement?.setBlockExecutor === 'function')
+    this.blockBreaker = options.blockBreaker ??
+      (this.movement && this.terrain ? new BedrockBlockBreakExecutor({ clock: this.clock }) : null);
+    if (typeof this.movement?.setBlockExecutor === 'function' && this.blockBreaker)
       this.movement.setBlockExecutor(this.blockBreaker);
     this.lifeSenses = options.lifeSenses ?? null;
     this.intelligence = options.intelligence ?? null;
     this.gameplayAgent = options.gameplayAgent ?? null;
-    this.clock = options.clock ?? Date.now;
     this.setInterval = options.setInterval ?? setInterval;
     this.clearInterval = options.clearInterval ?? clearInterval;
     this.spawned = false;
@@ -126,6 +141,7 @@ class BedrockGameplayBridge {
     this.corrections = 0;
     this.lastWorldAt = null;
     this.lastServerPositionAt = null;
+    this.positionFeedback = options.positionFeedback ?? new PositionFeedback({ clock: this.clock });
     this.lastReceipt = null;
     this.playerGameMode = 'unknown';
     this.worldGameMode = 'unknown';
@@ -167,14 +183,16 @@ class BedrockGameplayBridge {
     this.lastHotbarSelection = null;
     this.survivalPlacement = options.survivalPlacement ??
       (this.terrain && this.inventoryLedger ? new BedrockSurvivalPlacement(this, { clock: this.clock }) : null);
+    this.craftingTableSetup = null;
     this.spawnTrace = { respawnSeen: 0, respawnAcknowledged: 0,
       loadingCompleted: false, loadingPacketsSent: 0, handshakeErrors: 0 };
     this.lastRespawnState = null;
+    this.lastServerRespawnPacket = null;
     this.respawnRecovery = { state: 'alive', deaths: 0, requests: 0,
       actionRequests: 0, recovered: 0, attempts: 0, lastActionAt: 0,
       firstRequestAt: 0, nextActionAt: 0, serverState: null,
-      spawnObserved: false, healthConfirmed: false, position: null, resumeTask: null,
-      resumeResult: null, error: null };
+      spawnObserved: false, healthConfirmed: false, immediateRequested: false,
+      position: null, resumeTask: null, resumeResult: null, error: null };
     this.watch = null;
     this.controlWatch = null;
     this.commandPollMs = Number.isFinite(options.commandPollMs) ? Math.max(10, Math.min(100, Math.round(options.commandPollMs))) : 25;
@@ -205,12 +223,12 @@ class BedrockGameplayBridge {
       if (payload && typeof payload === 'object') {
         for (const key of ['state', 'mode', 'dimension', 'x', 'y', 'z', 'time',
           'current_tick', 'tick', 'sub_chunk_count', 'highest_subchunk_count', 'sub_chunk_limit',
-          'runtime_entity_id', 'entity_runtime_id', 'runtime_id', 'player_unique_id',
+          'runtime_entity_id', 'entity_runtime_id', 'runtime_id',
           'player_position', 'position', 'rotation', 'velocity', 'delta', 'yaw', 'pitch',
           'movement_authority', 'on_ground', 'teleport', 'window_id', 'container_id',
           'slot', 'selected_slot', 'select_slot', 'count', 'network_id', 'block_id',
           'block_position', 'action_type', 'movement_type', 'flags', 'health', 'food',
-          'saturation', 'difficulty', 'enable_commands', 'permission_level', 'reason']) {
+          'saturation', 'difficulty', 'enable_commands', 'permission_level']) {
           const value = payload[key];
           if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) ||
               (typeof value === 'string' && value.length <= 96) ||
@@ -248,6 +266,7 @@ class BedrockGameplayBridge {
       telemetry.lastSummary = summary;
       telemetry.events.push({ at: telemetry.lastAt, direction: 'in', type: event, summary });
       if (telemetry.events.length > 64) telemetry.events.shift();
+      try { this.runtimeExtensions?.recordPacket?.('in', event, summary); } catch {}
       try {
         callback(payload);
       } catch (error) {
@@ -278,6 +297,7 @@ class BedrockGameplayBridge {
     if (typeof this.client.queue === 'function') {
       const original = this.client.queue;
       const telemetry = this.packetTelemetry;
+      const bridge = this;
       this.originalQueue = original;
       this.queueTelemetryWrapper = function (...args) {
         const type = typeof args[0] === 'string' ? args[0] : 'unknown';
@@ -304,8 +324,11 @@ class BedrockGameplayBridge {
         telemetry.events.push({ at: this.clock ? this.clock() : Date.now(),
           direction: 'out', type, summary });
         if (telemetry.events.length > 64) telemetry.events.shift();
-        try { return original.apply(this, args); }
-        catch (error) {
+        try {
+          const queued = original.apply(this, args);
+          try { bridge.runtimeExtensions?.recordPacket?.('out', type, summary); } catch {}
+          return queued;
+        } catch (error) {
           telemetry.sentErrors++;
           throw error;
         }
@@ -427,8 +450,10 @@ class BedrockGameplayBridge {
   startGame(packet) {
     if (!packet || typeof packet !== 'object') return;
     stopLocalAutopilot(this, 'new_world_session');
-    this.gameplayAgent?.stop('new_world_session');
+    this.gameplayAgent?.stop?.('new_world_session');
     this.cancelPendingBlockPlacement('new_world_session');
+    this.cancelCraftingTableSetup('new_world_session');
+    cancelBedrockOdysseyCraftWorkflow(this, 'new_world_session');
     this.cancelPendingCraft('new_world_session');
     this.cancelResourceGather('new_world_session');
     this.recipeCatalog?.reset();
@@ -442,6 +467,8 @@ class BedrockGameplayBridge {
     this.yaw = Number.isFinite(startRotation?.z) ? startRotation.z :
       Number.isFinite(startRotation?.y) ? startRotation.y : null;
     this.lastServerPositionAt = this.position ? this.clock() : null;
+    this.positionFeedback.reset();
+    if (this.position) this.positionFeedback.observe(this.position, { at: this.lastServerPositionAt, source: 'start_game' });
     this.dimension = validDimension(packet.dimension);
     this.blockNetworkIdsAreHashes = packet.block_network_ids_are_hashes === true;
     this.serverCustomBlockPropertiesCount = Array.isArray(packet.block_properties)
@@ -451,6 +478,7 @@ class BedrockGameplayBridge {
     this.inventoryLedger?.reset();
     this.survivalPlacement?.cancel?.('new_world_session');
     this.containerOpenExecutor?.cancel?.('new_world_session');
+    this.craftingTableSetup = null;
     this.gameplayTransactions?.cancel?.('new_world_session');
     this.containerSessions?.reset?.(this.dimension, 'new_world_session');
     this.selectedHotbarSlot = null;
@@ -598,6 +626,7 @@ class BedrockGameplayBridge {
       });
       recovery.actionRequests++;
       recovery.state = 'respawn_action_sent';
+      recovery.immediateRequested = false;
       recovery.error = null;
       return true;
     } catch {
@@ -610,7 +639,7 @@ class BedrockGameplayBridge {
     const recovery = this.respawnRecovery;
     if (this.closed || recovery.state === 'alive') return false;
     const now = this.clock();
-    if (!Number.isFinite(now) || now < recovery.firstRequestAt) return false;
+    if (!Number.isFinite(now) || (!recovery.immediateRequested && now < recovery.firstRequestAt)) return false;
     const position = recovery.position;
     if (!finitePosition(position)) return false;
     if (recovery.state === 'dead_waiting_for_server') {
@@ -628,7 +657,8 @@ class BedrockGameplayBridge {
       if (recovery.serverState === 0) return this.sendClientReadyToSpawn(position, now);
       return false;
     }
-    if (recovery.state === 'respawn_action_sent' && now >= recovery.nextActionAt)
+    if (recovery.state === 'respawn_action_sent' &&
+        (recovery.immediateRequested || now >= recovery.nextActionAt))
       return this.sendRespawnAction(position);
     return false;
   }
@@ -637,21 +667,19 @@ class BedrockGameplayBridge {
     if (this.closed) return { status: 'rejected', reason: 'session_closed' };
     if (recovery.state === 'alive')
       return { status: 'rejected', reason: 'bot_not_dead' };
-    if (!finitePosition(recovery.position))
-      return { status: 'rejected', reason: 'server_respawn_position_unavailable' };
-    if (recovery.serverState !== 0 && recovery.serverState !== 1)
-      return { status: 'rejected', reason: 'waiting_for_server_respawn' };
     const now = this.clock();
     if (!Number.isFinite(now))
       return { status: 'rejected', reason: 'respawn_clock_unavailable' };
-    // The manual action bypasses only the retry timer. It still follows the
-    // server's current respawn state and uses the normal Bedrock handshake.
+    // Latch the user's intent even if the server has not supplied its spawn
+    // state/position yet. The recovery tick dispatches as soon as it can.
+    recovery.immediateRequested = true;
     recovery.firstRequestAt = now;
     recovery.nextActionAt = now;
     const sent = this.tickRespawnRecovery();
     return sent
-      ? { status: 'ok', reason: 'immediate_respawn_requested' }
-      : { status: 'rejected', reason: recovery.error ?? 'respawn_not_ready' };
+      ? { status: 'ok', reason: 'immediate_respawn_requested', awaitingServerConfirmation: true }
+      : { status: 'accepted', reason: 'immediate_respawn_waiting_for_server_state',
+          awaitingServerConfirmation: true };
   }
   restoreRespawnTask(task) {
     const recovery = this.respawnRecovery;
@@ -697,7 +725,9 @@ class BedrockGameplayBridge {
     recovery.serverState = null;
     recovery.spawnObserved = false;
     recovery.healthConfirmed = false;
+    recovery.immediateRequested = false;
     recovery.position = null;
+    this.lastServerRespawnPacket = null;
     recovery.resumeTask = null;
     recovery.error = null;
     this.spawned = true;
@@ -720,22 +750,35 @@ class BedrockGameplayBridge {
         ? { goal: follow.goal, playerName: follow.targetName ?? null, autonomous }
         : null;
       const now = this.clock();
-      this.respawnRecovery.state = 'dead_waiting_for_server';
+      // Bedrock can deliver the spawn-state packet before the zero-health
+      // attribute update. Preserve a recent packet so that event ordering
+      // cannot erase the only server-provided spawn position for this death.
+      const priorRespawn = this.lastServerRespawnPacket &&
+        Number.isFinite(this.lastServerRespawnPacket.at) &&
+        now >= this.lastServerRespawnPacket.at &&
+        now - this.lastServerRespawnPacket.at <= 2000
+          ? this.lastServerRespawnPacket : null;
+      this.respawnRecovery.state = priorRespawn?.state === 1
+        ? 'client_ready_sent' : 'dead_waiting_for_server';
       this.respawnRecovery.deaths++;
       this.respawnRecovery.attempts = 0;
-      this.respawnRecovery.requests = 0;
+      this.respawnRecovery.requests = priorRespawn?.state === 1 ? 1 : 0;
       this.respawnRecovery.lastActionAt = 0;
       this.respawnRecovery.firstRequestAt = now + 4000;
       this.respawnRecovery.nextActionAt = this.respawnRecovery.firstRequestAt;
-      this.respawnRecovery.serverState = null;
-      this.respawnRecovery.spawnObserved = false;
+      this.respawnRecovery.serverState = priorRespawn &&
+        (priorRespawn.state === 0 || priorRespawn.state === 1) ? priorRespawn.state : null;
+      this.respawnRecovery.spawnObserved = priorRespawn?.state === 1 &&
+        finitePosition(priorRespawn.position);
       this.respawnRecovery.healthConfirmed = false;
-      this.respawnRecovery.position = null;
+      this.respawnRecovery.immediateRequested = false;
+      this.respawnRecovery.position = priorRespawn?.position ?? null;
+      this.lastServerRespawnPacket = null;
       this.respawnRecovery.resumeTask = resumeTask;
       this.respawnRecovery.resumeResult = null;
       this.respawnRecovery.error = null;
       this.lastRespawnState = null;
-      this.gameplayAgent?.stop('player_died');
+      this.gameplayAgent?.stop?.('player_died');
       this.spawned = false;
       this.movementPresence = { ...this.movementPresence, state: 'waiting', reason: 'player_died' };
       this.autonomy?.stop('player_died');
@@ -752,6 +795,9 @@ class BedrockGameplayBridge {
       // cannot release movement; wait for this death's server spawn position.
       this.respawnRecovery.healthConfirmed = true;
       this.completeRespawnRecovery();
+    } else {
+      // Do not retain normal join evidence as stale proof for a later death.
+      this.lastServerRespawnPacket = null;
     }
   }
   onRespawn(packet) {
@@ -760,9 +806,10 @@ class BedrockGameplayBridge {
     if (incomingId && incomingId !== '0') this.self = incomingId;
     this.spawnTrace.respawnSeen++;
     this.lastRespawnState = packet.state;
+    const position = finitePosition(packet.position) ? safePoint(packet.position) : null;
+    this.lastServerRespawnPacket = { state: packet.state, position, at: this.clock() };
     if (!this.self || typeof this.client.queue !== 'function') return;
     const recovery = this.respawnRecovery;
-    const position = finitePosition(packet.position) ? safePoint(packet.position) : null;
     if (recovery.state !== 'alive') {
       if (packet.state !== 0 && packet.state !== 1) return;
       recovery.serverState = packet.state;
@@ -772,6 +819,7 @@ class BedrockGameplayBridge {
           recovery.spawnObserved = true;
           this.position = { ...position };
           this.lastServerPositionAt = this.clock();
+          this.positionFeedback.observe(position, { at: this.lastServerPositionAt, source: 'respawn' });
           this.layerOne?.onServerPosition(this.position);
         }
       } else {
@@ -798,6 +846,7 @@ class BedrockGameplayBridge {
       this.spawnTrace.respawnAcknowledged++;
       this.position = { ...position };
       this.lastServerPositionAt = this.clock();
+      this.positionFeedback.observe(position, { at: this.lastServerPositionAt, source: 'respawn' });
       this.layerOne?.onServerPosition(this.position);
     } catch { this.spawnTrace.handshakeErrors++; }
   }
@@ -967,6 +1016,11 @@ class BedrockGameplayBridge {
         packet?.select_slot !== true || !Number.isInteger(packet?.selected_slot) ||
         packet.selected_slot < 0 || packet.selected_slot > 8) return;
     this.selectedHotbarSlot = packet.selected_slot;
+    const verified = this.lastHotbarSelection;
+    if (verified?.status === 'verified' && verified.slot !== packet.selected_slot) {
+      this.lastHotbarSelection = { ...verified, status: 'invalidated',
+        reason: 'server_hotbar_slot_changed' };
+    }
     if (this.pendingHotbarSelection?.slot === packet.selected_slot)
       this.pendingHotbarSelection.playerHotbarAckAt = this.clock();
   }
@@ -987,7 +1041,7 @@ class BedrockGameplayBridge {
         reason: 'server_equipment_changed' };
     }
     const pending = this.pendingHotbarSelection;
-    if (pending && pending.slot === selected && Number(itemId) === pending.networkId) {
+    if (pending && pending.slot === selected && Number.isInteger(itemId) && itemId === pending.networkId) {
       this.lastHotbarSelection = { ...pending, status: 'verified',
         verifiedAt: this.clock(), reason: 'server_mob_equipment_confirmed' };
       this.pendingHotbarSelection = null;
@@ -1234,8 +1288,13 @@ class BedrockGameplayBridge {
       this.lastServerPositionAt = this.clock();
       this.layerOne?.onServerPosition(pos);
       const normalPosition = rawMode === 0 || modeName === 'normal';
+      const observedAt = this.lastServerPositionAt;
+      const predictedPosition = this.movement?.snapshot?.()?.predictedPosition ?? null;
+      this.positionFeedback.observe(pos, { at: observedAt,
+        source: normalPosition ? 'move_player' : 'teleport', predictedPosition });
       if (normalPosition) {
-        this.movement?.observeServerPosition?.(pos, this.clock());
+        this.movement?.observeServerPosition?.(pos, observedAt);
+        this.confirmPendingManualMovement(pos, observedAt);
       } else {
         // Reset and Teleport are authoritative re-anchors, not positive
         // acknowledgements of the preceding joystick input.
@@ -1253,8 +1312,11 @@ class BedrockGameplayBridge {
     if (this.closed || !packet) return;
     const pos = safePoint(packet.position);
     if (!pos || this.self == null) return;
+    const predictedPosition = this.movement?.snapshot?.()?.predictedPosition ?? null;
     this.position = pos;
     this.lastServerPositionAt = this.clock();
+    this.positionFeedback.observe(pos, { at: this.lastServerPositionAt,
+      source: 'correction', predictedPosition });
     this.corrections++;
     if (Number.isFinite(packet.rotation?.x)) this.pitch = packet.rotation.x;
     if (Number.isFinite(packet.rotation?.z)) this.yaw = packet.rotation.z;
@@ -1298,18 +1360,20 @@ class BedrockGameplayBridge {
   dimensionChange(packet) {
     if (this.closed) return;
     this.cancelPendingBlockPlacement('dimension_changed');
+    cancelBedrockOdysseyCraftWorkflow(this, 'dimension_changed');
     this.cancelPendingCraft('dimension_changed');
     this.cancelResourceGather('dimension_changed');
     this.gameplayTransactions?.cancel?.('dimension_changed');
     this.survivalPlacement?.cancel?.('dimension_changed');
     this.containerOpenExecutor?.cancel?.('dimension_changed');
-    this.gameplayAgent?.stop('dimension_changed');
+    this.gameplayAgent?.stop?.('dimension_changed');
     this.dimension = validDimension(packet?.dimension);
     this.containerSessions?.reset?.(this.dimension, 'dimension_changed');
     this.terrain?.reset(this.dimension);
     this.navigationRoute = null;
     this.position = null;
     this.lastServerPositionAt = null;
+    this.positionFeedback.reset();
     this.serverTick = null;
     this.serverTickObservedAt = null;
     this.movementAuthority = null;
@@ -1454,14 +1518,57 @@ class BedrockGameplayBridge {
       this.ensureMovementPresence(false);
       // Feed the same authenticated session into recovery and stuck detection.
       // Extension failures are isolated and must never interrupt Bedrock control.
-      try { this.runtimeExtensions?.observeBridge?.(this); }
-      catch { this.runtimeExtensions?.recordSystem?.('bridge_observation_error', { source: 'control_plane' }); }
+      let watchdogRecovered = false;
+      try {
+        const observation = this.runtimeExtensions?.observeBridge?.(this);
+        if (observation?.stuckRecovery?.stuck === true)
+          watchdogRecovered = this.handleMovementWatchdog(observation.stuckRecovery);
+      } catch { this.runtimeExtensions?.recordSystem?.('bridge_observation_error', { source: 'control_plane' }); }
       if (!this.gameplayAgent?.snapshot?.()?.active) this.intelligenceTick();
       if (this.addonNavigation) this.updateAddonNavigation();
-      this.controlTickStatus = { state: 'healthy', reason: 'control_tick_ok' };
+      this.controlTickStatus = watchdogRecovered
+        ? { state: 'degraded', reason: 'movement_watchdog_stopped_and_replanning' }
+        : { state: 'healthy', reason: 'control_tick_ok' };
     } catch {
       this.controlTickStatus = { state: 'error', reason: 'control_tick_failed' };
     }
+  }
+  handleMovementWatchdog(assessment = {}) {
+    if (this.closed || assessment.stuck !== true) return false;
+    const reason = 'movement_watchdog_stall';
+    const agent = this.gameplayAgent;
+    const agentActive = agent?.snapshot?.()?.active === true;
+    const movementSnapshot = this.movement?.snapshot?.() ?? {};
+    // active also covers short autonomous verified-step pulses. Only the
+    // explicit manual override flag means a human currently owns the controls.
+    const manualOwnsMovement = movementSnapshot.manualOverrideActive === true;
+    let outcome = 'manual_controls_released';
+    if (manualOwnsMovement) {
+      this.movement?.releaseManual?.();
+      this.movement?.stop?.(reason);
+      if (agentActive) {
+        try { agent.pauseForIntelligence?.('manual_override_preempted'); }
+        catch { outcome = 'manual_controls_released_agent_pause_failed'; }
+      }
+    } else if (agentActive && typeof agent.noteFailure === 'function') {
+      // noteFailure blocks the failed waypoint, releases the gameplay lease,
+      // and either safely replans or stops if movement remains unconfirmed.
+      try {
+        agent.noteFailure(reason);
+        outcome = 'agent_failed_waypoint_and_replanning';
+      } catch {
+        this.movement?.releaseManual?.();
+        this.movement?.stop?.(reason);
+        outcome = 'agent_recovery_failed_controls_released';
+      }
+    } else {
+      this.movement?.releaseManual?.();
+      this.movement?.stop?.(reason);
+    }
+    try { this.runtimeExtensions?.markMovementRecovery?.(); } catch {}
+    try { this.requestMovementTerrainRecovery(); } catch {}
+    try { this.runtimeExtensions?.recordSystem?.('movement_watchdog', { outcome, reason }); } catch {}
+    return true;
   }
   checkTerrainReadiness() {
     if (this.closed || !this.terrainCheck) return null;
@@ -1481,13 +1588,82 @@ class BedrockGameplayBridge {
     return result?.columnsRequested ?? 0;
   }
 
+  confirmPendingManualMovement(position, observedAt = this.clock()) {
+    const pending = this.pendingManualMovement;
+    if (!pending || !finitePosition(position) || !Number.isFinite(observedAt) ||
+        observedAt <= pending.dispatchedAt || !finitePosition(pending.startPosition)) return false;
+    const displacement = Math.hypot(position.x - pending.startPosition.x,
+      position.y - pending.startPosition.y, position.z - pending.startPosition.z);
+    if (displacement <= 0.02) return false;
+    this.pendingManualMovement = null;
+    const actionTiming = this.actionTimeManager.complete(pending.requestId, {
+      status: 'ok', serverConfirmed: true, serverAckAt: observedAt, completedAt: observedAt
+    });
+    try { this.runtimeExtensions?.completeAction?.({ requestId: pending.requestId,
+      status: 'ok', serverAcknowledged: true, postconditionVerified: true,
+      serverAckAt: observedAt, postconditionVerifiedAt: observedAt, completedAt: observedAt }); } catch {}
+    const receipt = this.lastReceipt?.requestId === pending.requestId ? this.lastReceipt : null;
+    if (receipt) {
+      const movement = this.movement?.snapshot?.() ?? null;
+      const updated = { ...receipt, status: 'ok', reason: 'authoritative_movement_observed',
+        executionStage: 'server_confirmed', serverConfirmation: 'authoritative_position_changed',
+        authoritativePosition: safePoint(position), movementTelemetry: movement,
+        diagnostics: { ...(receipt.diagnostics ?? {}), serverAckAt: observedAt,
+          postconditionVerifiedAt: observedAt, serverConfirmed: true,
+          serverAcknowledged: true, postconditionVerified: true },
+        ...(actionTiming ? { actionTiming } : {}) };
+      this.lastReceipt = updated;
+      if (this.manualInputState && this.lastManualInputRequestId === pending.requestId) {
+        this.manualInputState = { active: false, status: 'confirmed',
+          reason: 'authoritative_movement_observed', expiresAt: null };
+      }
+      if (this.receiptPath) { try { atomicJson(this.receiptPath, updated); } catch {} }
+    } else if (this.lastManualInputRequestId === pending.requestId) {
+      this.manualInputState = { active: false, status: 'confirmed',
+        reason: 'authoritative_movement_observed', expiresAt: null };
+    }
+    return true;
+  }
+
+  expirePendingManualMovement(now = this.clock()) {
+    const pending = this.pendingManualMovement;
+    if (!pending || !Number.isFinite(now) || now - pending.dispatchedAt < 5000) return false;
+    this.pendingManualMovement = null;
+    const actionTiming = this.actionTimeManager.complete(pending.requestId, {
+      status: 'unconfirmed', serverConfirmed: false, completedAt: now
+    });
+    const receipt = this.lastReceipt?.requestId === pending.requestId ? this.lastReceipt : null;
+    if (receipt) {
+      const updated = { ...receipt, status: 'unconfirmed',
+        reason: 'no_authoritative_position_change_observed',
+        executionStage: 'unconfirmed', serverConfirmation: 'not_observed_within_timeout',
+        movementTelemetry: this.movement?.snapshot?.() ?? null,
+        diagnostics: { ...(receipt.diagnostics ?? {}), serverAckAt: null,
+          postconditionVerifiedAt: null, serverConfirmed: false,
+          serverAcknowledged: false, postconditionVerified: false },
+        ...(actionTiming ? { actionTiming } : {}) };
+      this.lastReceipt = updated;
+      if (this.manualInputState && this.lastManualInputRequestId === pending.requestId) {
+        this.manualInputState = { active: false, status: 'unconfirmed',
+          reason: 'no_authoritative_position_change_observed', expiresAt: null };
+      }
+      if (this.receiptPath) { try { atomicJson(this.receiptPath, updated); } catch {} }
+    } else if (this.lastManualInputRequestId === pending.requestId) {
+      this.manualInputState = { active: false, status: 'unconfirmed',
+        reason: 'no_authoritative_position_change_observed', expiresAt: null };
+    }
+    return true;
+  }
+
   snapshot() {
     const now = this.clock();
     const age = this.lastServerPositionAt == null ? null : Math.max(0, now - this.lastServerPositionAt);
     const movementCapability = this.movement?.capability?.(this) ?? 'unavailable';
     const movementSystem = this.movement?.snapshot?.() ?? null;
     const terrainCheck = this.checkTerrainReadiness();
+    const odysseyWorkflow = snapshotBedrockOdysseyDependencyWorkflow(this);
     return {
+      actionTiming: this.actionTimeManager.snapshot(),
       commandTelemetry: { ...this.commandTelemetry, byAction: { ...this.commandTelemetry.byAction },
         events: this.commandTelemetry.events.map(event => ({ ...event })),
         last: this.commandTelemetry.last ? { ...this.commandTelemetry.last } : null },
@@ -1530,8 +1706,12 @@ class BedrockGameplayBridge {
       ...(this.terrain ? { terrain: this.terrain.snapshot() } : {}),
       ...(terrainCheck ? { terrainCheck } : {}),
       craftingRecipes: this.recipeCatalog?.snapshot?.(64) ?? null,
-      crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe.id,
-        resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
+      craftingTableSetup: this.craftingTableSetupSnapshot(),
+      crafting: this.pendingCraft ? { state: 'awaiting_server_confirmation', recipeId: this.pendingCraft.recipe?.id ?? null,
+        resultItem: this.pendingCraft.resultItem, timesCrafted: this.pendingCraft.timesCrafted,
+        requestId: this.pendingCraft.requestId } : this.lastCraft ? { ...this.lastCraft } : { state: 'idle' },
+      odysseyWorkflow: { ...odysseyWorkflow, verified: odysseyWorkflow.status === 'completed' },
+      odysseyExecution: summarizeBedrockOdysseyDependencyEngine(),
       resourceGathering: this.pendingResourceGather ? {
         state: 'awaiting_server_confirmation', status: 'awaiting_server_confirmation',
         resource: this.pendingResourceGather.resource,
@@ -1553,6 +1733,7 @@ class BedrockGameplayBridge {
         terrain:this.terrain
       }) } : {}),
       serverPositionAgeMs: age,
+      positionFeedback: this.positionFeedback.snapshot(),
       correctionCount: this.corrections,
       movementAuthority: this.movementAuthority,
       movementAuthoritySource: this.movementAuthoritySource,
@@ -1685,9 +1866,19 @@ class BedrockGameplayBridge {
           args.count ?? 1, raw.confirmed === true
         ) ?? { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
       }
+      if (raw.primitive === 'dropItem') {
+        return this.gameplayTransactions?.startDrop?.(
+          raw.requestId, args.sourceAddress, args.count ?? 1, raw.confirmed === true
+        ) ?? { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      }
       if (raw.primitive === 'consumeFood') {
         return this.gameplayTransactions?.startConsumeFood?.(
           raw.requestId, args.sourceAddress, raw.confirmed === true
+        ) ?? { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      }
+      if (raw.primitive === 'equipItem') {
+        return this.gameplayTransactions?.startEquip?.(
+          raw.requestId, args.sourceAddress, args.destinationAddress, raw.confirmed === true
         ) ?? { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
       }
       if (raw.primitive === 'exploreUntil') {
@@ -1733,7 +1924,7 @@ class BedrockGameplayBridge {
     if (raw.action === 'agent_stop') {
       const learning = gameplaySkillManifest(this).learning;
       if (learning?.activeTask) return { status: 'rejected', reason: 'learning_task_owned_use_learning_stop' };
-      return this.gameplayAgent?.stop('user_stopped') ??
+      return this.gameplayAgent?.stop?.('user_stopped') ??
         {status:'rejected',reason:'gameplay_agent_unavailable'};
     }
     if (raw.action === 'agent_start') {
@@ -1755,19 +1946,42 @@ class BedrockGameplayBridge {
         return executeBedrockNativeObservation(this, raw.skillId, raw.args ?? {});
       if (raw.skillId === 'wood_gathering' || raw.skillId === 'stone_gathering')
         return this.startResourceGather(raw.skillId, raw.args?.position, raw.confirmed === true);
-      // ODYSSEY cards are native registry entries, but this command is a
-      // readiness/plan preview only. Composite execution stays closed until
-      // every required Bedrock executor and authoritative postcondition exists.
+      // Skill taps remain read-only previews unless Android explicitly sends
+      // execute=true. Confirmed Run requests pass through the dependency planner,
+      // which schedules only registered Bedrock-native executors and verifies
+      // each prerequisite before advancing.
       if (typeof raw.skillId === 'string' && raw.skillId.startsWith('odyssey_')) {
+        const args = raw.args && typeof raw.args === 'object' && !Array.isArray(raw.args)
+          ? raw.args : {};
+        const executeRequested = raw.execute === true || args.execute === true;
+        if (executeRequested) {
+          const execution = startBedrockOdysseyDependencyWorkflow(this, raw.skillId, args, {
+            confirmed: raw.confirmed === true
+          });
+          const executable = execution.accepted === true || execution.status === 'completed';
+          return { ...execution, executable, dispatchAllowed: executable };
+        }
         const skillId = raw.skillId.slice('odyssey_'.length);
         const manifest = evaluateCapabilities(this);
-        return planBedrockNativeOdysseySkill(skillId, odysseyCapabilityStates(this, manifest));
+        const compatibility = planBedrockNativeOdysseySkill(skillId, odysseyCapabilityStates(this, manifest));
+        const executionPlan = planBedrockOdysseyDependencyWorkflow(this, skillId, args);
+        return { ...compatibility, status: 'preview', canStart: executionPlan.canStart === true,
+          executor: executionPlan.executor ?? executionPlan.firstStep?.skillId ?? null, executionPlan,
+          // Preview is strictly non-mutating. canStart describes whether a later
+          // confirmed Run request would pass the current live preflight.
+          executable: false, dispatchAllowed: false };
       }
       return startBedrockNativeSkill(this, evaluateCapabilities(this), learningEngineFor(this),
         raw.skillId, { confirmed: raw.confirmed });
     }
     if (raw.action === 'learning_stop') {
-      return stopLearningTask(this, 'learning_user_stopped');
+      const workflowStopped = cancelBedrockOdysseyDependencyWorkflow(this, 'learning_user_stopped');
+      const legacyWorkflowStopped = workflowStopped ? false :
+        cancelBedrockOdysseyCraftWorkflow(this, 'learning_user_stopped');
+      const learningResult = stopLearningTask(this, 'learning_user_stopped');
+      return workflowStopped || legacyWorkflowStopped
+        ? { status: 'accepted', reason: 'odyssey_workflow_cancelled' }
+        : learningResult;
     }
     if (raw.action === 'learning_autopilot_start') {
       return startLocalAutopilot(this, { confirmed: raw.confirmed });
@@ -1786,7 +2000,7 @@ class BedrockGameplayBridge {
         ?? {status:'rejected',reason:'block_break_unavailable'};
     }
     if(raw.action === 'autonomy_stop') {
-      this.gameplayAgent?.stop('user_stopped');
+      this.gameplayAgent?.stop?.('user_stopped');
       this.autonomy?.stop('user_stopped');
       return {status:'ok',reason:'autonomy_stopped'};
     }
@@ -1940,7 +2154,7 @@ class BedrockGameplayBridge {
     }
     if (raw.action === 'stop_movement') {
       this.cancelPendingBlockPlacement('user_stop');
-      this.gameplayAgent?.stop('user_stop');
+      this.gameplayAgent?.stop?.('user_stop');
       this.layerOne?.stop();
       this.layerTwo?.cancel();
       this.layerThree?.cancel();
@@ -2067,7 +2281,8 @@ class BedrockGameplayBridge {
     const correlationId = randomUUID();
     const pending = {
       requestId: raw.requestId, correlationId, position, dimension: this.dimension,
-      blockId, acknowledged: false, observed: false, startedAt: this.clock(), timer: null
+      blockId, acknowledged: false, observed: false,
+      acknowledgedAt: null, observedAt: null, startedAt: this.clock(), timer: null
     };
     pending.timer = setTimeout(() => {
       this.finishBlockPlacement('rejected', pending.acknowledged
@@ -2103,6 +2318,7 @@ class BedrockGameplayBridge {
       return true;
     }
     pending.acknowledged = true;
+    pending.acknowledgedAt = this.clock();
     if (pending.observed) this.finishBlockPlacement('ok', 'block_placed_and_server_observed');
     return true;
   }
@@ -2115,6 +2331,7 @@ class BedrockGameplayBridge {
     const name = this.terrain?.blockName?.(this.dimension, point.x, point.y, point.z);
     if (name !== pending.blockId) return false;
     pending.observed = true;
+    pending.observedAt = this.clock();
     if (pending.acknowledged) this.finishBlockPlacement('ok', 'block_placed_and_server_observed');
     return true;
   }
@@ -2123,14 +2340,28 @@ class BedrockGameplayBridge {
     if (!pending) return false;
     clearTimeout(pending.timer);
     this.pendingBlockPlacement = null;
+    const completedAt = this.clock();
     const detail = {
       requestId: pending.requestId, status, reason, position: { ...pending.position },
       blockId: pending.blockId, serverAcknowledged: pending.acknowledged,
-      serverObserved: pending.observed, completedAt: this.clock()
+      serverObserved: pending.observed, inputReceivedAt: pending.startedAt,
+      serverAckAt: pending.acknowledgedAt,
+      postconditionVerifiedAt: status === 'ok' ? pending.observedAt ?? completedAt : null,
+      completedAt
     };
     this.lastBlockPlacement = detail;
+    const actionTiming = pending.requestId ? this.actionTimeManager.complete(pending.requestId, {
+      status, serverConfirmed: status === 'ok', serverAckAt: pending.acknowledgedAt ?? undefined,
+      completedAt: detail.completedAt
+    }) : null;
     if (this.lastReceipt?.requestId === pending.requestId) {
-      const receipt = { ...this.lastReceipt, status, reason, blockPlacement: detail };
+      const receipt = { ...this.lastReceipt, status, reason, blockPlacement: detail,
+        diagnostics: { ...(this.lastReceipt.diagnostics ?? {}),
+          serverAckAt: detail.serverAckAt,
+          postconditionVerifiedAt: detail.postconditionVerifiedAt,
+          serverConfirmed: status === 'ok', serverAcknowledged: pending.acknowledged,
+          postconditionVerified: pending.observed },
+        ...(actionTiming ? { actionTiming } : {}) };
       this.lastReceipt = receipt;
       if (this.receiptPath) {
         try { atomicJson(this.receiptPath, receipt); } catch {}
@@ -2143,9 +2374,41 @@ class BedrockGameplayBridge {
     return false;
   }
 
+  findNearbyResourceTarget(resource, options = {}) {
+    if (!['wood', 'stone'].includes(resource) || this.closed || !this.spawned ||
+        !this.position || this.dimension == null ||
+        typeof this.terrain?.blockObservation !== 'function') return null;
+    const radius = Number.isInteger(options.radius) ? Math.max(1, Math.min(4, options.radius)) : 4;
+    const maxAgeMs = Number.isInteger(options.maxAgeMs)
+      ? Math.max(250, Math.min(10000, options.maxAgeMs)) : 5000;
+    const center = this.position;
+    const baseX = Math.floor(center.x), baseY = Math.floor(center.y), baseZ = Math.floor(center.z);
+    const candidates = [];
+    for (let x = baseX - radius; x <= baseX + radius; x++) {
+      for (let z = baseZ - radius; z <= baseZ + radius; z++) {
+        for (let y = baseY - 2; y <= baseY + 3; y++) {
+          const observation = this.terrain.blockObservation(this.dimension, x, y, z, maxAgeMs);
+          if (observation?.fresh !== true || typeof observation.name !== 'string')
+            continue;
+          const isTarget = resource === 'wood'
+            ? /^minecraft:(?:stripped_)?[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(observation.name) &&
+              (typeof options.blockName !== 'string' || observation.name === options.blockName)
+            : observation.name === 'minecraft:stone';
+          if (!isTarget) continue;
+          const distance = Math.hypot(x + 0.5 - center.x, y + 0.5 - center.y, z + 0.5 - center.z);
+          if (!Number.isFinite(distance) || distance > 4.5) continue;
+          candidates.push({ position: { x, y, z }, distance, name: observation.name });
+        }
+      }
+    }
+    candidates.sort((a, b) => a.distance - b.distance ||
+      a.position.y - b.position.y || a.position.x - b.position.x || a.position.z - b.position.z);
+    return candidates.length ? { ...candidates[0].position } : null;
+  }
+
   resourceDropCandidates(resource, blockName) {
     if (resource === 'wood') {
-      const woodBlock = /^minecraft:(?:stripped_)?(?:oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|crimson|warped)_(?:log|wood|stem|hyphae)$/;
+      const woodBlock = /^minecraft:(?:stripped_)?[a-z0-9_]+_(?:log|wood|stem|hyphae)$/;
       return woodBlock.test(blockName) ? [blockName] : null;
     }
     const stoneBlocks = new Set([
@@ -2268,6 +2531,9 @@ class BedrockGameplayBridge {
   finishResourceGather(status, reason, inventoryDelta = []) {
     const pending = this.pendingResourceGather;
     if (!pending) return false;
+    // Every non-success terminal path must release the server-side destroy intent.
+    // abort() queues AbortDestroyBlock on the shared PlayerAuthInput tick stream.
+    if (status !== 'collected') this.blockBreaker?.abort?.(reason);
     this.pendingResourceGather = null;
     if (pending.timer) clearTimeout(pending.timer);
     this.lastResourceGather = {
@@ -2284,6 +2550,322 @@ class BedrockGameplayBridge {
     return this.finishResourceGather('stopped', reason);
   }
 
+  selectHotbarItem(itemName) {
+    this.hotbarSelectionSnapshot();
+    if (typeof itemName !== 'string' || !/^minecraft:[a-z0-9_./-]{1,80}$/.test(itemName))
+      return { status: 'rejected', reason: 'valid_item_name_required' };
+    const inventory = this.layerThree?.hotbarItems?.();
+    if (!inventory?.known || !Number.isFinite(inventory.observedAt) ||
+        this.clock() - inventory.observedAt < 0 || this.clock() - inventory.observedAt > 10000)
+      return { status: 'rejected', reason: 'fresh_hotbar_inventory_required' };
+    if (this.pendingHotbarSelection && this.clock() - this.pendingHotbarSelection.requestedAt <= 5000)
+      return { status: 'rejected', reason: 'hotbar_selection_pending' };
+    const candidate = inventory.slots.find(item => item?.itemName === itemName && item.count > 0 &&
+      Number.isInteger(item.networkId) && item.networkId > 0 &&
+      Number.isInteger(item.slot) && item.slot >= 0 && item.slot <= 8);
+    if (!candidate) return { status: 'rejected', reason: 'requested_item_not_in_hotbar' };
+    if (this.selectedHotbarSlot === candidate.slot && this.lastEquipmentNetworkId === candidate.networkId &&
+        Number.isFinite(this.lastEquipmentAt) && this.clock() - this.lastEquipmentAt <= 10000)
+      return { status: 'ok', reason: 'requested_item_already_server_selected', itemName, selectedSlot: candidate.slot };
+    if (typeof this.client.queue !== 'function')
+      return { status: 'rejected', reason: 'bedrock_packet_queue_unavailable' };
+    const pending = { primitive: 'selectHotbarItem', itemName, networkId: candidate.networkId,
+      slot: candidate.slot, requestedAt: this.clock(), playerHotbarAckAt: null,
+      status: 'awaiting_server_confirmation' };
+    this.lastHotbarSelection = null;
+    this.pendingHotbarSelection = pending;
+    try { this.client.queue('player_hotbar', { selected_slot: candidate.slot, window_id: 0, select_slot: true }); }
+    catch { this.pendingHotbarSelection = null; return { status: 'rejected', reason: 'hotbar_selection_packet_failed' }; }
+    return { status: 'accepted', reason: 'hotbar_selection_sent_waiting_server_confirmation',
+      itemName, selectedSlot: candidate.slot, awaitingServerConfirmation: true };
+  }
+  craftingTableSetupSnapshot() {
+    return this.craftingTableSetup ? { ...this.craftingTableSetup,
+      position: this.craftingTableSetup.position ? { ...this.craftingTableSetup.position } : null } :
+      { status: 'idle', phase: 'idle', reason: 'no_crafting_table_setup' };
+  }
+  startCraftingTableSetup() {
+    if (this.hasOpenCraftingTable()) return { status: 'completed', accepted: true, verified: true, reason: 'crafting_table_session_already_open' };
+    if (this.craftingTableSetup?.status === 'running') return { status: 'accepted', accepted: true, ...this.craftingTableSetupSnapshot() };
+    if (this.closed || !this.spawned || this.playerGameMode !== 'survival' || this.itemStackNetManager !== true ||
+        !this.positionUsable?.() || !this.inventoryLedger || !this.gameplayTransactions ||
+        !this.survivalPlacement || !this.containerOpenExecutor)
+      return { status: 'blocked', accepted: false, reason: 'verified_survival_world_and_table_setup_executors_required' };
+    const inventory = this.inventoryLedger.playerInventory({ maxAgeMs: 10000 });
+    if (!inventory?.known || !inventory.fresh || !inventory.fullSnapshotFresh ||
+        inventory.registryKnown !== true || inventory.unresolvedItemCount !== 0 || inventory.slotCount !== 36)
+      return { status: 'blocked', accepted: false, reason: 'fresh_resolved_36_slot_inventory_required' };
+    const table = inventory.items.find(item => item.itemName === 'minecraft:crafting_table' && item.count > 0);
+    if (!table || !Number.isInteger(table.slot) || table.slot < 0 || table.slot > 35)
+      return { status: 'blocked', accepted: false, reason: 'crafted_crafting_table_with_server_slot_required' };
+    const hotbar = inventory.items.filter(item => Number.isInteger(item.slot) && item.slot >= 0 && item.slot <= 8);
+    const heldTable = hotbar.find(item => item.itemName === 'minecraft:crafting_table' && item.count > 0);
+    const emptySlot = hotbar.find(item => item.empty === true || item.count === 0);
+    const requestId = 'table-setup-' + Math.floor(this.clock()).toString(36) + '-' + Math.floor(Math.random() * 0xffffff).toString(36);
+    this.craftingTableSetup = { status: 'running', phase: 'preparing_hotbar', reason: 'crafting_table_setup_started',
+      requestId, startedAt: this.clock(), deadline: this.clock() + 45000, itemName: 'minecraft:crafting_table',
+      sourceSlot: table.slot, hotbarSlot: heldTable?.slot ?? emptySlot?.slot ?? null, position: null,
+      transferRequestId: null, displacementRequestId: null, displacedSlot: null,
+      displacementInventorySlot: null, placementRequestId: null, openRequestId: null };
+    if (heldTable) return this.beginCraftingTableSelection();
+    if (emptySlot) return this.moveCraftingTableToHotbar(inventory, table.slot, emptySlot.slot, requestId + '-move');
+    const selected = this.selectedHotbarSlot;
+    const displaced = hotbar.find(item => item.slot !== selected && item.empty !== true && item.count > 0 &&
+      Number.isInteger(item.networkId) && item.networkId > 0);
+    const inventorySpace = inventory.items.find(item => Number.isInteger(item.slot) &&
+      item.slot >= 9 && item.slot <= 35 && (item.empty === true || item.count === 0));
+    if (!Number.isInteger(selected) || !displaced || !inventorySpace)
+      return this.failCraftingTableSetup('free_inventory_slot_and_server_confirmed_hotbar_selection_required_to_rearrange_hotbar');
+    this.craftingTableSetup.hotbarSlot = displaced.slot;
+    this.craftingTableSetup.displacedSlot = displaced.slot;
+    this.craftingTableSetup.displacementInventorySlot = inventorySpace.slot;
+    const displacementId = requestId + '-free-slot';
+    const moved = this.startCraftingTableTransfer(displaced.slot, inventorySpace.slot, displacementId, inventory, displaced.count);
+    if (moved.status !== 'accepted') return this.failCraftingTableSetup(moved.reason ?? 'hotbar_displacement_transfer_failed');
+    this.craftingTableSetup.displacementRequestId = displacementId;
+    this.craftingTableSetup.phase = 'awaiting_hotbar_displacement';
+    return { status: 'accepted', accepted: true, reason: 'moving_non_selected_hotbar_item_to_free_slot', awaitingServerConfirmation: true };
+  }
+  startCraftingTableTransfer(sourceSlot, destinationSlot, requestId, knownInventory = null, count = 1) {
+    const inventory = knownInventory ?? this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
+    if (!inventory?.known || !inventory.fresh || !inventory.fullSnapshotFresh ||
+        inventory.registryKnown !== true || inventory.unresolvedItemCount !== 0 || inventory.slotCount !== 36 ||
+        !Number.isInteger(sourceSlot) || !Number.isInteger(destinationSlot) ||
+        sourceSlot < 0 || sourceSlot > 35 || destinationSlot < 0 || destinationSlot > 35 ||
+        !Number.isInteger(count) || count < 1 || count > 127)
+      return { status: 'blocked', reason: 'fresh_resolved_player_inventory_required_for_hotbar_transfer' };
+    const address = slot => ({ window_id: inventory.windowId, container: { ...inventory.container }, slot });
+    return this.gameplayTransactions.startTransfer(requestId, address(sourceSlot), address(destinationSlot), count, true);
+  }
+  moveCraftingTableToHotbar(inventory, sourceSlot, destinationSlot, requestId) {
+    const moved = this.startCraftingTableTransfer(sourceSlot, destinationSlot, requestId, inventory);
+    if (moved.status !== 'accepted') return this.failCraftingTableSetup(moved.reason ?? 'crafting_table_hotbar_transfer_failed');
+    this.craftingTableSetup.phase = 'awaiting_hotbar_transfer';
+    this.craftingTableSetup.transferRequestId = requestId;
+    this.craftingTableSetup.hotbarSlot = destinationSlot;
+    return { status: 'accepted', accepted: true, reason: 'moving_crafting_table_to_hotbar', awaitingServerConfirmation: true };
+  }
+  beginCraftingTableSelection() {
+    const state = this.craftingTableSetup;
+    const result = this.selectHotbarItem('minecraft:crafting_table');
+    if (result.status === 'ok') { state.phase = 'finding_placement_site'; return { status: 'accepted', accepted: true, reason: 'crafting_table_held_verified' }; }
+    if (result.status !== 'accepted') return this.failCraftingTableSetup(result.reason ?? 'crafting_table_hotbar_selection_failed');
+    state.phase = 'awaiting_hotbar_selection';
+    return { status: 'accepted', accepted: true, reason: result.reason, awaitingServerConfirmation: true };
+  }
+  findCraftingTablePlacementSite() {
+    if (!this.position || !Number.isInteger(this.dimension) || !this.positionUsable?.()) return null;
+    const center = this.position, bx = Math.floor(center.x), by = Math.floor(center.y), bz = Math.floor(center.z);
+    const candidates = [];
+    for (let x = bx - 3; x <= bx + 3; x++) for (let z = bz - 3; z <= bz + 3; z++)
+      for (let y = Math.max(-64, by - 2); y <= Math.min(318, by + 2); y++) {
+        const support = this.terrain.blockObservation?.(this.dimension, x, y, z, 5000);
+        const target = this.terrain.blockObservation?.(this.dimension, x, y + 1, z, 5000);
+        if (support?.fresh !== true || target?.fresh !== true || target.name !== 'minecraft:air' ||
+            this.terrain.kind?.(this.dimension, x, y, z) !== 'solid') continue;
+        const distance = Math.hypot(x + 0.5 - center.x, y + 1.5 - center.y, z + 0.5 - center.z);
+        if (!Number.isFinite(distance) || distance > 4.5 || distance < 1.0) continue;
+        candidates.push({ support: { x, y, z }, target: { x, y: y + 1, z }, distance });
+      }
+    candidates.sort((a, b) => a.distance - b.distance || a.support.y - b.support.y ||
+      a.support.x - b.support.x || a.support.z - b.support.z);
+    return candidates[0] ?? null;
+  }
+  selectHotbarSlot(slot) {
+    this.hotbarSelectionSnapshot();
+    if (!Number.isInteger(slot) || slot < 0 || slot > 8)
+      return { status: 'rejected', reason: 'valid_hotbar_slot_required' };
+    const inventory = this.layerThree?.hotbarItems?.();
+    if (!inventory?.known || !Number.isFinite(inventory.observedAt) ||
+        this.clock() - inventory.observedAt < 0 || this.clock() - inventory.observedAt > 10000)
+      return { status: 'rejected', reason: 'fresh_hotbar_inventory_required' };
+    if (this.pendingHotbarSelection && this.clock() - this.pendingHotbarSelection.requestedAt <= 5000)
+      return { status: 'rejected', reason: 'hotbar_selection_pending' };
+    // A fresh full hotbar snapshot is dense on the wire. A slot omitted from
+    // this sparse mirror is therefore empty, including after a server slot
+    // update removes the last item from a previously populated slot.
+    const candidate = inventory.slots.find(item => item?.slot === slot) ??
+      { slot, empty: true, count: 0, networkId: 0 };
+    if ((candidate.empty !== true && candidate.count !== 0) ||
+        (Number.isInteger(candidate.networkId) && candidate.networkId !== 0))
+      return { status: 'rejected', reason: 'server_observed_empty_hotbar_slot_required' };
+    if (this.selectedHotbarSlot === slot && this.lastEquipmentNetworkId === 0 &&
+        Number.isFinite(this.lastEquipmentAt) && this.clock() - this.lastEquipmentAt <= 10000)
+      return { status: 'ok', reason: 'empty_hotbar_slot_already_server_selected', selectedSlot: slot };
+    const pending = { primitive: 'selectHotbarSlot', itemName: null, networkId: 0,
+      slot, requestedAt: this.clock(), playerHotbarAckAt: null, status: 'awaiting_server_confirmation' };
+    this.lastHotbarSelection = null; this.pendingHotbarSelection = pending;
+    try { this.client.queue('player_hotbar', { selected_slot: slot, window_id: 0, select_slot: true }); }
+    catch { this.pendingHotbarSelection = null; return { status: 'rejected', reason: 'hotbar_selection_packet_failed' }; }
+    return { status: 'accepted', reason: 'empty_hotbar_slot_selection_waiting_for_server',
+      selectedSlot: slot, awaitingServerConfirmation: true };
+  }
+  startCraftingTableOpen() {
+    const state = this.craftingTableSetup;
+    if (!state || state.status !== 'running') return this.craftingTableSetupSnapshot();
+    if (this.hasOpenCraftingTable()) {
+      state.status = 'completed'; state.phase = 'verified'; state.verified = true;
+      state.reason = 'crafting_table_placed_and_server_window_open_verified'; state.completedAt = this.clock();
+      return this.craftingTableSetupSnapshot();
+    }
+    const openRequestId = state.requestId + '-open';
+    const opened = this.containerOpenExecutor.start(openRequestId, state.position, 1, true);
+    if (opened.status !== 'accepted') return this.failCraftingTableSetup(opened.reason ?? 'crafting_table_open_rejected');
+    state.openRequestId = openRequestId; state.phase = 'awaiting_open';
+    return this.craftingTableSetupSnapshot();
+  }
+  prepareCraftingTableOpen() {
+    const state = this.craftingTableSetup;
+    const hotbar = this.layerThree?.hotbarItems?.();
+    if (!hotbar?.known || !Number.isFinite(hotbar.observedAt) ||
+        this.clock() - hotbar.observedAt < 0 || this.clock() - hotbar.observedAt > 10000)
+      return this.failCraftingTableSetup('fresh_hotbar_required_after_table_placement');
+    const selected = hotbar.slots.find(item => item?.slot === this.selectedHotbarSlot);
+    const selectionFresh = Number.isFinite(this.lastEquipmentAt) && this.clock() >= this.lastEquipmentAt &&
+      this.clock() - this.lastEquipmentAt <= 10000;
+    if (selected && selectionFresh && this.lastEquipmentSlot === selected.slot &&
+        this.lastEquipmentNetworkId === selected.networkId && selected.count > 0)
+      return this.startCraftingTableOpen();
+    const candidate = hotbar.slots.find(item => item?.count > 0 && typeof item.itemName === 'string') ??
+      hotbar.slots.find(item => item?.empty === true || item?.count === 0) ??
+      Array.from({ length: 9 }, (_, slot) => slot).find(slot =>
+        !hotbar.slots.some(item => item?.slot === slot));
+    if (candidate == null) return this.failCraftingTableSetup('server_observed_hotbar_slot_required_to_open_table');
+    const candidateSlot = typeof candidate === 'number' ? candidate : candidate.slot;
+    const candidateCount = typeof candidate === 'number' ? 0 : candidate.count;
+    const candidateItemName = typeof candidate === 'number' ? '' : candidate.itemName;
+    const candidateNetworkId = typeof candidate === 'number' ? 0 : candidate.networkId;
+    const result = candidateCount > 0
+      ? this.selectHotbarItem(candidateItemName) : this.selectHotbarSlot(candidateSlot);
+    if (result.status === 'ok') return this.startCraftingTableOpen();
+    if (result.status !== 'accepted') return this.failCraftingTableSetup(result.reason ?? 'open_hand_selection_failed');
+    state.expectedOpenHandSlot = candidateSlot;
+    state.expectedOpenHandNetworkId = candidateCount > 0 ? candidateNetworkId : 0;
+    state.phase = 'awaiting_open_hand_selection';
+    return this.craftingTableSetupSnapshot();
+  }
+
+  tickCraftingTableSetup() {
+    const state = this.craftingTableSetup;
+    if (!state || state.status !== 'running') return this.craftingTableSetupSnapshot();
+    if (this.closed || !this.spawned || this.clock() > state.deadline)
+      return this.failCraftingTableSetup(this.closed || !this.spawned ? 'bedrock_world_session_unavailable' : 'crafting_table_setup_timeout');
+    if (state.phase === 'awaiting_hotbar_displacement') {
+      const tx = this.gameplayTransactions.snapshot().last;
+      if (tx?.requestId === state.displacementRequestId && tx.status === 'ok' && tx.postconditionVerified === true) {
+        const inventory = this.inventoryLedger.playerInventory({ maxAgeMs: 10000 });
+        const table = inventory.items.find(item => item.itemName === state.itemName && item.count > 0);
+        const destination = inventory.items.find(item => item.slot === state.hotbarSlot);
+        if (!table || destination?.empty !== true)
+          return this.failCraftingTableSetup('fresh_inventory_did_not_confirm_freed_hotbar_slot');
+        return this.moveCraftingTableToHotbar(inventory, table.slot, state.hotbarSlot, state.requestId + '-move');
+      }
+      if (!this.gameplayTransactions.snapshot().pending && tx?.requestId === state.displacementRequestId && tx.status !== 'ok')
+        return this.failCraftingTableSetup(tx.reason ?? 'hotbar_displacement_not_verified');
+      return this.craftingTableSetupSnapshot();
+    }
+    if (state.phase === 'awaiting_hotbar_transfer') {
+      const tx = this.gameplayTransactions.snapshot().last;
+      if (tx?.requestId === state.transferRequestId && tx.status === 'ok' && tx.postconditionVerified === true)
+        return this.beginCraftingTableSelection();
+      if (!this.gameplayTransactions.snapshot().pending && tx?.requestId === state.transferRequestId && tx.status !== 'ok')
+        return this.failCraftingTableSetup(tx.reason ?? 'crafting_table_hotbar_transfer_not_verified');
+      return this.craftingTableSetupSnapshot();
+    }
+    if (state.phase === 'awaiting_hotbar_selection') {
+      const selection = this.hotbarSelectionSnapshot().last;
+      if (selection?.status === 'verified' && selection.itemName === state.itemName && selection.slot === state.hotbarSlot)
+        state.phase = 'finding_placement_site';
+      else if (['timed_out', 'invalidated'].includes(selection?.status))
+        return this.failCraftingTableSetup(selection.reason ?? 'crafting_table_selection_not_verified');
+      else return this.craftingTableSetupSnapshot();
+    }
+    if (state.phase === 'finding_placement_site') {
+      const site = this.findCraftingTablePlacementSite();
+      if (!site) return this.failCraftingTableSetup('fresh_safe_support_and_air_target_not_found');
+      const placementRequestId = state.requestId + '-place';
+      const placed = this.survivalPlacement.start(
+        placementRequestId, site.support, 1, true, state.itemName
+      );
+      if (placed.status !== 'accepted') return this.failCraftingTableSetup(placed.reason ?? 'crafting_table_placement_rejected');
+      state.position = site.target; state.placementRequestId = placementRequestId; state.phase = 'awaiting_placement';
+      return this.craftingTableSetupSnapshot();
+    }
+    if (state.phase === 'awaiting_placement') {
+      const placement = this.survivalPlacement.snapshot().last;
+      if (placement?.requestId === state.placementRequestId && placement.status === 'ok' &&
+          placement.serverBlockVerified === true && placement.serverInventoryVerified === true &&
+          this.terrain.blockName(this.dimension, state.position.x, state.position.y, state.position.z) === state.itemName) {
+        return this.prepareCraftingTableOpen();
+      } else if (placement?.requestId === state.placementRequestId && placement.status !== 'ok' &&
+          !this.survivalPlacement.snapshot().pending)
+        return this.failCraftingTableSetup(placement.reason ?? 'crafting_table_placement_not_verified');
+      return this.craftingTableSetupSnapshot();
+    }
+    if (state.phase === 'awaiting_open_hand_selection') {
+      const selection = this.hotbarSelectionSnapshot().last;
+      if (selection?.status === 'verified' && selection.slot === state.expectedOpenHandSlot &&
+          selection.networkId === state.expectedOpenHandNetworkId &&
+          this.lastEquipmentNetworkId === state.expectedOpenHandNetworkId)
+        return this.startCraftingTableOpen();
+      if (['timed_out', 'invalidated'].includes(selection?.status))
+        return this.failCraftingTableSetup(selection.reason ?? 'server_open_hand_selection_not_verified');
+      return this.craftingTableSetupSnapshot();
+    }
+    if (state.phase === 'awaiting_open') {
+      const opened = this.containerOpenExecutor.snapshot().last;
+      if (this.hasOpenCraftingTable() && opened?.requestId === state.openRequestId &&
+          opened.status === 'ok' && opened.serverOpenVerified === true) {
+        state.status = 'completed'; state.phase = 'verified'; state.verified = true;
+        state.reason = 'crafting_table_placed_and_server_window_open_verified';
+        state.completedAt = this.clock(); return this.craftingTableSetupSnapshot();
+      }
+      if (opened?.requestId === state.openRequestId && opened.status !== 'ok' &&
+          !this.containerOpenExecutor.snapshot().pending)
+        return this.failCraftingTableSetup(opened.reason ?? 'crafting_table_open_not_verified');
+    }
+    return this.craftingTableSetupSnapshot();
+  }
+  failCraftingTableSetup(reason) {
+    if (!this.craftingTableSetup) return { status: 'blocked', reason };
+    const state = this.craftingTableSetup;
+    // A timeout or failed phase must release only transactions owned by this
+    // table-setup workflow, even when the phase has already become terminal.
+    const pendingTransferId = this.gameplayTransactions?.snapshot?.()?.pending?.requestId;
+    if (pendingTransferId && [state.transferRequestId, state.displacementRequestId].includes(pendingTransferId))
+      this.gameplayTransactions.cancel(reason ?? 'crafting_table_setup_failed');
+    const placementRequestId = this.survivalPlacement?.snapshot?.()?.pending?.requestId;
+    if (placementRequestId && placementRequestId === state.placementRequestId)
+      this.survivalPlacement?.cancel?.(reason ?? 'crafting_table_setup_failed');
+    const openRequestId = this.containerOpenExecutor?.snapshot?.()?.pending?.requestId;
+    if (openRequestId && openRequestId === state.openRequestId)
+      this.containerOpenExecutor?.cancel?.(reason ?? 'crafting_table_setup_failed');
+    state.status = 'blocked'; state.phase = 'blocked';
+    state.reason = String(reason || 'crafting_table_setup_failed').slice(0, 120);
+    state.completedAt = this.clock();
+    return this.craftingTableSetupSnapshot();
+  }
+  cancelCraftingTableSetup(reason = 'cancelled') {
+    if (!this.craftingTableSetup || this.craftingTableSetup.status !== 'running') return false;
+    this.failCraftingTableSetup(reason);
+    return true;
+  }
+
+  hasOpenCraftingTable() {
+    if (!this.spawned || this.closed || !Number.isInteger(this.dimension) ||
+        !this.containerSessions || !this.terrain || !finitePosition(this.position)) return false;
+    return this.containerSessions.snapshot().open.some(entry => {
+      if (entry?.type !== 1 || entry.dimension !== this.dimension || !entry.position ||
+          Math.hypot(this.position.x - (entry.position.x + 0.5),
+            this.position.y - (entry.position.y + 0.5),
+            this.position.z - (entry.position.z + 0.5)) > 4.75) return false;
+      const age = this.terrain.observationAge?.(this.dimension,
+        entry.position.x, entry.position.y, entry.position.z);
+      return Number.isFinite(age) && age >= 0 && age <= 10000 &&
+        this.terrain.blockName(this.dimension, entry.position.x,
+          entry.position.y, entry.position.z) === 'minecraft:crafting_table';
+    });
+  }
   startCraftRecipe(raw, args) {
     if (this.closed || !this.spawned) return { status: 'rejected', reason: 'bedrock_world_not_ready' };
     if (this.itemStackNetManager !== true)
@@ -2294,7 +2876,9 @@ class BedrockGameplayBridge {
     const timesCrafted = args.timesCrafted ?? 1;
     const recipeId = typeof args.recipeId === 'string' ? args.recipeId : undefined;
     const inventory = this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
-    const plan = this.recipeCatalog?.resolve(resultItem, inventory, { recipeId, timesCrafted });
+    const plan = this.recipeCatalog?.resolve(resultItem, inventory, {
+      recipeId, timesCrafted, craftingTableOpen: this.hasOpenCraftingTable()
+    });
     if (plan?.status !== 'ready')
       return { status: plan?.status === 'blocked' ? 'blocked' : 'rejected',
         reason: plan?.reason ?? 'bedrock_recipe_catalog_unavailable',
@@ -2304,10 +2888,12 @@ class BedrockGameplayBridge {
       timesCrafted: plan.timesCrafted, outputExpected: plan.outputExpected,
       outputBefore: plan.outputBefore, ingredientBefore: plan.ingredientBefore,
       inventoryRevision: plan.inventoryRevision, inventoryGeneration: plan.inventoryGeneration,
-      acknowledged: false, startedAt: this.clock(), timer: null
+      acknowledged: false, acknowledgedAt: null, postconditionVerifiedAt: null,
+      startedAt: this.clock(), timer: null
     };
     this.pendingCraft = pending;
     this.lastCraft = {
+      requestId: pending.requestId,
       status: 'awaiting_server_confirmation', reason: 'craft_recipe_request_sent',
       recipeId: pending.recipe.id, resultItem, timesCrafted: pending.timesCrafted,
       outputExpected: pending.outputExpected, serverAcknowledged: false, inventoryVerified: false
@@ -2323,6 +2909,7 @@ class BedrockGameplayBridge {
     }], { timeoutMs: 5000 }).then(() => {
       if (this.pendingCraft !== pending) return;
       pending.acknowledged = true;
+      pending.acknowledgedAt = this.clock();
       this.lastCraft = { ...this.lastCraft, serverAcknowledged: true };
       this.checkPendingCraft();
     }).catch(error => {
@@ -2344,8 +2931,7 @@ class BedrockGameplayBridge {
     const inventory = this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 });
     if (!inventory || inventory.known !== true || inventory.fresh !== true ||
         inventory.fullSnapshotFresh !== true || inventory.generation !== pending.inventoryGeneration ||
-        !Number.isInteger(inventory.revision) || inventory.revision <= pending.inventoryRevision ||
-        !Number.isFinite(inventory.observedAt) || inventory.observedAt <= pending.startedAt) return false;
+        !Number.isInteger(inventory.revision) || inventory.revision <= pending.inventoryRevision) return false;
     const outputAfter = sumItem(inventory, pending.resultItem);
     const outputVerified = outputAfter >= pending.outputBefore + pending.outputExpected;
     const ingredientsVerified = pending.recipe.ingredients.every(item =>
@@ -2353,6 +2939,7 @@ class BedrockGameplayBridge {
         item.count * pending.timesCrafted);
     if (!outputVerified || !ingredientsVerified) return false;
     pending.inventoryVerified = true;
+    pending.postconditionVerifiedAt = this.clock();
     if (pending.acknowledged) {
       this.finishCraft('ok', 'craft_response_and_inventory_verified', inventory);
       return true;
@@ -2365,18 +2952,32 @@ class BedrockGameplayBridge {
     if (!pending) return false;
     this.pendingCraft = null;
     if (pending.timer) clearTimeout(pending.timer);
+    const completedAt = this.clock();
     const detail = {
+      requestId: pending.requestId,
       status, reason, recipeId: pending.recipe.id, resultItem: pending.resultItem,
       timesCrafted: pending.timesCrafted, outputExpected: pending.outputExpected,
       serverAcknowledged: pending.acknowledged === true,
       inventoryVerified: status === 'ok',
       inventoryRevision: inventory?.revision ?? null,
-      completedAt: this.clock()
+      inputReceivedAt: pending.startedAt,
+      serverAckAt: pending.acknowledgedAt,
+      postconditionVerifiedAt: status === 'ok' ? pending.postconditionVerifiedAt ?? completedAt : null,
+      completedAt
     };
     this.lastCraft = detail;
+    const actionTiming = pending.requestId ? this.actionTimeManager.complete(pending.requestId, {
+      status, serverConfirmed: status === 'ok', serverAckAt: pending.acknowledgedAt ?? undefined,
+      completedAt: detail.completedAt
+    }) : null;
     if (this.lastReceipt?.requestId === pending.requestId) {
       const receipt = { ...this.lastReceipt, status, reason, crafting: detail,
-        awaitingServerConfirmation: false };
+        diagnostics: { ...(this.lastReceipt.diagnostics ?? {}),
+          serverAckAt: detail.serverAckAt,
+          postconditionVerifiedAt: detail.postconditionVerifiedAt,
+          serverConfirmed: status === 'ok', serverAcknowledged: pending.acknowledged === true,
+          postconditionVerified: status === 'ok' },
+        awaitingServerConfirmation: false, ...(actionTiming ? { actionTiming } : {}) };
       this.lastReceipt = receipt;
       if (this.receiptPath) {
         try { atomicJson(this.receiptPath, receipt); } catch {}
@@ -2390,21 +2991,29 @@ class BedrockGameplayBridge {
   }
 
   tickLearning() {
-    // One explicit owner advances the curriculum. Reads of snapshots/manifests
-    // never mutate task state. Keep failures visible without crashing the SDK loop.
-    try {
-      tickBedrockSkillEcosystem(this);
-      this.learningTickStatus = { state: 'healthy', reason: 'runtime_tick_ok' };
-    } catch {
-      this.learningTickStatus = { state: 'error', reason: 'learning_tick_failed' };
-    }
+    // A failure in one scheduler must not starve the other. The ODYSSEY craft
+    // runner has its own request correlation and only advances on server proof.
+    let failed = false;
+    try { tickBedrockSkillEcosystem(this); } catch { failed = true; }
+    try { tickBedrockOdysseyDependencyWorkflow(this); } catch { failed = true; }
+    this.learningTickStatus = failed
+      ? { state: 'error', reason: 'learning_or_odyssey_tick_failed' }
+      : { state: 'healthy', reason: 'runtime_tick_ok' };
   }
   pollManualInput() {
     if (this.closed || !this.manualInputPath || !this.movement) return;
     let state;
     try {
       if (statSync(this.manualInputPath).size > MAX_COMMAND_BYTES) {
+        this.movement.releaseManual?.();
+        if (this.manualActionLeaseToken) {
+          getBedrockSkillCoordinator(this).releaseActionLease(
+            'manual_control', this.manualActionLeaseToken, 'manual_input_too_large');
+          this.manualActionLeaseToken = null;
+        }
+        this.lastManualInputRequestId = null;
         this.manualInputState = { active: false, status: 'rejected', reason: 'manual_input_too_large', expiresAt: null };
+        this.lastManualInputFingerprint = null;
         return;
       }
       state = JSON.parse(readFileSync(this.manualInputPath, 'utf8'));
@@ -2415,12 +3024,21 @@ class BedrockGameplayBridge {
     }
     if (!state || state.version !== 'minepilot.manual-input.v1' ||
         typeof state.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(state.requestId)) {
+      this.movement.releaseManual?.();
+      if (this.manualActionLeaseToken) {
+        getBedrockSkillCoordinator(this).releaseActionLease(
+          'manual_control', this.manualActionLeaseToken, 'invalid_manual_input');
+        this.manualActionLeaseToken = null;
+      }
+      this.lastManualInputRequestId = null;
+      this.lastManualInputFingerprint = null;
       this.manualInputState = { active: false, status: 'rejected', reason: 'invalid_manual_input', expiresAt: null };
       return;
     }
     const requestId = state.requestId;
     if (state.active !== true) {
-      if (requestId !== this.lastManualInputRequestId) {
+      if (requestId !== this.lastManualInputRequestId || this.manualInputState.active ||
+          this.manualActionLeaseToken) {
         this.movement.releaseManual?.();
         if (this.manualActionLeaseToken) {
           getBedrockSkillCoordinator(this).releaseActionLease(
@@ -2428,13 +3046,15 @@ class BedrockGameplayBridge {
           this.manualActionLeaseToken = null;
         }
         this.lastManualInputRequestId = requestId;
+        this.lastManualInputFingerprint = null;
         this.manualInputState = { active: false, status: 'idle', reason: 'manual_control_released', expiresAt: null };
       }
       return;
     }
     const expiresAt = state.expiresAt;
     if (!Number.isFinite(expiresAt) || expiresAt <= this.clock()) {
-      if (requestId !== this.lastManualInputRequestId || this.manualInputState.active) {
+      if (requestId !== this.lastManualInputRequestId || this.manualInputState.active ||
+          this.manualActionLeaseToken) {
         this.movement.releaseManual?.();
         if (this.manualActionLeaseToken) {
           getBedrockSkillCoordinator(this).releaseActionLease(
@@ -2442,15 +3062,68 @@ class BedrockGameplayBridge {
           this.manualActionLeaseToken = null;
         }
         this.lastManualInputRequestId = requestId;
+        this.lastManualInputFingerprint = null;
         this.manualInputState = { active: false, status: 'expired', reason: 'manual_input_expired', expiresAt: null };
       }
       return;
     }
-    const samePendingInput = requestId === this.lastManualInputRequestId &&
+
+    const fingerprint = JSON.stringify({
+      mode: state.mode, ticks: state.ticks, motionX: state.motionX, motionY: state.motionY,
+      jump: state.jump === true, sprint: state.sprint === true, sneak: state.sneak === true
+    });
+    const sameRequest = requestId === this.lastManualInputRequestId;
+    const sameInput = fingerprint === this.lastManualInputFingerprint;
+
+    // The mailbox is a held-state channel. Repeated reads of an unchanged,
+    // accepted request are keepalives, not new gameplay actions. Renew both
+    // the physics hold and its shared action lease without replaying movement.
+    if (sameRequest && sameInput && this.manualInputState.status === 'accepted') {
+      let refreshed = null;
+      const expectsActiveHold = Math.hypot(Number(state.motionX) || 0, Number(state.motionY) || 0) > 0.01 ||
+        state.jump === true || state.sprint === true || state.sneak === true ||
+        ['forward', 'backward', 'strafe_left', 'strafe_right'].includes(state.mode);
+      if (typeof this.movement.refreshManualHold === 'function') {
+        refreshed = this.movement.refreshManualHold(this, { requireActive: expectsActiveHold });
+      } else if (this.manualActionLeaseToken) {
+        refreshed = getBedrockSkillCoordinator(this).heartbeatActionLease(
+          'manual_control', this.manualActionLeaseToken, 1500);
+      }
+      if (refreshed?.status === 'rejected' || refreshed?.status === 'expired') {
+        this.movement.releaseManual?.();
+        if (this.manualActionLeaseToken) {
+          getBedrockSkillCoordinator(this).releaseActionLease(
+            'manual_control', this.manualActionLeaseToken, 'manual_keepalive_failed');
+          this.manualActionLeaseToken = null;
+        }
+        this.manualInputState = { active: true, status: 'waiting',
+          reason: refreshed.reason ?? 'manual_keepalive_failed', expiresAt };
+        return;
+      }
+      this.manualInputState = { ...this.manualInputState, active: true,
+        status: 'accepted', reason: 'manual_hold_refreshed', expiresAt };
+      return;
+    }
+
+    const samePendingInput = sameRequest && sameInput &&
       this.manualInputState.status === 'waiting';
-    if (requestId === this.lastManualInputRequestId && !samePendingInput) return;
+    if (sameRequest && !sameInput && this.manualInputState.status !== 'waiting') {
+      this.manualInputState = { active: false, status: 'rejected',
+        reason: 'manual_input_request_id_reused', expiresAt: null };
+      this.movement.releaseManual?.();
+      if (this.manualActionLeaseToken) {
+        getBedrockSkillCoordinator(this).releaseActionLease(
+          'manual_control', this.manualActionLeaseToken, 'manual_input_request_id_reused');
+        this.manualActionLeaseToken = null;
+      }
+      this.lastManualInputFingerprint = null;
+      return;
+    }
+    if (sameRequest && !samePendingInput && this.manualInputState.status !== 'waiting') return;
     if (samePendingInput && this.movement.capability?.(this) !== 'ready') return;
 
+    const movementStartPosition = finitePosition(this.position) ? { ...this.position } : null;
+    this.actionTimeManager.begin(requestId, 'manual_move');
     const result = this.execute({
       version: 'minepilot.gameplay.v1', requestId, action: 'manual_move', confirmed: true,
       mode: state.mode, ticks: state.ticks,
@@ -2459,7 +3132,21 @@ class BedrockGameplayBridge {
     });
     const waiting = result?.status === 'rejected' &&
       ['movement_unavailable', 'terrain_not_fully_observed', 'physics_data_unavailable'].includes(result.reason);
+    if (result?.status === 'accepted' || result?.status === 'ok') {
+      const dispatchedAt = this.clock();
+      this.actionTimeManager.markDispatched(requestId, dispatchedAt);
+      this.pendingManualMovement = { requestId, dispatchedAt, startPosition: movementStartPosition };
+      const movementSnapshot = this.movement?.snapshot?.() ?? null;
+      if (movementSnapshot && Number.isFinite(movementSnapshot.lastServerAckAt) &&
+          movementSnapshot.lastServerAckAt > dispatchedAt && finitePosition(this.position))
+        this.confirmPendingManualMovement(this.position, movementSnapshot.lastServerAckAt);
+    } else {
+      this.actionTimeManager.complete(requestId, {
+        status: waiting ? 'waiting' : (result?.status ?? 'rejected'), serverConfirmed: false
+      });
+    }
     this.lastManualInputRequestId = requestId;
+    this.lastManualInputFingerprint = fingerprint;
     this.manualInputState = {
       active: true,
       status: waiting ? 'waiting' : (result?.status ?? 'rejected'),
@@ -2471,6 +3158,7 @@ class BedrockGameplayBridge {
   poll() {
     if (this.closed) return;
     this.pollManualInput();
+    this.expirePendingManualMovement();
     if (!this.commandPath || !this.receiptPath) return;
     let data;
     try {
@@ -2489,8 +3177,44 @@ class BedrockGameplayBridge {
     catch { command = null; }
     // agent_start performs its own tick before replacing the current task.
     // All other commands share the normal single 100 ms runtime tick.
-    const result = this.execute(command);
-    this.runtimeExtensions?.recordCommand?.(command, result);
+    const requestId = typeof command?.requestId === 'string' ? command.requestId : '';
+    const inputReceivedAt = this.clock();
+    const timingAction = command?.action === 'odyssey_execute'
+      ? ({ placeBlock: 'place_block', breakBlock: 'break_block', craftRecipe: 'craft_recipe',
+          openContainer: 'open_container', useItem: 'interact_with_block',
+          equipItem: 'equip_item', dropItem: 'drop_item', transferItems: 'inventory_transfer',
+          consumeFood: 'eat_food', attack: 'attack' }[command?.primitive] ?? command?.primitive)
+      : command?.action;
+    if (requestId) this.actionTimeManager.begin(requestId, timingAction);
+    const movementStartPosition = command?.action === 'manual_move' && finitePosition(this.position)
+      ? { ...this.position } : null;
+    let recoveryStart = null;
+    try { recoveryStart = this.runtimeExtensions?.beginAction?.(command, this) ?? null; }
+    catch { this.runtimeExtensions?.recordSystem?.('action_recovery', { reason: 'action_recovery_begin_failed' }); }
+    let result;
+    try {
+      result = recoveryStart && ['blocked','rejected'].includes(recoveryStart.status)
+        ? recoveryStart : this.execute(command);
+    } catch (error) {
+      // A malformed primitive or adapter exception must fail this receipt, not
+      // tear down the recurring IPC/control loop. Delivery remains ambiguous.
+      result = { status: 'failed', reason: 'command_exception',
+        errorName: ['TypeError','RangeError','SyntaxError','AbortError'].includes(error?.name)
+          ? error.name : 'Error' };
+      try { this.runtimeExtensions?.recordSystem?.('action_recovery', { reason: 'command_exception' }); } catch {}
+    }
+    const dispatchedAt = this.clock();
+    if (requestId) this.actionTimeManager.markDispatched(requestId, dispatchedAt);
+    if (command?.action === 'manual_move' && requestId &&
+        (result.status === 'accepted' || result.status === 'ok')) {
+      this.pendingManualMovement = { requestId, dispatchedAt, startPosition: movementStartPosition };
+      const movementSnapshot = this.movement?.snapshot?.() ?? null;
+      if (movementSnapshot && Number.isFinite(movementSnapshot.lastServerAckAt) &&
+          movementSnapshot.lastServerAckAt > dispatchedAt &&
+          finitePosition(this.position)) this.confirmPendingManualMovement(this.position, movementSnapshot.lastServerAckAt);
+    }
+    try { this.runtimeExtensions?.recordCommand?.(command, result); }
+    catch { try { this.runtimeExtensions?.recordSystem?.('action_recovery', { reason: 'command_diagnostic_write_failed' }); } catch {} }
     const completedPlacement = command?.action === 'odyssey_execute' && command?.primitive === 'placeBlock' &&
       this.lastBlockPlacement?.requestId === command?.requestId ? this.lastBlockPlacement : null;
     const receipt = {
@@ -2499,14 +3223,20 @@ class BedrockGameplayBridge {
         ? command.requestId : '',
       status: completedPlacement?.status ?? result.status,
       reason: completedPlacement?.reason ?? result.reason,
-      dispatchAccepted: result.status === 'accepted' || result.status === 'ok',
-      executionStage: result.status === 'rejected' ? 'rejected'
+      ...(requestId ? { diagnostics: {
+        inputReceivedAt, dispatchedAt, serverAckAt: null,
+        postconditionVerifiedAt: null, serverConfirmed: false
+      } } : {}),
+      dispatchAccepted: result.accepted === true || result.status === 'accepted' || result.status === 'ok',
+      executionStage: result.status === 'rejected' || result.status === 'failed' ? 'rejected'
         : result.status === 'preview' ? 'preview_only'
         : result.status === 'blocked' ? 'blocked'
         : command?.action === 'manual_move' ? 'movement_controls_applied'
-        : result.status === 'accepted' ? 'dispatched' : 'completed',
+        : result.status === 'running' || result.status === 'accepted' ? 'dispatched' : 'completed',
       ...(command?.action === 'manual_move' ? {
-        serverConfirmation: 'correction_only_if_prediction_differs'
+        executionStage: result.status === 'rejected' ? 'rejected' : 'dispatched',
+        serverConfirmation: 'awaiting_authoritative_position_change',
+        movementTelemetry: this.movement?.snapshot?.() ?? null
       } : {}),
       ...(completedPlacement ? { blockPlacement: completedPlacement } : {}),
       ...(command?.action === 'odyssey_execute' ? {
@@ -2524,7 +3254,8 @@ class BedrockGameplayBridge {
         verifiedBy: result.verifiedBy, readOnly: true, executed: false
       } : {}),
       ...(command?.action === 'native_skill_start' &&
-          typeof command.skillId === 'string' && command.skillId.startsWith('odyssey_') ? {
+          typeof command.skillId === 'string' && command.skillId.startsWith('odyssey_') &&
+          !(command.execute === true || command.args?.execute === true) ? {
         odysseyPreview: {
           skillId: typeof result.nativeSkillId === 'string' ? result.nativeSkillId : command.skillId,
           status: typeof result.status === 'string' ? result.status : 'blocked',
@@ -2534,7 +3265,31 @@ class BedrockGameplayBridge {
             ? result.remainingGaps.slice(0, 16).filter(item => typeof item === 'string').map(item => item.slice(0, 96))
             : [],
           executable: false,
-          dispatchAllowed: false
+          dispatchAllowed: result.canStart === true
+        }
+      } : {}),
+      ...(command?.action === 'native_skill_start' &&
+          (command.execute === true || command.args?.execute === true) ? {
+        odysseyWorkflow: {
+          status: typeof result.status === 'string' ? result.status : 'failed',
+          verified: result.status === 'completed' && result.verified === true,
+          workflowId: typeof result.workflowId === 'string' ? result.workflowId : null,
+          skillId: typeof result.skillId === 'string' ? result.skillId : command.skillId,
+          resultItem: typeof result.resultItem === 'string' ? result.resultItem : null,
+          stepIndex: Number.isInteger(result.stepIndex) ? result.stepIndex : 0,
+          stepCount: Number.isInteger(result.stepCount) ? result.stepCount : 0,
+          reason: typeof result.reason === 'string' ? result.reason.slice(0, 120) : 'workflow_result_unavailable',
+          executable: result.accepted === true || result.status === 'completed',
+          executor: typeof result.executor === 'string' ? result.executor
+            : typeof result.firstStep?.skillId === 'string' ? result.firstStep.skillId : null,
+          phase: typeof result.phase === 'string' ? result.phase : 'starting',
+          dependenciesCompleted: Number.isInteger(result.dependenciesCompleted) ? result.dependenciesCompleted : 0,
+          dependenciesSkipped: Number.isInteger(result.dependenciesSkipped) ? result.dependenciesSkipped : 0,
+          goalCanComplete: result.goalCanComplete === true,
+          goalBlocker: typeof result.goalBlocker === 'string' ? result.goalBlocker.slice(0, 120) : null,
+          activeStep: result.activeStep && typeof result.activeStep.skillId === 'string'
+            ? { skillId: result.activeStep.skillId, requiredCount: result.activeStep.requiredCount,
+                attempts: result.activeStep.attempts } : null
         }
       } : {})
     };
@@ -2548,11 +3303,35 @@ class BedrockGameplayBridge {
         serverConfirmation: completion.kind === 'container_open' ? 'server_container_open_verified'
           : completion.kind === 'survival_placement' ? 'block_and_inventory_verified'
           : completion.kind === 'consume_food' ? 'inventory_and_hunger_verified'
-            : completion.kind === 'transfer' ? 'source_and_destination_inventory_verified'
-              : completion.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
+            : completion.kind === 'equip_item' ? 'equipment_slots_verified'
+              : completion.kind === 'transfer' ? 'source_and_destination_inventory_verified'
+                : completion.kind === 'drop_item' ? 'drop_inventory_decrement_verified'
+                  : completion.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
+        diagnostics: {
+          ...(receipt.diagnostics ?? {}),
+          serverAckAt: Number.isFinite(completion.serverAckAt) ? completion.serverAckAt : null,
+          postconditionVerifiedAt: Number.isFinite(completion.postconditionVerifiedAt)
+            ? completion.postconditionVerifiedAt
+            : completion.status === 'ok' ? completion.completedAt ?? null : null,
+          serverConfirmed: completion.status === 'ok',
+          serverAcknowledged: completion.serverAcknowledged === true,
+          postconditionVerified: completion.postconditionVerified === true,
+          attempts: Number.isInteger(completion.attempts) ? completion.attempts : null,
+          safeRetries: Number.isInteger(completion.safeRetries) ? completion.safeRetries : 0
+        },
         awaitingServerConfirmation: false,
         gameplayPostcondition: completion
       });
+    }
+    if (requestId) {
+      if (result.status === 'accepted' || result.status === 'running' || result.awaitingServerConfirmation === true) {
+        receipt.actionTiming = this.actionTimeManager.snapshot().pending.find(item => item.requestId === requestId) ??
+          this.actionTimeManager.lastByRequest.get(requestId) ?? null;
+      } else {
+        receipt.actionTiming = this.actionTimeManager.complete(requestId, {
+          status: result.status, serverConfirmed: result.verified === true
+        });
+      }
     }
     this.lastReceipt = receipt;
     try { atomicJson(this.receiptPath, receipt); }
@@ -2560,6 +3339,12 @@ class BedrockGameplayBridge {
   }
   recordGameplayTransactionCompletion(detail) {
     if (!detail || typeof detail.requestId !== 'string') return false;
+    const actionTiming = this.actionTimeManager.complete(detail.requestId, {
+      status: detail.status, serverConfirmed: detail.status === 'ok',
+      serverAckAt: Number.isFinite(detail.serverAckAt) ? detail.serverAckAt : undefined,
+      completedAt: detail.completedAt
+    });
+    try { this.runtimeExtensions?.completeAction?.(detail); } catch {}
     const receipt = this.lastReceipt?.requestId === detail.requestId ? this.lastReceipt : null;
     if (receipt) {
       const updated = {
@@ -2570,10 +3355,25 @@ class BedrockGameplayBridge {
         serverConfirmation: detail.kind === 'container_open' ? 'server_container_open_verified'
           : detail.kind === 'survival_placement' ? 'block_and_inventory_verified'
           : detail.kind === 'consume_food' ? 'inventory_and_hunger_verified'
-            : detail.kind === 'transfer' ? 'source_and_destination_inventory_verified'
-              : detail.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
+            : detail.kind === 'equip_item' ? 'equipment_slots_verified'
+              : detail.kind === 'transfer' ? 'source_and_destination_inventory_verified'
+                : detail.kind === 'drop_item' ? 'drop_inventory_decrement_verified'
+                  : detail.serverAcknowledged ? 'item_stack_response_acknowledged' : 'none',
+        diagnostics: {
+          ...(receipt.diagnostics ?? {}),
+          serverAckAt: Number.isFinite(detail.serverAckAt) ? detail.serverAckAt : null,
+          postconditionVerifiedAt: Number.isFinite(detail.postconditionVerifiedAt)
+            ? detail.postconditionVerifiedAt
+            : detail.status === 'ok' ? detail.completedAt ?? null : null,
+          serverConfirmed: detail.status === 'ok',
+          serverAcknowledged: detail.serverAcknowledged === true,
+          postconditionVerified: detail.postconditionVerified === true,
+          attempts: Number.isInteger(detail.attempts) ? detail.attempts : null,
+          safeRetries: Number.isInteger(detail.safeRetries) ? detail.safeRetries : 0
+        },
         awaitingServerConfirmation: false,
-        gameplayPostcondition: { ...detail }
+        gameplayPostcondition: { ...detail },
+        ...(actionTiming ? { actionTiming } : {})
       };
       this.lastReceipt = updated;
       if (this.receiptPath) {
@@ -2607,6 +3407,10 @@ class BedrockGameplayBridge {
       this.manualActionLeaseToken = null;
     }
     this.cancelPendingBlockPlacement('session_closed');
+    this.cancelCraftingTableSetup('session_closed');
+    cancelBedrockOdysseyDependencyWorkflow(this, 'session_closed');
+    cancelBedrockOdysseyExecution(this, 'session_closed');
+    cancelBedrockOdysseyCraftWorkflow(this, 'session_closed');
     this.cancelPendingCraft('session_closed');
     this.cancelResourceGather('session_closed');
     this.gameplayTransactions?.close?.('session_closed');
@@ -2620,7 +3424,7 @@ class BedrockGameplayBridge {
     if (this.controlWatch) this.clearInterval(this.controlWatch);
     this.watch = null;
     this.controlWatch = null;
-    this.gameplayAgent?.stop('session_closed');
+    this.gameplayAgent?.stop?.('session_closed');
     this.pendingHotbarSelection = null;
     this.stackRequests.close('bedrock_session_closed');
     this.selectedHotbarSlot = null;
@@ -2641,6 +3445,7 @@ class BedrockGameplayBridge {
     this.lifeSenses?.reset();
     this.intelligence?.reset();
     this.navigationRoute=null;
+    this.positionFeedback.reset();
     this.playerNames.clear();
     for (const [event, callback] of this.listeners) this.client.removeListener(event, callback);
     this.listeners = [];

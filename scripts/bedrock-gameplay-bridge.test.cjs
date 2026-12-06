@@ -36,6 +36,31 @@ function initialized(client, bridge) {
   // later tests assert zero unsolicited *gameplay* input packets.
   client.sent.length = 0;
 }
+test('odyssey dropItem dispatches through the shared confirmed inventory transaction executor', () => {
+  const client = new Client();
+  const calls = [];
+  const gameplayTransactions = {
+    startDrop(...args) {
+      calls.push(args);
+      return { status: 'accepted', reason: 'drop_request_queued_waiting_for_server_postcondition',
+        awaitingServerConfirmation: true };
+    },
+    close() {}
+  };
+  const bridge = new BedrockGameplayBridge(client, { gameplayTransactions });
+  const sourceAddress = {
+    window_id: 0, container: { container_id: 'hotbar_and_inventory' }, slot: 4
+  };
+  const result = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'drop-bridge-1',
+    action: 'odyssey_execute', confirmed: true, primitive: 'dropItem',
+    args: { sourceAddress, count: 2 }
+  });
+  assert.equal(result.status, 'accepted');
+  assert.deepEqual(calls, [['drop-bridge-1', sourceAddress, 2, true]]);
+  bridge.stop();
+});
+
 test('manual move commands reach the active controller and release through the same bridge', () => {
   const client = new Client();
   let received = null;
@@ -75,6 +100,164 @@ test('manual move commands reach the active controller and release through the s
   bridge.stop();
 });
 
+test('wood resource gather completes only after block change and authoritative inventory increase', () => {
+  const client = new Client();
+  let now = 1000;
+  let inventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now,
+    items: []
+  };
+  const calls = [];
+  let breakState = { status: 'in_progress', serverChanged: false };
+  const blockBreaker = {
+    start(world, position, confirmed) {
+      calls.push({ world, position, confirmed });
+      return { status: 'accepted' };
+    },
+    snapshot() { return breakState; },
+    observedBlock() {},
+    abort() {}
+  };
+  const terrain = {
+    reset() {},
+    blockName() { return 'minecraft:oak_log'; },
+    kind() { return 'solid'; },
+    blockId() { return 7; }
+  };
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now, terrain, blockBreaker,
+    inventoryLedger: { playerInventory: () => inventory }
+  });
+  bridge.spawned = true;
+  bridge.position = { x: 8.5, y: 64, z: 8.5 };
+  bridge.dimension = 0;
+  bridge.positionUsable = () => true;
+  bridge.movement = { snapshot: () => ({ presenceActive: true, active: false }) };
+  const target = { x: 8, y: 64, z: 8 };
+  const started = bridge.startResourceGather('wood_gathering', target, true);
+  assert.equal(started.status, 'accepted');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].world, bridge);
+  assert.deepEqual(calls[0].position, target);
+
+  breakState = { status: 'observed', serverChanged: true };
+  bridge.observePendingResourceBlock({ position: target });
+  assert.equal(bridge.lastResourceGather.blockChanged, true);
+  assert.equal(bridge.lastResourceGather.inventoryVerified, false);
+
+  now = 1200;
+  inventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 2, generation: 1, observedAt: now,
+    items: [{ itemName: 'minecraft:oak_log', count: 1, empty: false }]
+  };
+  assert.equal(bridge.checkPendingResourceGather(), true);
+  assert.equal(bridge.lastResourceGather.status, 'collected');
+  assert.equal(bridge.lastResourceGather.inventoryVerified, true);
+  assert.deepEqual(bridge.lastResourceGather.inventoryDelta, [
+    { itemName: 'minecraft:oak_log', before: 0, after: 1 }
+  ]);
+  bridge.stop();
+});
+
+test('resource gather timeout and cancellation abort the server-side block-break intent', () => {
+  function fixture() {
+    let now = 1000;
+    let active = false;
+    const aborts = [];
+    const blockBreaker = {
+      start() { active = true; return { status: 'accepted' }; },
+      snapshot() { return { status: active ? 'in_progress' : 'idle', active }; },
+      abort(reason, options) {
+        aborts.push({ reason, options });
+        active = false;
+        return true;
+      }
+    };
+    const terrain = {
+      reset() {},
+      blockName() { return 'minecraft:oak_log'; },
+      kind() { return 'solid'; },
+      blockId() { return 7; }
+    };
+    const inventory = {
+      known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+      unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now, items: []
+    };
+    const bridge = new BedrockGameplayBridge(new Client(), {
+      clock: () => now, terrain, blockBreaker,
+      inventoryLedger: { playerInventory: () => inventory }
+    });
+    bridge.spawned = true;
+    bridge.position = { x: 8.5, y: 64, z: 8.5 };
+    bridge.dimension = 0;
+    bridge.positionUsable = () => true;
+    bridge.movement = { snapshot: () => ({ presenceActive: true, active: false }) };
+    const started = bridge.startResourceGather('wood_gathering', { x: 8, y: 64, z: 8 }, true);
+    assert.equal(started.status, 'accepted');
+    return { bridge, aborts, isBreakerActive: () => active };
+  }
+
+  const timedOut = fixture();
+  assert.equal(timedOut.bridge.finishResourceGather('incomplete', 'server_block_change_not_observed'), true);
+  assert.deepEqual(timedOut.aborts, [{ reason: 'server_block_change_not_observed', options: undefined }]);
+  assert.equal(timedOut.isBreakerActive(), false);
+  assert.equal(timedOut.bridge.lastResourceGather.status, 'incomplete');
+
+  const cancelled = fixture();
+  assert.equal(cancelled.bridge.cancelResourceGather('user_stop'), true);
+  assert.deepEqual(cancelled.aborts, [{ reason: 'user_stop', options: undefined }]);
+  assert.equal(cancelled.isBreakerActive(), false);
+  assert.equal(cancelled.bridge.lastResourceGather.status, 'stopped');
+});
+
+test('bridge installs its bounded block-break executor into the movement tick controller', () => {
+  const client = new Client();
+  let installed = null;
+  const movement = {
+    setBlockExecutor(executor) { installed = executor; },
+    stop() {}, stopPresence() {}, snapshot() { return {}; }
+  };
+  const bridge = new BedrockGameplayBridge(client, { movement, terrain: { reset() {} } });
+  assert.ok(bridge.blockBreaker);
+  assert.equal(installed, bridge.blockBreaker);
+  assert.equal(typeof installed.start, 'function');
+  bridge.stop();
+});
+
+test('nearby resource discovery separates fresh wood logs from fresh stone blocks within reach', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client).start();
+  initialized(client, bridge);
+  bridge.terrain = {
+    reset() {},
+    blockObservation(dimension, x, y, z, maxAgeMs) {
+      assert.equal(dimension, 0);
+      assert.equal(maxAgeMs, 5000);
+      if (x === 7 && y === 64 && z === 10)
+        return { fresh: true, name: 'minecraft:stripped_mangrove_log' };
+      if (x === 9 && y === 64 && z === 10)
+        return { fresh: true, name: 'minecraft:pale_oak_log' };
+      if (x === 8 && y === 64 && z === 10)
+        return { fresh: false, name: 'minecraft:birch_log' };
+      return { fresh: true, name: 'minecraft:stone' };
+    }
+  };
+  assert.deepEqual(bridge.findNearbyResourceTarget('wood'), { x: 7, y: 64, z: 10 });
+  assert.deepEqual(bridge.findNearbyResourceTarget('wood', { blockName: 'minecraft:pale_oak_log' }),
+    { x: 9, y: 64, z: 10 });
+  assert.deepEqual(bridge.findNearbyResourceTarget('wood', { blockName: 'minecraft:stripped_mangrove_log' }),
+    { x: 7, y: 64, z: 10 });
+  assert.deepEqual(bridge.resourceDropCandidates('wood', 'minecraft:pale_oak_log'), ['minecraft:pale_oak_log']);
+  assert.deepEqual(bridge.resourceDropCandidates('wood', 'minecraft:stripped_mangrove_log'),
+    ['minecraft:stripped_mangrove_log']);
+  assert.deepEqual(bridge.findNearbyResourceTarget('stone'), { x: 8, y: 63, z: 10 });
+  bridge.position = null;
+  assert.equal(bridge.findNearbyResourceTarget('wood'), null);
+  bridge.stop();
+});
+
 test('ODYSSEY native skill requests return a Bedrock compatibility preview without dispatching gameplay', () => {
   const client = new Client();
   const bridge = new BedrockGameplayBridge(client).start();
@@ -94,6 +277,37 @@ test('ODYSSEY native skill requests return a Bedrock compatibility preview witho
   bridge.stop();
 });
 
+test('ODYSSEY execution dispatcher waits for server equipment confirmation before completing an equip skill', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client, { clock: () => 10000 }).start();
+  initialized(client, bridge);
+  bridge.layerThree = {
+    reset() {}, snapshot: () => ({}),
+    hotbarItems: () => ({ known: true, observedAt: 10000, slots: [
+      { slot: 3, itemName: 'minecraft:iron_axe', count: 1, networkId: 42 }
+    ] })
+  };
+  const result = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'odyssey-equip-axe',
+    action: 'native_skill_start', skillId: 'odyssey_equip_axe_or_craft_one',
+    confirmed: true, execute: true, args: {}
+  });
+  assert.equal(result.status, 'accepted');
+  assert.equal(result.accepted, true);
+  assert.equal(result.awaitingServerConfirmation, true);
+  assert.equal(bridge.snapshot().odysseyWorkflow.status, 'running');
+  client.emit('mob_equipment', {
+    runtime_entity_id: 123n, selected_slot: 3, slot: 3, item: { network_id: 42, count: 1 }
+  });
+  bridge.tickLearning();
+  const completedWorkflow = bridge.snapshot().odysseyWorkflow;
+  assert.equal(completedWorkflow.status, 'completed', JSON.stringify({ workflow: completedWorkflow,
+    hotbar: bridge.hotbarSelectionSnapshot(), selectedSlot: bridge.selectedHotbarSlot,
+    equipmentNetworkId: bridge.lastEquipmentNetworkId }));
+  assert.equal(bridge.snapshot().odysseyWorkflow.verified, true);
+  bridge.stop();
+});
+
 test('Bedrock gameplay bridge routes confirmed food and container transaction primitives to the verifier', () => {
   const client = new Client();
   const calls = [];
@@ -105,6 +319,10 @@ test('Bedrock gameplay bridge routes confirmed food and container transaction pr
     startConsumeFood(...args) {
       calls.push({ kind: 'consume', args });
       return { status: 'accepted', reason: 'consume_queued', requestId: args[0] };
+    },
+    startEquip(...args) {
+      calls.push({ kind: 'equip', args });
+      return { status: 'accepted', reason: 'equip_queued', requestId: args[0] };
     },
     observeInventory() { return false; },
     observeVitals() { return false; },
@@ -124,9 +342,18 @@ test('Bedrock gameplay bridge routes confirmed food and container transaction pr
     primitive: 'consumeFood', confirmed: true,
     args: { sourceAddress: { window_id: 0, container: { container_id: 'hotbar_and_inventory' }, slot: 0 } }
   });
+  const equip = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'equip-armor', action: 'odyssey_execute',
+    primitive: 'equipItem', confirmed: true,
+    args: {
+      sourceAddress: { window_id: 0, container: { container_id: 'hotbar_and_inventory' }, slot: 10 },
+      destinationAddress: { window_id: 0, container: { container_id: 'armor' }, slot: 0 }
+    }
+  });
   assert.equal(transfer.status, 'accepted');
   assert.equal(eat.status, 'accepted');
-  assert.equal(calls.length, 2);
+  assert.equal(equip.status, 'accepted');
+  assert.equal(calls.length, 3);
   assert.equal(calls[0].kind, 'transfer');
   assert.equal(calls[0].args[0], 'container-transfer');
   assert.deepEqual(calls[0].args[2], {
@@ -137,12 +364,15 @@ test('Bedrock gameplay bridge routes confirmed food and container transaction pr
   assert.equal(calls[1].kind, 'consume');
   assert.equal(calls[1].args[0], 'consume-food');
   assert.equal(calls[1].args[2], true);
+  assert.equal(calls[2].kind, 'equip');
+  assert.equal(calls[2].args[0], 'equip-armor');
+  assert.equal(calls[2].args[3], true);
   const unconfirmed = bridge.execute({
     version: 'minepilot.gameplay.v1', requestId: 'no-confirm', action: 'odyssey_execute',
     primitive: 'consumeFood', confirmed: false, args: {}
   });
   assert.equal(unconfirmed.reason, 'confirmation_required');
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   bridge.stop();
 });
 
@@ -275,12 +505,20 @@ test('Android gameplay inbox carries joystick commands through controller execut
   assert.equal(manual.status, 'accepted');
   assert.equal(manual.requestId, 'cmd-manual');
   assert.equal(manual.dispatchAccepted, true);
-  assert.equal(manual.executionStage, 'movement_controls_applied');
-  assert.equal(manual.serverConfirmation, 'correction_only_if_prediction_differs');
+  assert.equal(manual.executionStage, 'dispatched');
+  assert.equal(manual.serverConfirmation, 'awaiting_authoritative_position_change');
+  assert.ok(manual.movementTelemetry);
   assert.deepEqual(manualInputs[0], {
     mode: 'vector', ticks: 8, vector: { x: 0.4, y: 0.7 },
     jump: true, sprint: true, sneak: false
   });
+  assert.equal(bridge.confirmPendingManualMovement(
+    { x: origin.x + 0.5, y: origin.y, z: origin.z }, Date.now() + 10), true);
+  const confirmed = JSON.parse(readFileSync(receiptPath, 'utf8'));
+  assert.equal(confirmed.status, 'ok');
+  assert.equal(confirmed.executionStage, 'server_confirmed');
+  assert.equal(confirmed.serverConfirmation, 'authoritative_position_changed');
+  assert.equal(confirmed.actionTiming.serverConfirmed, true);
   const manualStop = cmd('cmd-manual-stop', 'manual_stop');
   assert.equal(manualStop.status, 'ok');
   assert.equal(releases, 1);
@@ -526,13 +764,12 @@ test('manual immediate respawn bypasses retry delay but preserves the server han
 
   const early = bridge.execute({ version: 'minepilot.gameplay.v1',
     requestId: 'manual-respawn-early', action: 'immediate_respawn' });
-  assert.deepEqual(early, { status: 'rejected', reason: 'server_respawn_position_unavailable' });
+  assert.deepEqual(early, { status: 'accepted',
+    reason: 'immediate_respawn_waiting_for_server_state', awaitingServerConfirmation: true });
   assert.equal(client.sent.length, 0);
 
+  // The pending request is dispatched automatically when server state arrives.
   client.emit('respawn', { runtime_entity_id: 123n, state: 0, position: origin });
-  const requested = bridge.execute({ version: 'minepilot.gameplay.v1',
-    requestId: 'manual-respawn-now', action: 'immediate_respawn' });
-  assert.deepEqual(requested, { status: 'ok', reason: 'immediate_respawn_requested' });
   assert.deepEqual(client.sent.map(packet => packet.packet), ['respawn']);
   assert.equal(client.sent[0].value.state, 2);
 
@@ -540,6 +777,35 @@ test('manual immediate respawn bypasses retry delay but preserves the server han
   client.emit('respawn', { runtime_entity_id: 123n, state: 1, position: origin });
   assert.deepEqual(client.sent.map(packet => packet.packet), ['respawn', 'player_action']);
   assert.equal(client.sent[1].value.action, 'respawn');
+  bridge.stop();
+});
+
+test('respawn recovery preserves server spawn packets that arrive before zero-health attributes', () => {
+  let now = 1000;
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client, { clock: () => now }).start();
+  initialized(client, bridge);
+
+  // Exercise the alternate event order: spawn-state packets first, then health=0.
+  client.emit('respawn', { runtime_entity_id: 123n, state: 0, position: origin });
+  client.emit('respawn', { runtime_entity_id: 123n, state: 1,
+    position: { x: 14.5, y: 70, z: 9.5 } });
+  assert.deepEqual(client.sent.map(packet => packet.packet), ['respawn']);
+  client.emit('update_attributes', { runtime_entity_id: 123n,
+    attributes: [{ name: 'minecraft:health', current: 0 }] });
+
+  const recovery = bridge.snapshot().respawnRecovery;
+  assert.equal(recovery.state, 'client_ready_sent');
+  assert.equal(recovery.serverState, 1);
+  assert.deepEqual(recovery.position, { x: 14.5, y: 70, z: 9.5 });
+
+  now += 4000;
+  assert.equal(bridge.tickRespawnRecovery(), true);
+  assert.deepEqual(client.sent.map(packet => packet.packet), ['respawn', 'player_action']);
+  client.emit('update_attributes', { runtime_entity_id: 123n,
+    attributes: [{ name: 'minecraft:health', current: 20 }] });
+  assert.equal(bridge.snapshot().respawnRecovery.state, 'alive');
+  assert.equal(bridge.snapshot().respawnRecovery.recovered, 1);
   bridge.stop();
 });
 
@@ -943,6 +1209,26 @@ test('tool equip fails closed without fresh hotbar inventory or a matching tool'
   bridge.stop();
 });
 
+
+test('player_hotbar slot changes invalidate a previously verified equipment receipt', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client, { clock: () => 10000 }).start();
+  initialized(client, bridge);
+  bridge.selectedHotbarSlot = 2;
+  bridge.lastHotbarSelection = {
+    status: 'verified', itemName: 'minecraft:iron_pickaxe',
+    networkId: 7, slot: 2, verifiedAt: 9000
+  };
+
+  client.emit('player_hotbar', {
+    window_id: 0, select_slot: true, selected_slot: 3
+  });
+
+  assert.equal(bridge.selectedHotbarSlot, 3);
+  assert.equal(bridge.hotbarSelectionSnapshot().last.status, 'invalidated');
+  assert.equal(bridge.hotbarSelectionSnapshot().last.reason, 'server_hotbar_slot_changed');
+  bridge.stop();
+});
 
 test('unconfirmed hotbar selection times out and can be retried without claiming success', () => {
   let now = 1000;
@@ -1361,7 +1647,7 @@ test('Bedrock crafting completes when the server confirms output through slot de
   await Promise.resolve();
   now = 1010;
   currentInventory = {
-    ...currentInventory, revision: 11, observedAt: now,
+    ...currentInventory, revision: 11, observedAt: 1000,
     items: [
       { slot: 0, itemName: 'minecraft:oak_log', count: 0, empty: true },
       { slot: 1, itemName: 'minecraft:oak_planks', count: 4, empty: false }
@@ -1555,8 +1841,11 @@ test('manual input mailbox persists held intent until terrain is ready and clear
   let attempts = 0;
   let releases = 0;
   let applied = null;
+  let refreshes = 0;
+  let refreshResult = { status: 'accepted' };
   const movement = {
     capability: () => ready ? 'ready' : 'unavailable',
+    refreshManualHold() { refreshes++; return refreshResult; },
     releaseManual() { releases++; }
   };
   const bridge = new BedrockGameplayBridge(new Client(), {
@@ -1601,6 +1890,16 @@ test('manual input mailbox persists held intent until terrain is ready and clear
     assert.equal(bridge.snapshot().manualInput.status, 'accepted');
     bridge.pollManualInput();
     assert.equal(attempts, 2, 'an accepted state is not replayed continuously');
+    assert.equal(refreshes, 1, 'an unchanged held state refreshes the hold without replaying movement');
+    refreshResult = { status: 'expired', reason: 'manual_hold_not_active' };
+    bridge.pollManualInput();
+    assert.equal(bridge.snapshot().manualInput.status, 'waiting',
+      'a lost hold returns to waiting so the still-held input can be safely re-applied');
+    refreshResult = { status: 'accepted' };
+    bridge.pollManualInput();
+    assert.equal(attempts, 3, 'a lost hold is re-dispatched once after readiness is rechecked');
+    assert.equal(bridge.snapshot().manualInput.status, 'accepted');
+    assert.equal(releases, 1, 'expired hold is released before the same held intent is retried');
 
     writeState({
       version: 'minepilot.manual-input.v1',
@@ -1608,7 +1907,7 @@ test('manual input mailbox persists held intent until terrain is ready and clear
       active: false
     });
     bridge.pollManualInput();
-    assert.equal(releases, 1);
+    assert.equal(releases, 2, 'explicit release also clears the retried manual hold');
     assert.equal(bridge.snapshot().manualInput.reason, 'manual_control_released');
 
     writeState({
@@ -1623,7 +1922,7 @@ test('manual input mailbox persists held intent until terrain is ready and clear
     });
     now = 4000;
     bridge.pollManualInput();
-    assert.equal(releases, 2, 'expired held input actively releases the movement controller');
+    assert.equal(releases, 3, 'expired held input actively releases the movement controller');
     assert.equal(bridge.snapshot().manualInput.status, 'expired');
   } finally {
     bridge.stop();
@@ -1856,4 +2155,436 @@ test('stone gathering verifies the fresh item in the currently selected hotbar s
   assert.equal(started.status, 'accepted');
   assert.equal(breakCalls, 1);
   bridge.stop();
+});
+
+
+test('crafting-table session is trusted only for a fresh nearby server-open table block', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client).start();
+  initialized(client, bridge);
+  let age = 100;
+  bridge.terrain = {
+    reset() {},
+    observationAge(dimension, x, y, z) {
+      assert.equal(dimension, 0);
+      assert.deepEqual({ x, y, z }, { x: 9, y: 64, z: 10 });
+      return age;
+    },
+    blockName() { return 'minecraft:crafting_table'; }
+  };
+  const table = { x: 9, y: 64, z: 10 };
+  client.emit('container_open', {
+    window_id: 4, window_type: 1, position: table, target_entity_id: 0n
+  });
+  assert.equal(bridge.hasOpenCraftingTable(), true);
+  age = 10001;
+  assert.equal(bridge.hasOpenCraftingTable(), false, 'stale table terrain must not unlock 3x3 crafting');
+  age = 100;
+  client.emit('container_close', { window_id: 4, window_type: 1, server_initiated_close: true });
+  assert.equal(bridge.hasOpenCraftingTable(), false, 'closed server window must not unlock 3x3 crafting');
+  bridge.stop();
+});
+
+
+test('crafting-table setup moves table to hotbar, selects it, places it and opens a server-confirmed table window', () => {
+  const client = new Client();
+  let now = 10000;
+  let placed = false;
+  let inventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now,
+    windowId: 'inventory', container: { container_id: 'hotbar_and_inventory' }, slotCount: 36,
+    items: [
+      { slot: 4, itemName: null, count: 0, empty: true },
+      { slot: 12, itemName: 'minecraft:crafting_table', count: 1, empty: false }
+    ]
+  };
+  let hotbar = { known: true, observedAt: now, slots: [
+    { slot: 4, itemName: null, count: 0, empty: true, networkId: 0 }
+  ] };
+  let transaction = { pending: null, last: { status: 'idle' } };
+  let placement = { pending: null, last: { status: 'idle' } };
+  let open = { pending: null, last: { status: 'idle' } };
+  let transferArgs = null;
+  const gameplayTransactions = {
+    startTransfer(...args) {
+      transferArgs = args;
+      transaction = { pending: { requestId: args[0] }, last: { status: 'awaiting_server_confirmation', requestId: args[0] } };
+      return { status: 'accepted', reason: 'transfer_queued' };
+    },
+    snapshot() { return transaction; },
+    cancel() {}, close() {}
+  };
+  const survivalPlacement = {
+    start(requestId, support, face, confirmed) {
+      assert.equal(face, 1); assert.equal(confirmed, true);
+      placement = { pending: { requestId, support }, last: { status: 'awaiting_server_confirmation', requestId } };
+      return { status: 'accepted' };
+    },
+    snapshot() { return placement; },
+    cancel() {}, close() {}
+  };
+  const containerOpenExecutor = {
+    start(requestId, position, face, confirmed) {
+      assert.deepEqual(position, { x: 1, y: 64, z: 0 });
+      assert.equal(face, 1); assert.equal(confirmed, true);
+      open = { pending: { requestId }, last: { status: 'awaiting_server_confirmation', requestId } };
+      return { status: 'accepted' };
+    },
+    observeOpen(packet) {
+      open = { pending: null, last: { status: 'ok', requestId: open.pending.requestId,
+        serverOpenVerified: true } };
+    },
+    snapshot() { return open; },
+    cancel() {}, close() {}
+  };
+  const terrain = {
+    reset() {},
+    snapshot() { return {}; },
+    levelChunk() {},
+    blockObservation(d, x, y, z) {
+      if (x === 1 && y === 63 && z === 0) return { fresh: true, name: 'minecraft:stone' };
+      if (x === 1 && y === 64 && z === 0) return { fresh: true, name: placed ? 'minecraft:crafting_table' : 'minecraft:air' };
+      return { fresh: false, name: null };
+    },
+    kind(d, x, y, z) { return x === 1 && y === 63 && z === 0 ? 'solid' : 'air'; },
+    blockName(d, x, y, z) {
+      if (x === 1 && y === 64 && z === 0) return placed ? 'minecraft:crafting_table' : 'minecraft:air';
+      if (x === 1 && y === 63 && z === 0) return 'minecraft:stone';
+      return 'minecraft:air';
+    },
+    observationAge() { return 10; },
+    blockId() { return 1; }
+  };
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now, terrain,
+    inventoryLedger: { playerInventory: () => ({ ...inventory, observedAt: now }), reset() {}, snapshot: () => ({ generation: 1 }) },
+    layerThree: { hotbarItems: () => hotbar, snapshot() { return {}; }, reset() {}, observeInventorySlot() {}, observeInventory() {} },
+    gameplayTransactions, survivalPlacement, containerOpenExecutor
+  }).start();
+  initialized(client, bridge);
+  bridge.position = { x: 0.5, y: 64, z: 0.5 };
+  bridge.lastServerPositionAt = now;
+  bridge.positionUsable = () => true;
+  bridge.playerGameMode = 'survival';
+  bridge.itemStackNetManager = true;
+  const started = bridge.startCraftingTableSetup();
+  assert.equal(started.status, 'accepted');
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_transfer');
+  assert.equal(transferArgs[1].slot, 12);
+  assert.equal(transferArgs[2].slot, 4);
+  assert.equal(transferArgs[3], 1);
+
+  hotbar = { known: true, observedAt: now, slots: [
+    { slot: 4, itemName: 'minecraft:crafting_table', count: 1, empty: false, networkId: 77 }
+  ] };
+  inventory = { ...inventory, revision: 2, observedAt: now + 1, items: [
+    { slot: 4, itemName: 'minecraft:crafting_table', count: 1, empty: false },
+    { slot: 12, itemName: null, count: 0, empty: true }
+  ] };
+  transaction = { pending: null, last: { status: 'ok', requestId: transferArgs[0], postconditionVerified: true } };
+  now++;
+  bridge.tickCraftingTableSetup();
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_selection');
+  client.emit('mob_equipment', {
+    runtime_entity_id: 123n, selected_slot: 4, slot: 4, item: { network_id: 77, count: 1 }
+  });
+  bridge.tickCraftingTableSetup();
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_placement');
+
+  placed = true;
+  hotbar = { known: true, observedAt: now, slots: [
+    { slot: 4, itemName: null, count: 0, empty: true, networkId: 0 }
+  ] };
+  placement = { pending: null, last: { status: 'ok',
+    requestId: bridge.craftingTableSetup.placementRequestId,
+    serverBlockVerified: true, serverInventoryVerified: true,
+    targetPosition: { x: 1, y: 64, z: 0 } } };
+  bridge.tickCraftingTableSetup();
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_open_hand_selection');
+  client.emit('mob_equipment', {
+    runtime_entity_id: 123n, selected_slot: 4, slot: 4, item: { network_id: 0, count: 0 }
+  });
+  bridge.tickCraftingTableSetup();
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_open');
+  client.emit('container_open', {
+    window_id: 4, window_type: 1, position: { x: 1, y: 64, z: 0 }, target_entity_id: 0n
+  });
+  bridge.tickCraftingTableSetup();
+  const completed = bridge.craftingTableSetupSnapshot();
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.verified, true);
+  assert.equal(bridge.hasOpenCraftingTable(), true);
+  bridge.stop();
+});
+
+
+test('crafting-table setup frees a hotbar slot without moving the server-selected item', () => {
+  const client = new Client();
+  let now = 20000;
+  let inventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now,
+    windowId: 'inventory', container: { container_id: 'hotbar_and_inventory' }, slotCount: 36,
+    items: [
+      ...Array.from({ length: 9 }, (_, slot) => ({
+        slot, itemName: 'minecraft:stone', count: slot === 1 ? 64 : 1, empty: false, networkId: 5 + slot
+      })),
+      { slot: 12, itemName: 'minecraft:crafting_table', count: 1, empty: false },
+      { slot: 30, itemName: null, count: 0, empty: true }
+    ]
+  };
+  let transaction = { pending: null, last: { status: 'idle' } };
+  const transfers = [];
+  const gameplayTransactions = {
+    startTransfer(...args) {
+      transfers.push(args);
+      transaction = { pending: { requestId: args[0] },
+        last: { status: 'awaiting_server_confirmation', requestId: args[0] } };
+      return { status: 'accepted' };
+    },
+    snapshot() { return transaction; },
+    cancel() {}, close() {}
+  };
+  const terrain = {
+    reset() {}, snapshot() { return {}; },
+    blockObservation() { return { fresh: false, name: null }; },
+    blockName() { return 'minecraft:air'; }, observationAge() { return 0; }
+  };
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now, terrain,
+    inventoryLedger: { playerInventory: () => ({ ...inventory, observedAt: now }),
+      reset() {}, snapshot: () => ({ generation: 1 }) },
+    layerThree: { hotbarItems: () => ({ known: true, observedAt: now, slots: inventory.items.slice(0, 9) }),
+      snapshot() { return {}; }, reset() {}, observeInventorySlot() {}, observeInventory() {} },
+    gameplayTransactions,
+    survivalPlacement: { snapshot: () => ({ pending: null, last: {} }), cancel() {}, close() {} },
+    containerOpenExecutor: { snapshot: () => ({ pending: null, last: {} }), cancel() {}, close() {} }
+  });
+  bridge.spawned = true; bridge.closed = false; bridge.dimension = 0;
+  bridge.position = { x: 0.5, y: 64, z: 0.5 }; bridge.positionUsable = () => true;
+  bridge.playerGameMode = 'survival'; bridge.itemStackNetManager = true;
+  bridge.selectedHotbarSlot = 0; bridge.lastEquipmentAt = now;
+  const started = bridge.startCraftingTableSetup();
+  assert.equal(started.status, 'accepted');
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_displacement');
+  assert.equal(transfers.length, 1);
+  assert.equal(transfers[0][1].slot, 1, 'do not move the currently selected hotbar slot');
+  assert.equal(transfers[0][2].slot, 30, 'move the non-selected item into the empty main inventory slot');
+  assert.equal(transfers[0][3], 64, 'move the complete non-selected stack');
+
+  inventory = { ...inventory, revision: 2, observedAt: now + 1, items: inventory.items.map(item =>
+    item.slot === 1 ? { slot: 1, itemName: null, count: 0, empty: true }
+      : item.slot === 30 ? { slot: 30, itemName: 'minecraft:stone', count: 64, empty: false, networkId: 6 }
+        : item) };
+  transaction = { pending: null, last: { status: 'ok',
+    requestId: bridge.craftingTableSetup.displacementRequestId, postconditionVerified: true } };
+  now++;
+  bridge.tickCraftingTableSetup();
+  assert.equal(transfers.length, 2);
+  assert.equal(transfers[1][1].slot, 12, 'move the crafting table from main inventory');
+  assert.equal(transfers[1][2].slot, 1, 'use the freed hotbar slot');
+  assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_transfer');
+  bridge.cancelCraftingTableSetup('test_cleanup');
+});
+
+
+test('crafting-table setup can select a server-observed empty slot when placement consumed the only hotbar item',()=>{
+ const client=new Client();
+ let now=50000;
+ const bridge=new BedrockGameplayBridge(client,{clock:()=>now});
+ bridge.spawned=true;bridge.closed=false;bridge.dimension=0;
+ bridge.selectedHotbarSlot=4;bridge.lastEquipmentSlot=4;
+ bridge.lastEquipmentNetworkId=77;bridge.lastEquipmentAt=now;
+ bridge.layerThree={hotbarItems:()=>({known:true,observedAt:now,slots:[]}),reset:()=>{}};
+ bridge.craftingTableSetup={status:'running',phase:'awaiting_open_hand_selection',
+  requestId:'table-only',position:{x:1,y:64,z:0}};
+ const result=bridge.prepareCraftingTableOpen();
+ assert.equal(result.status,'running','the workflow remains active while server equipment confirmation is pending');
+ assert.equal(bridge.craftingTableSetup.phase,'awaiting_open_hand_selection');
+ assert.equal(bridge.craftingTableSetup.expectedOpenHandSlot,0);
+ assert.equal(bridge.craftingTableSetup.expectedOpenHandNetworkId,0);
+ assert.equal(client.sent.at(-1).packet,'player_hotbar');
+ assert.equal(client.sent.at(-1).value.selected_slot,0);
+ bridge.stop();
+});
+
+
+test('crafting-table setup failure cancels only its owned transfer, placement and open requests', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client).start();
+  const cancelled = [];
+  bridge.craftingTableSetup = {
+    status: 'running', phase: 'awaiting_placement',
+    transferRequestId: 'table-transfer',
+    displacementRequestId: 'table-displacement',
+    placementRequestId: 'table-place',
+    openRequestId: 'table-open'
+  };
+  bridge.gameplayTransactions = {
+    snapshot: () => ({ pending: { requestId: 'table-displacement' } }),
+    cancel: reason => { cancelled.push(['transfer', reason]); return true; }
+  };
+  bridge.survivalPlacement = {
+    snapshot: () => ({ pending: { requestId: 'table-place' } }),
+    cancel: reason => { cancelled.push(['placement', reason]); return true; }
+  };
+  bridge.containerOpenExecutor = {
+    snapshot: () => ({ pending: { requestId: 'table-open' } }),
+    cancel: reason => { cancelled.push(['open', reason]); return true; }
+  };
+
+  const result = bridge.failCraftingTableSetup('crafting_table_setup_timeout');
+  assert.equal(result.status, 'blocked');
+  assert.deepEqual(cancelled, [
+    ['transfer', 'crafting_table_setup_timeout'],
+    ['placement', 'crafting_table_setup_timeout'],
+    ['open', 'crafting_table_setup_timeout']
+  ]);
+  bridge.stop();
+});
+
+test('movement watchdog stops a stalled agent step, blocks its waypoint and requests fresh terrain',()=>{
+ const calls=[];
+ const movement={
+  capability:()=> 'unavailable',snapshot:()=>({active:true,manualOverrideActive:false}),
+  releaseManual:()=>calls.push('release_manual'),stop:()=>calls.push('stop')
+ };
+ const runtimeExtensions={
+  markMovementRecovery:()=>calls.push('reset_watchdog'),
+  recordSystem:(type,detail)=>calls.push([type,detail.outcome])
+ };
+ const bridge=new BedrockGameplayBridge(new Client(),{
+  movement,runtimeExtensions,terrainCheck:{check:()=>{calls.push('terrain_refresh');return {columnsRequested:1};}}
+ });
+ bridge.gameplayAgent={
+  snapshot:()=>({active:true}),
+  noteFailure:reason=>calls.push(['agent_note_failure',reason]),
+  stop:()=>{}
+ };
+ assert.equal(bridge.handleMovementWatchdog({stuck:true}),true);
+ assert.deepEqual(calls,[
+  ['agent_note_failure','movement_watchdog_stall'],
+  'reset_watchdog','terrain_refresh',
+  ['movement_watchdog','agent_failed_waypoint_and_replanning']
+ ]);
+ bridge.stop();
+});
+
+test('movement watchdog preserves manual priority and pauses an autonomous agent safely',()=>{
+ const calls=[];
+ const movement={
+  capability:()=> 'unavailable',
+  snapshot:()=>({active:true,manualOverrideActive:true}),
+  releaseManual:()=>calls.push('release_manual'),
+  stop:reason=>calls.push(['stop',reason])
+ };
+ const bridge=new BedrockGameplayBridge(new Client(),{
+  movement,
+  runtimeExtensions:{
+   markMovementRecovery:()=>calls.push('reset_watchdog'),
+   recordSystem:(type,detail)=>calls.push([type,detail.outcome])
+  },
+  terrainCheck:{check:()=>{calls.push('terrain_refresh');return {columnsRequested:0};}}
+ });
+ bridge.gameplayAgent={
+  snapshot:()=>({active:true}),
+  noteFailure:()=>calls.push('agent_note_failure'),
+  pauseForIntelligence:reason=>calls.push(['agent_pause',reason])
+ };
+ assert.equal(bridge.handleMovementWatchdog({stuck:true}),true);
+ assert.deepEqual(calls,[
+  'release_manual',['stop','movement_watchdog_stall'],
+  ['agent_pause','manual_override_preempted'],
+  'reset_watchdog','terrain_refresh',
+  ['movement_watchdog','manual_controls_released']
+ ]);
+ bridge.stop();
+});
+
+test('movement watchdog releases manual controls when no autonomous agent owns movement',()=>{
+ const calls=[];
+ const movement={
+  capability:()=> 'unavailable',snapshot:()=>({active:true}),
+  releaseManual:()=>calls.push('release_manual'),
+  stop:reason=>calls.push(['stop',reason])
+ };
+ const bridge=new BedrockGameplayBridge(new Client(),{
+  movement,runtimeExtensions:{markMovementRecovery:()=>calls.push('reset_watchdog')},
+  terrainCheck:{check:()=>({columnsRequested:0})}
+ });
+ assert.equal(bridge.handleMovementWatchdog({stuck:true}),true);
+ assert.deepEqual(calls,['release_manual',['stop','movement_watchdog_stall'],'reset_watchdog']);
+ bridge.stop();
+});
+
+
+test('bridge records inbound server packets and successfully queued outbound inputs in bounded runtime diagnostics',()=>{
+ const client=new Client();
+ const bridge=new BedrockGameplayBridge(client).start();
+ client.emit('start_game',start);
+ client.queue('player_auth_input',{
+  position:{x:8.5,y:64,z:10.5},input_data:['up','jump'],tick:101
+ });
+ const events=bridge.snapshot().runtimeExtensions.diagnostics.recentPackets;
+ assert.equal(events.some(event=>event.direction==='in'&&event.type==='start_game'),true);
+ assert.equal(events.some(event=>event.direction==='out'&&event.type==='player_auth_input'&&
+  event.summary.input_data.includes('up')),true);
+ assert.equal(JSON.stringify(events).includes('xuid'),false);
+ bridge.stop();
+});
+
+
+test('action circuit-breaker rejection prevents command execution and writes a blocked receipt',()=>{
+ const directory=mkdtempSync(join(tmpdir(),'minepilot-action-breaker-'));
+ const commandPath=join(directory,'command.json'),receiptPath=join(directory,'receipt.json');
+ const client=new Client(),recorded=[];
+ const bridge=new BedrockGameplayBridge(client,{
+  commandPath,receiptPath,
+  runtimeExtensions:{
+   beginAction:()=>({status:'blocked',reason:'action_circuit_breaker_open'}),
+   recordCommand:(command,result)=>recorded.push({command,result})
+  }
+ });
+ writeFileSync(commandPath,JSON.stringify({
+  version:'minepilot.gameplay.v1',requestId:'breaker-blocked-1',
+  action:'odyssey_execute',primitive:'placeBlock',args:{}
+ }));
+ bridge.poll();
+ const receipt=JSON.parse(readFileSync(receiptPath,'utf8'));
+ assert.equal(receipt.status,'blocked');
+ assert.equal(receipt.reason,'action_circuit_breaker_open');
+ assert.equal(recorded.length,1);
+ assert.equal(client.sent.some(packet=>packet.packet==='player_auth_input'),false);
+ bridge.stop();
+ rmSync(directory,{recursive:true,force:true});
+});
+
+
+test('a command exception produces a failed receipt without terminating the IPC poll loop',()=>{
+ const directory=mkdtempSync(join(tmpdir(),'minepilot-command-exception-'));
+ const commandPath=join(directory,'command.json'),receiptPath=join(directory,'receipt.json');
+ const recorded=[];
+ const bridge=new BedrockGameplayBridge(new Client(),{
+  commandPath,receiptPath,
+  runtimeExtensions:{
+   beginAction:()=>({status:'pending'}),
+   recordCommand:(command,result)=>recorded.push(result),
+   recordSystem:()=>{}
+  }
+ });
+ bridge.execute=()=>{throw new TypeError('private adapter detail');};
+ writeFileSync(commandPath,JSON.stringify({
+  version:'minepilot.gameplay.v1',requestId:'exception-1',
+  action:'odyssey_execute',primitive:'placeBlock',args:{}
+ }));
+ assert.doesNotThrow(()=>bridge.poll());
+ const receipt=JSON.parse(readFileSync(receiptPath,'utf8'));
+ assert.equal(receipt.status,'failed');
+ assert.equal(receipt.reason,'command_exception');
+ assert.equal(receipt.errorName,undefined);
+ assert.equal(recorded.length,1);
+ assert.equal(recorded[0].status,'failed');
+ bridge.stop();
+ rmSync(directory,{recursive:true,force:true});
 });

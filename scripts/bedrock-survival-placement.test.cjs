@@ -91,6 +91,20 @@ test('placement sends only when survival, known air/support, reach, held item an
   placement.close();
 });
 
+test('crafting-table setup cannot place a different currently held block', () => {
+  const f = fixture();
+  const placement = new BedrockSurvivalPlacement(f.world);
+  const result = placement.start(
+    'place-wrong-held-item', { x: 0, y: 64, z: 0 }, 1, true, 'minecraft:crafting_table'
+  );
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'expected_held_block_mismatch');
+  assert.equal(result.expectedItemName, 'minecraft:crafting_table');
+  assert.equal(result.observedItemName, 'minecraft:oak_planks');
+  assert.equal(f.world.client.sent.length, 0);
+  placement.close();
+});
+
 test('survival placement refuses stale support or target terrain', () => {
   const f = fixture();
   f.setTerrainAge(10001);

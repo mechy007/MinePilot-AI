@@ -51,7 +51,7 @@ function fixture() {
 
   const timers = {
     setInterval(fn) { pulse = fn; return 1; },
-    clearInterval() {}
+    clearInterval() { pulse = null; }
   };
   const movement = new BedrockMovementController(client, {
     clock: () => now, timers, terrain, collisionData: collisionFixture(),
@@ -115,14 +115,29 @@ test('block break shares physics PlayerAuthInput ticks and waits for server bloc
   f.movement.stopPresence();
 });
 
-test('block break aborts when movement authority is lost', () => {
+test('block break aborts on the shared PlayerAuthInput tick before movement presence stops', () => {
   const f = fixture();
   f.start();
   f.blockBreaker.start(f.world, { x: 8, y: 63, z: 8 }, true);
   f.pulse();
+  const firstAction = f.packets.flatMap(packet => packet.value.block_action ?? []);
+  assert.equal(firstAction[0]?.action, 'start_break');
+
   f.world.movementAuthority = 0;
   f.movement.stopPresence('authority_changed');
+  assert.equal(f.movement.snapshot().stopAfterBlockAbort, true);
+  assert.equal(f.movement.snapshot().presenceActive, true);
+
+  f.pulse();
+  const actions = f.packets.flatMap(packet => packet.value.block_action ?? []);
+  assert.equal(actions.at(-1)?.action, 'abort_break');
   assert.equal(f.blockBreaker.snapshot().active, false);
   assert.equal(f.blockBreaker.snapshot().status, 'stopped');
+  assert.equal(f.blockBreaker.snapshot().abortDispatch, 'sent_in_player_auth_input');
   assert.equal(f.movement.snapshot().presenceActive, false);
+  assert.equal(f.movement.snapshot().stopAfterBlockAbort, false);
+
+  const packetCount = f.packets.length;
+  f.pulse();
+  assert.equal(f.packets.length, packetCount, 'the input queue stops after the abort tick');
 });

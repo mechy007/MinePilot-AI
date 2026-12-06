@@ -59,11 +59,25 @@ class BedrockBlockBreakExecutor {
   next(world) {
     const a=this.active;
     if(!a)return null;
-    if(!world || world.closed || !world.spawned ||
-       world.dimension!==a.dimension ||
-       world.gameplayWorld?.().safetyHold ||
-       this.clock()-a.start>MAX_ACTION_MS){
-      this.abort('session_or_safety_changed');
+    if(a.phase==='abort_pending'){
+      if(!world || world.closed || !world.spawned || world.dimension!==a.dimension){
+        this.abort(a.abortReason??'session_unavailable',{flush:false});
+        return null;
+      }
+      const action={action:'abort_break',position:{...a.position},face:1};
+      const reason=a.abortReason??'user_stopped';
+      const frames=a.sent+1;
+      this.active=null;
+      this.last={status:'stopped',reason,frames,serverObserved:false,serverChanged:false,
+        target:{...a.position},abortAction:'abort_break',abortDispatch:'sent_in_player_auth_input'};
+      return action;
+    }
+    if(!world || world.closed || !world.spawned || world.dimension!==a.dimension){
+      this.abort('session_or_safety_changed',{flush:false});
+      return null;
+    }
+    if(world.gameplayWorld?.().safetyHold || this.clock()-a.start>MAX_ACTION_MS){
+      this.abort(world.gameplayWorld?.().safetyHold?'safety_hold':'block_break_timeout');
       return null;
     }
     const common={position:{...a.position},face:1};
@@ -97,11 +111,26 @@ class BedrockBlockBreakExecutor {
     if(a?.phase==='waiting_for_server'&&this.clock()-a.start>MAX_ACTION_MS)
       this.abort('server_block_update_missing');
   }
-  abort(reason='user_stopped') {
-    if(!this.active)return;
-    this.active=null;
-    this.last.status='stopped';
-    this.last.reason=reason;
+  abort(reason='user_stopped', options={}) {
+    const a=this.active;
+    if(!a)return false;
+    const nonFlushReasons=new Set([
+      'new_world_session','world_reset','player_died','dimension_changed',
+      'session_closed','session_reset','world_closed'
+    ]);
+    const flush=options?.flush ?? !nonFlushReasons.has(reason);
+    if(!flush){
+      this.active=null;
+      this.last={status:'stopped',reason,frames:a.sent,serverObserved:false,serverChanged:false,
+        target:{...a.position},abortAction:'abort_break',abortDispatch:'not_sent_session_ended'};
+      return true;
+    }
+    if(a.phase==='abort_pending')return true;
+    a.phase='abort_pending';
+    a.abortReason=typeof reason==='string'?reason.slice(0,120):'user_stopped';
+    this.last={...this.last,status:'abort_pending',reason:a.abortReason,
+      abortAction:'abort_break',abortDispatch:'awaiting_player_auth_input_tick'};
+    return true;
   }
   snapshot() {return {...this.last,active:this.active!=null,phase:this.active?.phase??'idle'};}
 }
