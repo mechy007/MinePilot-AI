@@ -4,7 +4,7 @@
 
 The current main branch now includes the shared Android-native Bedrock gameplay executor, server-observed terrain freshness, inventory validation and exception-safe native skill readiness (PRs #145, #147, #150, #151 and #152). The daily ODYSSEY audit (PR #146) is active for 03:00 Asia/Kolkata.
 
-The latest full ARM64 debug artifact was produced by [Android Node Runtime Probe run #47633817661](https://github.com/mechy007/MinePilot-AI/actions/runs/47633817661). The build passed the SDK contract suite, APK content checks and 16 KB alignment verification. Download the `minepilot-android-arm64-friend-world-debug` artifact from that run. This is a debug APK, not a signed production release.
+The latest full ARM64 debug artifact was produced by [Android Node Runtime Probe run #47633817661](https://github.com/mechy007/MinePilot-AI/actions/runs/47633817661). The build passed the SDK contract suite, APK content checks and 16 KB alignment verification. The post-merge checks on `main` commit `f9f8ae708583fa057d35218f9fd08343f5712d85` also passed Engine CI, Bedrock SDK Smoke and Android Shell APK. Download the `minepilot-android-arm64-friend-world-debug` artifact from that run. This is a debug APK, not a signed production release.
 
 No live Android Minecraft PE single-player/friend-world acceptance test has been performed as part of these CI runs. In particular, the build has not yet proven real joystick movement, camera independence, simultaneous movement and action-button input, authoritative position feedback, recovery/respawn, sustained-session stability or the three-second basic-action target. Do not interpret connection dry-run, packet tests or APK verification as live gameplay success.
 
