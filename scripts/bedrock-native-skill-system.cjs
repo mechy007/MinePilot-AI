@@ -173,12 +173,17 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
     if (!positionFresh)
       return { status: 'blocked', reason: 'fresh_position_and_chunk_observation_required', canStart: false };
     if (['getLogsCount', 'getPlanksCount'].includes(definition.observationPrimitive)) {
-      const inventory = world.layerThree?.inventoryItems?.() ?? null;
-      if (!inventory?.known || !Number.isFinite(inventory.observedAt) ||
-          !isValidInventoryCounts(inventory.counts) || !freshness(inventory.observedAt, now, 10000))
+      try {
+        const inventory = world.layerThree?.inventoryItems?.() ?? null;
+        if (!inventory?.known || !Number.isFinite(inventory.observedAt) ||
+            !isValidInventoryCounts(inventory.counts) || !freshness(inventory.observedAt, now, 10000))
+          return { status: 'blocked', reason: 'fresh_server_inventory_required', canStart: false };
+        return { status: 'ready', reason: 'fresh_server_inventory_observation', canStart: true,
+          readOnly: true, observationPrimitive: definition.observationPrimitive };
+      } catch (_) {
+        // Readiness is advisory; a broken adapter must never crash catalog rendering.
         return { status: 'blocked', reason: 'fresh_server_inventory_required', canStart: false };
-      return { status: 'ready', reason: 'fresh_server_inventory_observation', canStart: true,
-        readOnly: true, observationPrimitive: definition.observationPrimitive };
+      }
     }
     const terrain = world.terrain?.snapshot?.() ?? {};
     if ((terrain.decodedSections ?? 0) < 1 || (terrain.registryEntries ?? 0) < 1)
