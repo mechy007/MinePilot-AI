@@ -130,6 +130,22 @@ test('a valid empty server inventory is reported as a verified zero count', () =
   assert.equal(result.observedAt, 10000);
 });
 
+test('inventory count observations fail closed when the Bedrock adapter throws', () => {
+  const throwingInventory = { get known() { throw new Error('adapter failure'); } };
+  const cases = [
+    { layerThree: { inventoryItems: () => { throw new Error('adapter failure'); } } },
+    { layerThree: { inventoryItems: () => throwingInventory } },
+    { layerThree: { inventoryItems: () => ({ known: true, observedAt: 10000,
+      get counts() { throw new Error('adapter failure'); } }) } },
+    { layerThree: { inventoryItems: () => ({ known: true, observedAt: 10000,
+      counts: new Proxy({}, { ownKeys() { throw new Error('adapter failure'); } }) }) } }
+  ];
+  for (const overrides of cases) {
+    const result = executeBedrockObservation(bridge(overrides), 'getLogsCount');
+    assert.deepEqual(result, { status: 'rejected', reason: 'inventory_counts_unavailable', executable: false });
+  }
+});
+
 
 test('returns the terrain producer timestamp instead of reconstructing it from a later clock sample', () => {
   const b = bridge();
