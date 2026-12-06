@@ -1,0 +1,61 @@
+name: ODYSSEY Daily Automation
+
+on:
+  schedule:
+    # 03:00 Asia/Kolkata (UTC+05:30) = 21:30 UTC on the previous day.
+    - cron: '30 21 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/odyssey-daily-automation.yml
+      - scripts/odyssey-daily-audit.cjs
+      - scripts/bedrock-odyssey-*.cjs
+      - scripts/bedrock-odyssey-skill-catalog.json
+      - android/app/src/main/assets/odyssey_native_skill_catalog.json
+      - package.json
+      - tsconfig.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: odyssey-daily-automation
+  cancel-in-progress: false
+
+jobs:
+  audit-and-test:
+    name: Audit ODYSSEY catalogue and run integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out MinePilot
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install engine dependencies
+        run: npm install --ignore-scripts --omit=optional
+
+      - name: Install the pinned Bedrock protocol test dependency
+        # The repository declares bedrock-protocol as optional because the Android
+        # runtime may embed its own SDK. The full regression suite still exercises
+        # the pinned protocol serializers, so install the exact version explicitly.
+        run: npm install --no-save --ignore-scripts bedrock-protocol@3.61.0
+
+      - name: Validate the full ODYSSEY catalogue and Android asset
+        run: node scripts/odyssey-daily-audit.cjs
+
+      - name: Run the complete engine and Bedrock regression suite
+        run: npm test
+
+      - name: Publish daily audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: odyssey-daily-audit-${{ github.run_number }}
+          path: reports/odyssey-daily-audit.md
+          if-no-files-found: warn
+          retention-days: 30
