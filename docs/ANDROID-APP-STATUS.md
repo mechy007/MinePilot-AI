@@ -1,5 +1,13 @@
 # Android account sign-in and friend-world test
 
+## Current integration status — 2026-12-06
+
+The current main branch now includes the shared Android-native Bedrock gameplay executor, server-observed terrain freshness, inventory validation and exception-safe native skill readiness (PRs #145, #147, #150, #151 and #152). The daily ODYSSEY audit (PR #146) is active for 03:00 Asia/Kolkata.
+
+The latest full ARM64 debug artifact was produced by [Android Node Runtime Probe run #47633817661](https://github.com/mechy007/MinePilot-AI/actions/runs/47633817661). The build passed the SDK contract suite, APK content checks and 16 KB alignment verification. Download the `minepilot-android-arm64-friend-world-debug` artifact from that run. This is a debug APK, not a signed production release.
+
+No live Android Minecraft PE single-player/friend-world acceptance test has been performed as part of these CI runs. In particular, the build has not yet proven real joystick movement, camera independence, simultaneous movement and action-button input, authoritative position feedback, recovery/respawn, sustained-session stability or the three-second basic-action target. Do not interpret connection dry-run, packet tests or APK verification as live gameplay success.
+
 The runtime-enabled ARM64 debug APK opens MinePilot’s dashboard. The Xbox tab provides Microsoft sign-in, account switching, a friend gamertag or XUID field, and a join action. On a new account, MinePilot opens the Microsoft approval page with the code filled in, displays the code, and polls for approval. When a user starts a join before signing in, the same flow continues into world discovery and connection after Microsoft approval.
 
 ## Install and try the connection
