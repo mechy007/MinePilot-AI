@@ -39,6 +39,12 @@ jobs:
       - name: Install engine dependencies
         run: npm install --ignore-scripts --omit=optional
 
+      - name: Install the pinned Bedrock protocol test dependency
+        # The repository declares bedrock-protocol as optional because the Android
+        # runtime may embed its own SDK. The full regression suite still exercises
+        # the pinned protocol serializers, so install the exact version explicitly.
+        run: npm install --no-save --ignore-scripts bedrock-protocol@3.61.0
+
       - name: Validate the full ODYSSEY catalogue and Android asset
         run: node scripts/odyssey-daily-audit.cjs
 
