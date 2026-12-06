@@ -97,7 +97,7 @@ const DEFINITIONS = Object.freeze([
     description: 'Chain the existing survival patrol, selected-player escort and marked-home return tasks. Every hand-off requires a verified Bedrock outcome.',
     mode: 'workflow', taskId: null, workflowId: 'guardian_companion' },
   { id: 'scout_and_return', progressionId: 'scout_and_return', title: 'Safe scout and return', family: 'workflow',
-    description: 'Explore verified terrain within the existing movement budget, then autonomously return to the marked home.',
+    description: 'Explore verified terrain within the existing movement budget, then autonomously return to the marked home.',    description: 'Explore verified terrain within the existing movement budget, then autonomously return to the marked home.',
     mode: 'workflow', taskId: null, workflowId: 'scout_and_return' },
   { id: 'collect_and_return', progressionId: 'collect_and_return', title: 'Retrieve resource and return', family: 'workflow',
     description: 'Retrieve an already-selected observed drop, verify the authoritative inventory delta, then return home.',
@@ -173,12 +173,17 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
     if (!positionFresh)
       return { status: 'blocked', reason: 'fresh_position_and_chunk_observation_required', canStart: false };
     if (['getLogsCount', 'getPlanksCount'].includes(definition.observationPrimitive)) {
-      const inventory = world.layerThree?.inventoryItems?.() ?? null;
-      if (!inventory?.known || !Number.isFinite(inventory.observedAt) ||
-          !isValidInventoryCounts(inventory.counts) || !freshness(inventory.observedAt, now, 10000))
+      try {
+        const inventory = world.layerThree?.inventoryItems?.() ?? null;
+        if (!inventory?.known || !Number.isFinite(inventory.observedAt) ||
+            !isValidInventoryCounts(inventory.counts) || !freshness(inventory.observedAt, now, 10000))
+          return { status: 'blocked', reason: 'fresh_server_inventory_required', canStart: false };
+        return { status: 'ready', reason: 'fresh_server_inventory_observation', canStart: true,
+          readOnly: true, observationPrimitive: definition.observationPrimitive };
+      } catch (_) {
+        // Readiness is advisory; a broken adapter must never crash catalog rendering.
         return { status: 'blocked', reason: 'fresh_server_inventory_required', canStart: false };
-      return { status: 'ready', reason: 'fresh_server_inventory_observation', canStart: true,
-        readOnly: true, observationPrimitive: definition.observationPrimitive };
+      }
     }
     const terrain = world.terrain?.snapshot?.() ?? {};
     if ((terrain.decodedSections ?? 0) < 1 || (terrain.registryEntries ?? 0) < 1)
@@ -196,7 +201,6 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
       ? { status: 'ready', reason: 'fresh_server_authoritative_inventory', canStart: true }
       : { status: 'blocked', reason: 'fresh_resolved_server_inventory_required', canStart: false };
   }
-
   const required = (definition.requires ?? []).map(name => ({
     name, ...(name === 'explore' ? { state: manifest.localNavigationReady ? 'experimental' : 'blocked',
       reason: manifest.localNavigationReady ? 'bounded_server_verified_navigation' : 'verified_navigation_unavailable' }
@@ -296,8 +300,7 @@ function startBedrockNativeSkill(world, manifest, engine, skillId, options = {})
       {dimension:world.dimension,ttlMs:120000,source:'bedrock_native_skill'});
     coordinator.emit('skill.started',{skillId,taskId:definition.taskId,mode:definition.mode});
   }
-  return started;
-}
+  return started;}
 
 module.exports = {
   VERSION, DEFINITIONS, ROADMAP, bedrockNativeSkillCatalog,
