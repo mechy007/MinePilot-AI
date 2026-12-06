@@ -19,11 +19,11 @@ function bridge(overrides = {}) {
       blockName: (_d,x,y,z) => x === 0 && y === 64 && z === 0 ? 'minecraft:stone' : null,
       kind: (_d,x,y,z) => x === 0 && y === 64 && z === 0 ? 'solid' : null,
       blockObservation: (_d,x,y,z) => x === 0 && y === 64 && z === 0
-        ? { known: true, runtimeId: 7, ageMs: 0, fresh: true, name: 'minecraft:stone' }
+        ? { known: true, runtimeId: 7, observedAt: now, ageMs: 0, fresh: true, name: 'minecraft:stone' }
         : x === 1 && y === 63 && z === 0
-          ? { known: true, runtimeId: 7, ageMs: 0, fresh: true, name: 'minecraft:stone' }
+          ? { known: true, runtimeId: 7, observedAt: now, ageMs: 0, fresh: true, name: 'minecraft:stone' }
           : x === 1 && (y === 64 || y === 65) && z === 0
-            ? { known: true, runtimeId: 0, ageMs: 0, fresh: true, name: 'minecraft:air' } : null,
+            ? { known: true, runtimeId: 0, observedAt: now, ageMs: 0, fresh: true, name: 'minecraft:air' } : null,
       tile: (_d,x,y,z) => x === 1 && y === 64 && z === 0 ? 'walkable' : 'unknown'
     },
     ...overrides
@@ -95,11 +95,28 @@ test('terrain primitives accept per-block observations exactly at the freshness 
   const base = bridge().terrain;
   const terrain = { ...base, blockObservation: (_d,x,y,z) => {
     if (x === 0 && y === 64 && z === 0)
-      return { known: true, runtimeId: 7, ageMs: 5000, fresh: true, name: 'minecraft:stone' };
+      return { known: true, runtimeId: 7, observedAt: 5000, ageMs: 5000, fresh: true, name: 'minecraft:stone' };
     return base.blockObservation(_d,x,y,z);
   }};
   const b = bridge({ terrain, lastWorldAt: 1 });
   const result = executeBedrockObservation(b, 'checkBlockAbove', { position: { x: 0, y: 63, z: 0 } });
   assert.equal(result.status, 'ok');
   assert.equal(result.observedAt, 5000);
+});
+
+
+test('returns the terrain producer timestamp instead of reconstructing it from a later clock sample', () => {
+  const b = bridge();
+  let clockReads = 0;
+  b.clock = () => (++clockReads === 1 ? 10000 : 10001);
+  b.terrain.blockObservation = () => ({
+    known: true, runtimeId: 7, observedAt: 9000, ageMs: 1000,
+    fresh: true, name: 'minecraft:stone'
+  });
+  const result = executeBedrockObservation(b, 'checkBlockAbove', {
+    position: { x: 0, y: 63, z: 0 }
+  });
+  assert.equal(result.status, 'ok');
+  assert.equal(result.observedAt, 9000);
+  assert.equal(clockReads, 1, 'the executor must not sample a second clock to reconstruct the timestamp');
 });
