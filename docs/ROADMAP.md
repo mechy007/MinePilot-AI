@@ -11,7 +11,7 @@ The current `main` branch includes the dependency-aware Bedrock gameplay executi
 - PR #152: safe skill-readiness evaluation when inventory adapters throw.
 - PR #146: enabled daily ODYSSEY catalogue/dependency audit at 03:00 Asia/Kolkata.
 
-All six PRs are merged. Their final PR validation runs passed the engine, Bedrock SDK contract, connection dry-run, Android packaging and (where applicable) ARM64 APK verification checks. The daily ODYSSEY workflow is active.
+All six PRs are merged. Their final PR validation runs passed the engine, Bedrock SDK contract, connection dry-run, Android packaging and (where applicable) ARM64 APK verification checks. The daily ODYSSEY workflow is active. The post-merge `main` push checks on commit `f9f8ae708583fa057d35218f9fd08343f5712d85` also passed Engine CI, Bedrock SDK Smoke and Android Shell APK.
 
 **This is automated verification, not live-world acceptance.** The latest ARM64 debug APK artifact was built from the final PR #152 source tree and passed APK-content and 16 KB alignment checks: [Android Node Runtime Probe](https://github.com/mechy007/MinePilot-AI/actions/runs/47633817661). It is a debug artifact, not a signed production release.
 
