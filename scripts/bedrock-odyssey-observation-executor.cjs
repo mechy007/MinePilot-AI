@@ -52,7 +52,9 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
       return { error: 'terrain_observation_stale' };
     if (!Number.isInteger(observation.runtimeId) || typeof observation.name !== 'string')
       return { error: 'block_not_observed' };
-    const observedAt = bridge.clock() - observation.ageMs;
+    // Preserve the source cache's timestamp. Reconstructing it from ageMs
+    // and a later clock sample can shift the reported observation time.
+    const observedAt = observation.observedAt;
     if (!Number.isFinite(observedAt)) return { error: 'terrain_observation_stale' };
     return { observation, observedAt };
   };
