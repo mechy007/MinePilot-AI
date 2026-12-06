@@ -220,15 +220,19 @@ class BedrockTerrainCache {
     if(![x,y,z,id].every(Number.isInteger)||Math.abs(x)>30000000||
       Math.abs(z)>30000000||y<-256||y>512||id<0||id>0xffffffff)return false;
     const key=xyzKey(dimension,x>>4,z>>4,Math.floor(y/16));
+    const coord=[dimension,x,y,z].join(':');
+    // A direct block update refreshes this cell only. It must not make every
+    // other cell in an already decoded subchunk appear newly observed.
+    this.updateObservedAt.delete(coord);
+    this.updateObservedAt.set(coord,this.clock());
+    while(this.updateObservedAt.size>4096)
+      this.updateObservedAt.delete(this.updateObservedAt.keys().next().value);
     const sec=this.sections.get(key);
     if(sec) {
       sec.blocks[localIndex(x,y,z)]=id;
-      sec.updatedAt=this.clock();
       this.sections.delete(key);this.sections.set(key,sec);
     }else {
-      const coord=[dimension,x,y,z].join(':');
       this.updates.delete(coord);this.updates.set(coord,id);
-      this.updateObservedAt.delete(coord);this.updateObservedAt.set(coord,this.clock());
       while(this.updates.size>4096){
         const oldest=this.updates.keys().next().value;
         this.updates.delete(oldest);this.updateObservedAt.delete(oldest);
@@ -244,28 +248,35 @@ class BedrockTerrainCache {
     if(section) return section.blocks[localIndex(x,y,z)];
     return this.updates.get([dim,x,y,z].join(':')) ?? null;
   }
-  observationAge(dim,x,y,z) {
+  observationTimestamp(dim,x,y,z) {
     if(!validDim(dim)||dim!==this.dimension||
       ![x,y,z].every(Number.isInteger))return null;
     const coord=[dim,x,y,z].join(':');
     const updateAt=this.updateObservedAt?.get(coord);
-    let observedAt=updateAt;
-    if(!Number.isFinite(observedAt)){
-      const section=this.sections.get(xyzKey(dim,x>>4,z>>4,Math.floor(y/16)));
-      observedAt=section?.updatedAt;
-    }
+    const section=this.sections.get(xyzKey(dim,x>>4,z>>4,Math.floor(y/16)));
+    const sectionAt=section?.updatedAt;
+    if(Number.isFinite(updateAt)&&Number.isFinite(sectionAt))
+      return Math.max(updateAt,sectionAt);
+    if(Number.isFinite(updateAt))return updateAt;
+    return Number.isFinite(sectionAt)?sectionAt:null;
+  }
+  observationAge(dim,x,y,z) {
+    const observedAt=this.observationTimestamp(dim,x,y,z);
     if(!Number.isFinite(observedAt))return null;
     const age=this.clock()-observedAt;
     return age>=0&&Number.isFinite(age)?age:null;
   }
   blockObservation(dim,x,y,z,maxAgeMs=10000) {
     const runtimeId=this.blockId(dim,x,y,z);
-    const ageMs=this.observationAge(dim,x,y,z);
+    const observedAt=this.observationTimestamp(dim,x,y,z);
+    const now=this.clock();
+    const ageMs=Number.isFinite(observedAt)?now-observedAt:null;
     return {
       known:Number.isInteger(runtimeId),
       runtimeId:Number.isInteger(runtimeId)?runtimeId:null,
+      observedAt,
       ageMs,
-      fresh:Number.isFinite(ageMs)&&ageMs<=maxAgeMs,
+      fresh:Number.isFinite(ageMs)&&ageMs>=0&&ageMs<=maxAgeMs,
       name:Number.isInteger(runtimeId)?this.registry?.get(runtimeId)?.name??null:null
     };
   }
