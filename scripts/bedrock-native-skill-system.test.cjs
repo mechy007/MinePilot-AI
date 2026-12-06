@@ -97,7 +97,7 @@ test('navigation skills require Bedrock navigation, perception and intelligence'
   assert.equal(evaluateBedrockSkill(skill, world, manifest).status, 'blocked');
 });
 
-test('follow, home and drop skills depend on the matching live Bedrock capability', () => {
+test('follow, home and drop skills depend on the matching live Bedrock capability', () => {test('follow, home and drop skills depend on the matching live Bedrock capability', () => {
   const { world, manifest } = fixture();
   for (const [id, name] of [
     ['follow_player', 'follow_player'],
@@ -189,6 +189,25 @@ test('inventory count observation readiness blocks malformed server count maps',
   assert.equal(evaluateBedrockSkill(definition, world, manifest).status, 'ready');
 });
 
+test('inventory observation readiness fails closed when the Bedrock adapter throws', () => {
+  const { world, manifest } = fixture();
+  const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS
+    .find(item => item.id === 'count_logs');
+  const throwingSnapshot = { get known() { throw new Error('adapter failure'); } };
+  const cases = [
+    () => { throw new Error('adapter failure'); },
+    () => throwingSnapshot,
+    () => ({ known: true, observedAt: 1000, get counts() { throw new Error('adapter failure'); } }),
+    () => ({ known: true, observedAt: 1000,
+      counts: new Proxy({}, { ownKeys() { throw new Error('adapter failure'); } }) })
+  ];
+  for (const inventoryItems of cases) {
+    world.layerThree.inventoryItems = inventoryItems;
+    const result = evaluateBedrockSkill(definition, world, manifest);
+    assert.deepEqual(result, { status: 'blocked', reason: 'fresh_server_inventory_required', canStart: false });
+  }
+});
+
 test('five Level 1 read-only observations are advertised only with their live Bedrock prerequisites', () => {
   const { world, manifest } = fixture();
   const expected = [
@@ -196,8 +215,7 @@ test('five Level 1 read-only observations are advertised only with their live Be
     ['inspect_blocks_around', 'checkBlocksAround'],
     ['find_safe_position', 'findSuitablePosition'],
     ['count_logs', 'getLogsCount'],
-    ['count_planks', 'getPlanksCount']
-  ];
+    ['count_planks', 'getPlanksCount']  ];
   for (const [id, primitive] of expected) {
     const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS.find(item => item.id === id);
     assert.equal(definition.observationPrimitive, primitive);
