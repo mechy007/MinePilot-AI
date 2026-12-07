@@ -1,0 +1,171 @@
+'use strict';
+
+// Behavior-level command adapter for useful concepts in the supplied Bedrock
+// NPC add-ons. It translates only into MinePilot-owned authenticated-player
+// skills; it never loads add-on scripts, creates NPCs, or sends packets itself.
+
+const VERSION = 'minepilot.addon-command-compatibility.v1';
+const SOURCES = Object.freeze([
+  { id: 'ai-multiplayer-1.9', aliases: ['ai multiplayer 1.9', 'ai-multiplayer-1.9', 'ai_multiplayer_1_9'] },
+  { id: 'ai-player-plus-v3', aliases: ['ai player plus v3', 'ai-player-plus-v3.0', 'ai_player_plus_v3'] }
+]);
+
+const ROUTES = Object.freeze({
+  follow: { skillId: 'follow_player', family: 'navigation', summary: 'Follow the player already selected in MinePilot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  explore: { skillId: 'safe_exploration', family: 'navigation', summary: 'Explore only decoded, collision-classified terrain.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  patrol: { skillId: 'survival_patrol', family: 'survival', summary: 'Run the existing bounded survival and threat-observation task; no combat is implied.', sources: ['ai-multiplayer-1.9'] },
+  survive: { skillId: 'survival_patrol', family: 'survival', summary: 'Use MinePilot survival observations and bounded safety behavior.', sources: ['ai-multiplayer-1.9'] },
+  guard: { skillId: 'guardian_companion', family: 'workflow', summary: 'Run the current Guardian mission stages; this is not yet an attack-capable bodyguard.', sources: ['ai-multiplayer-1.9'] },
+  bodyguard: { skillId: 'guardian_companion', family: 'workflow', summary: 'Run the current Guardian mission stages; verified combat remains unavailable.', sources: ['ai-multiplayer-1.9'] },
+  return_home: { skillId: 'return_home', family: 'navigation', summary: 'Return to the previously marked home in the same dimension.', sources: ['ai-multiplayer-1.9'] },
+  scout_and_return: { skillId: 'scout_and_return', family: 'workflow', summary: 'Explore bounded terrain and then return to the marked home.', sources: ['ai-multiplayer-1.9'] },
+  escort_and_return: { skillId: 'escort_and_return', family: 'workflow', summary: 'Escort the already selected player, then return home.', sources: ['ai-multiplayer-1.9'] },
+  collect_drop: { skillId: 'retrieve_observed_drop', family: 'gathering', summary: 'Retrieve an already observed item drop and verify the inventory increase.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  pickup: { skillId: 'retrieve_observed_drop', family: 'gathering', summary: 'Retrieve an already observed item drop and verify the inventory increase.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  gather_wood: { skillId: 'wood_gathering', family: 'gathering', needsPosition: true, summary: 'Mine one explicitly selected supported wood block; requires a server-confirmed inventory delta.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  mine_wood: { skillId: 'wood_gathering', family: 'gathering', needsPosition: true, summary: 'Mine one explicitly selected supported wood block; requires a server-confirmed inventory delta.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  gather_stone: { skillId: 'stone_gathering', family: 'gathering', needsPosition: true, summary: 'Mine one explicitly selected stone block with a verified pickaxe and inventory delta.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  mine_stone: { skillId: 'stone_gathering', family: 'gathering', needsPosition: true, summary: 'Mine one explicitly selected stone block with a verified pickaxe and inventory delta.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  stay: { special: 'stop_autonomy', family: 'control', summary: 'Stop autonomous tasks and leave the player at the current position.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  stop: { special: 'stop_autonomy', family: 'control', summary: 'Stop autonomous tasks and leave the player at the current position.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] }
+});
+
+const UNSUPPORTED = Object.freeze({
+  attack: 'bedrock_attack_transaction_and_authoritative_hit_confirmation_missing',
+  combat: 'bedrock_attack_transaction_and_authoritative_hit_confirmation_missing',
+  combat_combo: 'npc_combat_animation_and_attack_executor_not_compatible_with_authenticated_player',
+  shield: 'verified_player_shield_block_action_not_implemented',
+  farm: 'crop_tilling_planting_growth_and_harvest_executors_missing',
+  harvest: 'crop_tilling_planting_growth_and_harvest_executors_missing',
+  clear: 'multi_target_land_clearing_mission_not_implemented',
+  build: 'verified_blueprint_and_multi_block_builder_missing',
+  shelter: 'verified_blueprint_and_multi_block_builder_missing',
+  trade: 'npc_trade_forms_and_container_deal_executor_not_compatible',
+  quest: 'npc_quest_state_and_reward_executor_not_implemented',
+  friendship: 'npc_friendship_relationship_model_not_compatible_with_authenticated_player',
+  conversation: 'npc_dialogue_and_social_memory_system_not_implemented',
+  faction: 'npc_faction_relationship_model_not_implemented',
+  duel: 'consensual_pvp_targeting_and_verified_combat_not_implemented',
+  emote: 'npc_animation_controller_emotes_do_not_control_the_authenticated_player',
+  rename: 'npc_companion_identity_is_not_the_authenticated_player_identity',
+  hide: 'npc_entity_hide_and_dismiss_lifecycle_does_not_apply_to_player',
+  fly: 'npc_entity_flight_physics_is_not_a_valid_player_movement_executor',
+  mount: 'verified_player_mount_interaction_and_vehicle_control_not_implemented',
+  fishing: 'fishing_rod_use_and_catch_verification_not_implemented',
+  breed: 'animal_interaction_and_breeding_postconditions_not_implemented'
+});
+
+function normalize(value) {
+  return typeof value === 'string'
+    ? value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+    : '';
+}
+function sourceId(value) {
+  const token = normalize(value);
+  for (const source of SOURCES) {
+    if (token === normalize(source.id) || source.aliases.some(alias => normalize(alias) === token))
+      return source.id;
+  }
+  return null;
+}
+function positionIsValid(position) {
+  return Boolean(position && typeof position === 'object' &&
+    ['x', 'y', 'z'].every(key => Number.isInteger(position[key]) && Math.abs(position[key]) <= 30000000));
+}
+function skillEvidence(manifest, skillId) {
+  const skills = manifest?.nativeSkillLibrary?.skills;
+  return Array.isArray(skills) ? skills.find(item => item?.id === skillId) ?? null : null;
+}
+
+function resolveAddonCommand(source, command, args = {}, manifest = null) {
+  const resolvedSource = sourceId(source);
+  const normalizedCommand = normalize(command);
+  if (!resolvedSource)
+    return { status: 'rejected', compatible: false, executable: false, reason: 'unknown_source_addon' };
+  if (!normalizedCommand)
+    return { status: 'rejected', compatible: false, executable: false, reason: 'command_required' };
+
+  const route = ROUTES[normalizedCommand];
+  if (route) {
+    if (!route.sources.includes(resolvedSource))
+      return { status: 'blocked', compatible: false, executable: false,
+        source: resolvedSource, command: normalizedCommand, reason: 'command_not_declared_by_source_addon' };
+    if (route.needsPosition && !positionIsValid(args?.position))
+      return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
+        command: normalizedCommand, targetSkillId: route.skillId,
+        reason: 'explicit_integer_block_position_required', requiresConfirmation: true };
+    const skill = skillEvidence(manifest, route.skillId);
+    return {
+      status: 'preview',
+      compatible: true,
+      executable: skill?.canStart === true,
+      source: resolvedSource,
+      command: normalizedCommand,
+      family: route.family,
+      targetSkillId: route.skillId,
+      targetSkillStatus: skill?.status ?? 'not_evaluated',
+      targetSkillReason: skill?.reason ?? 'live_skill_preflight_not_supplied',
+      summary: route.summary,
+      requiresConfirmation: route.special !== 'stop_autonomy',
+      ...(route.needsPosition ? { position: { x: args.position.x, y: args.position.y, z: args.position.z } } : {}),
+      ...(route.special ? { special: route.special } : {}),
+      dispatch: route.special ? { action: 'stop_autonomy' }
+        : { action: 'native_skill_start', skillId: route.skillId,
+            ...(route.needsPosition ? { args: { position: { x: args.position.x, y: args.position.y, z: args.position.z } } } : {}) }
+    };
+  }
+
+  if (normalizedCommand === 'craft') {
+    const skillId = typeof args?.odysseySkillId === 'string' ? args.odysseySkillId.trim() : '';
+    if (!/^odyssey_[a-z0-9_]{2,80}$/.test(skillId))
+      return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
+        command: normalizedCommand, reason: 'explicit_registered_odyssey_skill_id_required',
+        detail: 'Recipe execution is limited to the existing Bedrock recipe/dependency executors.' };
+    return { status: 'preview', compatible: true, executable: true, source: resolvedSource,
+      command: normalizedCommand, targetSkillId: skillId, requiresConfirmation: true,
+      dispatch: { action: 'native_skill_start', skillId, execute: true, args: { execute: true,
+        ...(Number.isInteger(args.count) && args.count > 0 && args.count <= 64 ? { count: args.count } : {}) } },
+      summary: 'Use the registered Bedrock recipe/dependency workflow; unsupported recipe layouts remain blocked.' };
+  }
+
+  const reason = UNSUPPORTED[normalizedCommand] ?? 'no_safe_authenticated_player_adapter_for_command';
+  return { status: 'blocked', compatible: false, executable: false, source: resolvedSource,
+    command: normalizedCommand, reason,
+    policy: 'No NPC entity, direct world mutation, arbitrary script execution or unverified player action is permitted.' };
+}
+
+function buildAddonCommandCompatibility(manifest = {}) {
+  const commands = Object.entries(ROUTES).map(([command, route]) => {
+    const skill = route.skillId ? skillEvidence(manifest, route.skillId) : null;
+    return {
+      command, family: route.family, targetSkillId: route.skillId ?? null,
+      status: route.special ? 'ready' : skill?.status ?? 'not_evaluated',
+      canStart: route.special ? true : skill?.canStart === true,
+      requiresConfirmation: route.special !== 'stop_autonomy',
+      summary: route.summary,
+      sources: [...route.sources]
+    };
+  });
+  const unsupported = Object.entries(UNSUPPORTED).map(([command, reason]) => ({
+    command, status: 'blocked', canStart: false, reason
+  }));
+  return {
+    version: VERSION,
+    mode: 'authenticated_player_behavior_adapter',
+    sources: SOURCES.map(source => ({ id: source.id })),
+    commands,
+    unsupported,
+    policy: {
+      sourceScriptsExecuted: false,
+      sourceNpcEntitiesCreated: false,
+      arbitraryCodeExecution: false,
+      directWorldMutation: false,
+      singleBedrockActionOwner: true,
+      freshServerEvidenceRequired: true,
+      serverPostconditionsRequired: true
+    }
+  };
+}
+
+module.exports = { VERSION, SOURCES, ROUTES, UNSUPPORTED, normalize, sourceId,
+  resolveAddonCommand, buildAddonCommandCompatibility };
