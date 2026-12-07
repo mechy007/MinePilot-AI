@@ -194,6 +194,30 @@ public final class WorldSessionProvider extends ContentProvider {
                         result.putStringArray("container_open_descriptions", descriptions.toArray(new String[0]));
                     }
                 }
+                JSONObject automaticMode = gameplay.optJSONObject("automaticMode");
+                if (automaticMode != null) {
+                    result.putBoolean("automatic_mode_enabled", automaticMode.optBoolean("enabled", false));
+                    for (String key : new String[]{"phase", "reason"}) {
+                        String value = automaticMode.optString(key, "");
+                        if (value.matches("[a-z_]{1,72}"))
+                            result.putString("automatic_mode_" + key, value);
+                    }
+                    result.putInt("automatic_mode_cycles_started", Math.max(0,
+                            Math.min(100000, automaticMode.optInt("cyclesStarted", 0))));
+                    result.putInt("automatic_mode_cycles_completed", Math.max(0,
+                            Math.min(100000, automaticMode.optInt("cyclesCompleted", 0))));
+                    result.putInt("automatic_mode_verified_steps", Math.max(0,
+                            Math.min(10000000, automaticMode.optInt("totalVerifiedSteps", 0))));
+                    JSONObject lastCycle = automaticMode.optJSONObject("lastCycle");
+                    if (lastCycle != null) {
+                        String outcome = lastCycle.optString("outcome", "");
+                        String reason = lastCycle.optString("reason", "");
+                        if (outcome.matches("[a-z_]{1,24}"))
+                            result.putString("automatic_mode_last_outcome", outcome);
+                        if (reason.matches("[a-z_]{1,80}"))
+                            result.putString("automatic_mode_last_reason", reason);
+                    }
+                }
                 JSONObject agent = gameplay.optJSONObject("gameplayAgent");
                 if (agent != null) {
                     result.putBoolean("agent_active", agent.optBoolean("active",false));
