@@ -319,6 +319,7 @@ test('crafting-table setup skill requires fresh server inventory and all placeme
 });
 
 test('resource progression is a read-only cross-skill plan and blocks mining until the crafting-table pickaxe chain exists', () =>
+ {
   const { world, manifest } = fixture();
   const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS
     .find(item => item.id === 'plan_resource_progression');
