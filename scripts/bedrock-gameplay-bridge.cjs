@@ -1959,8 +1959,9 @@ class BedrockGameplayBridge {
         const terrain = this.terrain?.snapshot?.() ?? {};
         return { status: 'ok', readOnly: true, executed: false,
           world: {
-            connected: this.closed !== true,
+            sessionClosed: this.closed === true,
             spawned: this.spawned === true,
+            serverPositionFresh: this.positionUsable?.() === true,
             worldReady: this.closed !== true && this.spawned === true &&
               this.positionUsable?.() === true && this.dimension != null,
             position: safePoint(this.position),
