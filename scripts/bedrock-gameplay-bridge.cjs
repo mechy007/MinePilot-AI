@@ -1717,6 +1717,7 @@ class BedrockGameplayBridge {
         state: 'awaiting_server_confirmation', status: 'awaiting_server_confirmation',
         resource: this.pendingResourceGather.resource,
         blockName: this.pendingResourceGather.blockName, position: { ...this.pendingResourceGather.position },
+        targetSource: this.pendingResourceGather.targetSource,
         blockChanged: this.pendingResourceGather.blockChanged
       } : this.lastResourceGather ? { ...this.lastResourceGather } : { state: 'idle' },
       ...(this.navigationRoute ? { navigationRoute: this.navigationRoute } : {}),
