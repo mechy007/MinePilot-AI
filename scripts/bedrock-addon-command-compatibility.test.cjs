@@ -1,0 +1,105 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  VERSION, normalize, sourceId, resolveAddonCommand, buildAddonCommandCompatibility
+} = require('./bedrock-addon-command-compatibility.cjs');
+
+const manifest = { nativeSkillLibrary: { skills: [
+  { id: 'follow_player', status: 'experimental', reason: 'selected_player_target', canStart: true },
+  { id: 'safe_exploration', status: 'experimental', reason: 'verified_terrain', canStart: true },
+  { id: 'survival_patrol', status: 'experimental', reason: 'survival_ready', canStart: true },
+  { id: 'guardian_companion', status: 'blocked', reason: 'mark_home_first', canStart: false },
+  { id: 'wood_gathering', status: 'manual_experimental', reason: 'explicit_block_target', canStart: true },
+  { id: 'stone_gathering', status: 'manual_experimental', reason: 'verified_pickaxe_required', canStart: false },
+  { id: 'retrieve_observed_drop', status: 'experimental', reason: 'drop_required', canStart: true },
+  { id: 'return_home', status: 'blocked', reason: 'mark_home_first', canStart: false },
+  { id: 'scout_and_return', status: 'blocked', reason: 'mark_home_first', canStart: false },
+  { id: 'escort_and_return', status: 'blocked', reason: 'select_player_first', canStart: false },
+  { id: 'recipe_guide', status: 'ready', reason: 'curated_guide', canStart: true },
+  { id: 'count_logs', status: 'ready', reason: 'fresh_inventory', canStart: true },
+  { id: 'count_planks', status: 'ready', reason: 'fresh_inventory', canStart: true },
+  { id: 'plan_resource_progression', status: 'ready', reason: 'fresh_inventory', canStart: true }
+] } };
+
+test('normalizes source archive names and commands', () => {
+  assert.equal(normalize('AI Player+ v3.0'), 'ai_player_v3_0');
+  assert.equal(sourceId('AI Multiplayer 1.9'), 'ai-multiplayer-1.9');
+  assert.equal(sourceId('AI Player+ v3'), 'ai-player-plus-v3');
+});
+
+test('maps useful player-compatible navigation and survival tasks to native skills', () => {
+  const follow = resolveAddonCommand('AI Player+ v3', 'follow', {}, manifest);
+  const explore = resolveAddonCommand('AI Multiplayer 1.9', 'explore', {}, manifest);
+  const guard = resolveAddonCommand('AI Multiplayer 1.9', 'bodyguard', {}, manifest);
+  assert.equal(follow.targetSkillId, 'follow_player');
+  assert.equal(follow.dispatch.action, 'native_skill_start');
+  assert.equal(explore.targetSkillId, 'safe_exploration');
+  assert.equal(guard.targetSkillId, 'guardian_companion');
+  assert.match(guard.summary, /not yet an attack-capable bodyguard/);
+});
+
+test('requires an explicit integer target for single-block resource gathering', () => {
+  const missing = resolveAddonCommand('AI Multiplayer 1.9', 'gather_wood', {}, manifest);
+  const valid = resolveAddonCommand('AI Player+ v3', 'mine_stone', {
+    position: { x: 1, y: 64, z: -2 }
+  }, manifest);
+  assert.equal(missing.status, 'blocked');
+  assert.equal(missing.reason, 'explicit_integer_block_position_required');
+  assert.equal(valid.targetSkillId, 'stone_gathering');
+  assert.deepEqual(valid.position, { x: 1, y: 64, z: -2 });
+});
+
+test('exposes read-only inventory and recipe observations without confirmation', () => {
+  const inventory = resolveAddonCommand('AI Player+ v3', 'inventory', {}, manifest);
+  const recipes = resolveAddonCommand('AI Multiplayer 1.9', 'recipe_guide', {}, manifest);
+  const logs = resolveAddonCommand('AI Player+ v3', 'count_logs', {}, manifest);
+  assert.equal(inventory.special, 'inspect_inventory');
+  assert.equal(inventory.requiresConfirmation, false);
+  assert.equal(recipes.requiresConfirmation, false);
+  assert.equal(logs.targetSkillId, 'count_logs');
+});
+
+test('requires a registered Odyssey skill ID for crafting and limits the translation to a known skill', () => {
+  const invalid = resolveAddonCommand('AI Player+ v3', 'craft', { odysseySkillId: 'odyssey_run_script' }, manifest);
+  assert.equal(invalid.status, 'blocked');
+  assert.equal(invalid.reason, 'explicit_registered_odyssey_skill_id_required');
+  const allowedId = require('./bedrock-odyssey-skill-library.cjs').CATALOG.compositions[0].id;
+  const valid = resolveAddonCommand('AI Player+ v3', 'craft', { odysseySkillId: 'odyssey_' + allowedId, count: 2 }, manifest);
+  assert.equal(valid.targetSkillId, 'odyssey_' + allowedId);
+  assert.equal(valid.dispatch.execute, true);
+  assert.equal(valid.requiresConfirmation, true);
+});
+
+test('keeps NPC-only or incomplete capabilities explicitly blocked', () => {
+  for (const command of ['attack', 'combat', 'farm', 'trade', 'quest', 'emote', 'rename', 'hide', 'fly', 'fishing']) {
+    const result = resolveAddonCommand('AI Multiplayer 1.9', command, {}, manifest);
+    assert.equal(result.status, 'blocked', command);
+    assert.equal(result.executable, false, command);
+  }
+});
+
+test('stay only stops autonomous ownership and does not claim to control NPC state', () => {
+  const result = resolveAddonCommand('AI Player+ v3', 'stay', {}, manifest);
+  assert.equal(result.special, 'stop_autonomy');
+  assert.equal(result.requiresConfirmation, false);
+  assert.equal(result.dispatch.action, 'stop_autonomy');
+});
+
+test('rejects unknown source packages and invalid resource goals', () => {
+  assert.equal(resolveAddonCommand('unknown.mcaddon', 'follow').reason, 'unknown_source_addon');
+  const plan = resolveAddonCommand('AI Player+ v3', 'plan_resource_progression', {}, manifest);
+  assert.equal(plan.status, 'blocked');
+  assert.equal(plan.reason, 'supported_resource_goal_id_required');
+});
+
+test('publishes a transparent compatibility catalog and no arbitrary execution permissions', () => {
+  const catalog = buildAddonCommandCompatibility(manifest);
+  assert.equal(catalog.version, VERSION);
+  assert.equal(catalog.mode, 'authenticated_player_behavior_adapter');
+  assert.equal(catalog.policy.sourceScriptsExecuted, false);
+  assert.equal(catalog.policy.arbitraryCodeExecution, false);
+  assert.ok(catalog.commands.some(item => item.command === 'follow'));
+  assert.ok(catalog.unsupported.some(item => item.command === 'combat'));
+});
