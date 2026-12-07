@@ -2001,7 +2001,7 @@ class BedrockGameplayBridge {
       if (['consume_food', 'equip_item', 'open_container', 'transfer_items', 'drop_item', 'place_block'].includes(plan.special) &&
           raw.confirmed !== true)
         return { ...plan, reason: 'confirmation_required', dispatchAllowed: false };
-      if (!plan.executable && !['equip_item', 'drop_item'].includes(plan.special))
+      if (!plan.executable)
         return { ...plan, status: 'blocked', reason: plan.targetSkillReason ??
           'required_bedrock_capability_not_ready', dispatchAllowed: false };
       if (plan.special === 'consume_food')
