@@ -31,13 +31,14 @@ const { BedrockTerrainCheck } = require('./bedrock-terrain-check.cjs');
 const { BedrockBlockBreakExecutor } = require('./bedrock-block-break.cjs');
 const { gameplaySkillManifest, tickLearningEngine, tickBedrockSkillEcosystem, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, odysseyCapabilityStates, startBedrockNativeSkill, executeBedrockNativeObservation, planBedrockNativeOdysseySkill } = require('./bedrock-skill-manifest.cjs');
 const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skill-system.cjs');
+const { resolveAddonCommand } = require('./bedrock-addon-command-compatibility.cjs');
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
 const { PositionFeedback } = require('./runtime/bedrock/navigation/position-feedback.cjs');
 
 const MAX_COMMAND_BYTES = 2048;
 const MAX_VISIBLE_PLAYERS = 64;
 const MAX_CHUNKS = 128;
-const COMMAND_ACTIONS = new Set(['status', 'inspect', 'wait', 'stay', 'set_home', 'plan_follow', 'plan_return', 'plan_collect', 'inspect_block', 'plan_food', 'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'advisor_mode', 'advisor_review', 'stop_movement', 'manual_move', 'manual_stop', 'immediate_respawn', 'autonomy_follow', 'follow_player', 'autonomy_stop', 'agent_start', 'agent_stop', 'verified_step', 'experimental_break', 'learning_start', 'native_skill_start', 'learning_stop', 'learning_propose', 'learning_autopilot_start', 'learning_autopilot_stop', 'odyssey_observe', 'odyssey_execute', 'plan_obtain']);
+const COMMAND_ACTIONS = new Set(['status', 'inspect', 'wait', 'stay', 'set_home', 'plan_follow', 'plan_return', 'plan_collect', 'inspect_block', 'plan_food', 'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'advisor_mode', 'advisor_review', 'stop_movement', 'manual_move', 'manual_stop', 'immediate_respawn', 'autonomy_follow', 'follow_player', 'autonomy_stop', 'agent_start', 'agent_stop', 'verified_step', 'experimental_break', 'learning_start', 'native_skill_start', 'addon_compatibility', 'learning_stop', 'learning_propose', 'learning_autopilot_start', 'learning_autopilot_stop', 'odyssey_observe', 'odyssey_execute', 'plan_obtain']);
 const finitePosition = value => value && typeof value === 'object' &&
   ['x', 'y', 'z'].every(key => typeof value[key] === 'number' &&
     Number.isFinite(value[key]) && Math.abs(value[key]) <= 30_000_000);
@@ -1833,7 +1834,7 @@ class BedrockGameplayBridge {
     // Stop, status and disabling suggestions remain possible when stale.
     if (this.layerEight && [
       'plan_follow', 'plan_return', 'plan_collect', 'inspect_block', 'plan_food',
-      'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'learning_start', 'native_skill_start', 'plan_obtain'
+      'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'learning_start', 'native_skill_start', 'addon_compatibility', 'plan_obtain'
     ].includes(raw.action)) {
       const preflight = this.layerEight.allowPreview(this.readinessInput());
       if (!preflight.allowed)
@@ -1939,6 +1940,52 @@ class BedrockGameplayBridge {
     }
     if (raw.action === 'learning_start') {
       return startLearningTask(this, raw.taskId, { confirmed: raw.confirmed });
+    }
+    if (raw.action === 'addon_compatibility') {
+      const args = raw.args && typeof raw.args === 'object' && !Array.isArray(raw.args) ? raw.args : {};
+      const plan = resolveAddonCommand(raw.sourceAddon, raw.command, args, gameplaySkillManifest(this));
+      if (plan.status !== 'preview') return plan;
+      if (plan.special === 'stop_autonomy') {
+        cancelBedrockOdysseyDependencyWorkflow(this, 'addon_stay_mode');
+        cancelBedrockOdysseyCraftWorkflow(this, 'addon_stay_mode');
+        stopLearningTask(this, 'addon_stay_mode');
+        stopLocalAutopilot(this, 'addon_stay_mode');
+        this.gameplayAgent?.stop?.('addon_stay_mode');
+        this.autonomy?.stop?.('addon_stay_mode');
+        return { status: 'ok', reason: 'autonomous_tasks_stopped', manualControlsUnaffected: true };
+      }
+      if (plan.special === 'inspect_inventory') {
+        const inventory = this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 }) ?? null;
+        if (!inventory?.known || inventory.fresh !== true || inventory.fullSnapshotFresh !== true ||
+            inventory.registryKnown !== true || inventory.unresolvedItemCount !== 0)
+          return { status: 'blocked', reason: 'fresh_resolved_server_inventory_required', readOnly: true };
+        return { status: 'ok', reason: 'fresh_authoritative_inventory_observed', readOnly: true, executed: false,
+          inventory };
+      }
+      const definition = NATIVE_SKILL_DEFINITIONS.find(item => item.id === plan.targetSkillId);
+      if (!definition) return { status: 'blocked', reason: 'mapped_bedrock_native_skill_not_registered',
+        targetSkillId: plan.targetSkillId };
+      if (definition.mode === 'read_only' && definition.observationPrimitive)
+        return executeBedrockNativeObservation(this, plan.targetSkillId, args);
+      if (raw.confirmed !== true && plan.requiresConfirmation)
+        return { ...plan, reason: 'confirmation_required', dispatchAllowed: false };
+      if (plan.executable !== true)
+        return { ...plan, status: 'blocked', reason: plan.targetSkillReason ?? 'native_skill_preflight_blocked',
+          dispatchAllowed: false };
+      if (plan.targetSkillId === 'wood_gathering' || plan.targetSkillId === 'stone_gathering')
+        return this.startResourceGather(plan.targetSkillId, args.position, raw.confirmed === true);
+      if (plan.targetSkillId.startsWith('odyssey_')) {
+        const executionArgs = plan.dispatch?.args ?? {};
+        const execution = startBedrockOdysseyDependencyWorkflow(this, plan.targetSkillId, executionArgs, {
+          confirmed: raw.confirmed === true
+        });
+        const executable = execution.accepted === true || execution.status === 'completed';
+        return { ...execution, executable, dispatchAllowed: executable, compatibilityRoute: 'addon_command' };
+      }
+      const started = startBedrockNativeSkill(this, evaluateCapabilities(this), learningEngineFor(this),
+        plan.targetSkillId, { confirmed: raw.confirmed === true });
+      return { ...started, compatibilityRoute: 'addon_command', sourceAddon: plan.source,
+        requestedCommand: plan.command, targetSkillId: plan.targetSkillId };
     }
     if (raw.action === 'native_skill_start') {
       const definition = NATIVE_SKILL_DEFINITIONS.find(item => item.id === raw.skillId);
@@ -3249,6 +3296,15 @@ class BedrockGameplayBridge {
         ...(Number.isInteger(result.selectedSlot) ? { selectedSlot: result.selectedSlot } : {}),
         awaitingServerConfirmation: result.awaitingServerConfirmation === true
       } : {}),
+      ...(command?.action === 'addon_compatibility' ? { addonCommand: {
+        sourceAddon: typeof command.sourceAddon === 'string' ? command.sourceAddon : null,
+        command: typeof command.command === 'string' ? command.command : null,
+        targetSkillId: typeof result.targetSkillId === 'string' ? result.targetSkillId : null,
+        compatibility: result.compatible === true,
+        status: typeof result.status === 'string' ? result.status : 'unknown',
+        reason: typeof result.reason === 'string' ? result.reason.slice(0, 120) : null,
+        dispatchAccepted: result.accepted === true || result.status === 'accepted' || result.status === 'ok'
+      } } : {}),
       ...(command?.action === 'odyssey_observe' && result.status === 'ok' ? {
         primitive: result.primitive, result: result.result, observedAt: result.observedAt,
         verifiedBy: result.verifiedBy, readOnly: true, executed: false
