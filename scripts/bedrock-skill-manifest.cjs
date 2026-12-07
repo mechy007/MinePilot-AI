@@ -17,7 +17,7 @@ const { buildBedrockSkillEcosystem, tickBedrockSkillWorkflow, skillWorkflowSnaps
 const TYPES=Object.freeze([
   'observe_world','world_memory','recognize_hostiles','explore',
   'follow_player','return_home','collect_observed_drops','auto_respawn',
-  'mine','eat_food','attack_hostile','craft','block_placement','container_open','container_transfer','build_shelter'
+  'mine','inventory_transactions','eat_food','attack_hostile','craft','block_placement','container_open','container_transfer','build_shelter'
 ]);
 
 const CURRICULUM=Object.freeze([
@@ -67,6 +67,11 @@ function evaluateCapabilities(world) {
     (recipes.supported??0)>0&&playerInventory?.known===true&&playerInventory?.fresh===true&&
     playerInventory?.fullSnapshotFresh===true&&playerInventory?.registryKnown===true&&
     playerInventory?.unresolvedItemCount===0;
+  const inventoryTransactionsReady=ready&&Boolean(world?.gameplayTransactions)&&
+    world?.stackRequests?.snapshot?.().enabled===true&&
+    playerInventory?.known===true&&playerInventory?.fresh===true&&
+    playerInventory?.fullSnapshotFresh===true&&playerInventory?.registryKnown===true&&
+    playerInventory?.unresolvedItemCount===0;
   const result={
     observe_world:ready?one('ready','server_observations') : one('blocked','world_not_ready'),
     world_memory:ready&&world?.intelligence?
@@ -89,6 +94,11 @@ function evaluateCapabilities(world) {
       one('protocol_only','device_host_respawn_unverified'):
       one('blocked','world_or_respawn_unavailable'),
     mine:one('manual_experimental','single_block_action_needs_user_confirmation'),
+    inventory_transactions: inventoryTransactionsReady
+      ?one('experimental','fresh_resolved_player_inventory_and_server_authoritative_stack_requests')
+      :one('blocked',!ready?'world_not_ready'
+        :world?.stackRequests?.snapshot?.().enabled!==true?'server_authoritative_inventory_not_negotiated'
+          :'fresh_resolved_player_inventory_required'),
     eat_food:ready && world?.gameplayTransactions && world?.stackRequests?.snapshot?.().enabled === true &&
       Number.isFinite(world?.lifeSenses?.hunger) && world.lifeSenses.hunger < 20 &&
       Number.isFinite(world?.lifeSenses?.vitalObservedAt?.hunger) &&
