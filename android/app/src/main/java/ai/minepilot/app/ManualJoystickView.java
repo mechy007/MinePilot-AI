@@ -138,7 +138,7 @@ public final class ManualJoystickView extends View {
                     endTracking();
                 return true;
             case MotionEvent.ACTION_UP:
-                if (trackingTouch) endTracking();
+                if (trackingTouch) cancelCurrentTouch();
                 performClick();
                 return true;
             case MotionEvent.ACTION_CANCEL:
