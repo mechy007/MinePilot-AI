@@ -1529,7 +1529,7 @@ public final class DashboardActivity extends Activity {
                             .put("queueStage", queueStage)
                             .put("requestId", receipt == null ? "" : receipt.getString("request_id", ""))
                             .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
-                                    : receipt.getString("reason", "manual_stop_not_queued"));
+                                    : receipt.getString("reason", queued ? "" : "runtime_queue_not_confirmed"));
                 } catch (org.json.JSONException ignored) {}
                 RuntimeLog.record(this, queued ? "manual_stop_queued" : "manual_stop_queue_rejected", details);
             } else if (dispatch.generation == manualControlGeneration &&
@@ -1556,7 +1556,7 @@ public final class DashboardActivity extends Activity {
                             .put("queueStage", queueStage)
                             .put("requestId", receipt == null ? "" : receipt.getString("request_id", ""))
                             .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
-                                    : receipt.getString("reason", "manual_input_not_queued"));
+                                    : receipt.getString("reason", queued ? "" : "runtime_queue_not_confirmed"));
                 } catch (org.json.JSONException ignored) {}
                 RuntimeLog.record(this, queued ? "manual_input_queued" : "manual_input_queue_rejected", outcome);
                 if (!queued) {
