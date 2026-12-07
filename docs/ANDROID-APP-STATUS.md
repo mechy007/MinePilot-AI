@@ -12,6 +12,8 @@ No live Android Minecraft PE single-player/friend-world acceptance test has been
 
 The Android dashboard now distinguishes an IPC command queued for the runtime from runtime controller observations and authoritative server-position evidence. Manual touch cancellation now clears held pointers and queues a final neutral stop on STOP and lifecycle interruption, but its multi-touch behavior still needs the acceptance test in [Movement reliability validation](MOVEMENT-RELIABILITY-VALIDATION.md).
 
+The runtime-enabled ARM64 debug APK opens MinePilot’s dashboard. The Xbox tab provides Microsoft sign-in, account switching, a friend gamertag or XUID field, and a join action. On a new account, MinePilot opens the Microsoft approval page with the code filled in, displays the code, and polls for approval. When a user starts a join before signing in, the same flow continues into world discovery and connection after Microsoft approval.
+
 
 ## Install and try the connection
 
