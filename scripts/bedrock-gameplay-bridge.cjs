@@ -1962,6 +1962,31 @@ class BedrockGameplayBridge {
         return { status: 'ok', reason: 'fresh_authoritative_inventory_observed', readOnly: true, executed: false,
           inventory };
       }
+      if (['consume_food', 'equip_item', 'open_container', 'transfer_items', 'drop_item', 'place_block'].includes(plan.special) &&
+          raw.confirmed !== true)
+        return { ...plan, reason: 'confirmation_required', dispatchAllowed: false };
+      if (plan.special === 'consume_food')
+        return this.gameplayTransactions?.startConsumeFood?.(raw.requestId, args.sourceAddress, true) ??
+          { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      if (plan.special === 'equip_item')
+        return this.gameplayTransactions?.startEquip?.(raw.requestId, args.sourceAddress,
+          args.destinationAddress, true) ??
+          { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      if (plan.special === 'open_container')
+        return this.containerOpenExecutor?.start?.(raw.requestId, args.position, args.face ?? 1, true) ??
+          { status: 'blocked', reason: 'container_open_executor_unavailable' };
+      if (plan.special === 'transfer_items')
+        return this.gameplayTransactions?.startTransfer?.(raw.requestId, args.sourceAddress,
+          args.destinationAddress, args.count ?? 1, true) ??
+          { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      if (plan.special === 'drop_item')
+        return this.gameplayTransactions?.startDrop?.(raw.requestId, args.sourceAddress,
+          args.count ?? 1, true) ??
+          { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      if (plan.special === 'place_block')
+        return this.survivalPlacement?.start?.(raw.requestId, args.supportPosition,
+          args.face ?? 1, true) ??
+          { status: 'blocked', reason: 'survival_placement_executor_unavailable' };
       if (raw.confirmed !== true && plan.requiresConfirmation)
         return { ...plan, reason: 'confirmation_required', dispatchAllowed: false };
       if (plan.targetSkillId.startsWith('odyssey_')) {
