@@ -138,7 +138,10 @@ public final class ManualJoystickView extends View {
                     endTracking();
                 return true;
             case MotionEvent.ACTION_UP:
-                if (trackingTouch) cancelCurrentTouch();
+                // A normal finger lift is a real input release. Unlike the
+                // emergency STOP path, it must emit a neutral vector so the
+                // runtime cancels its held movement instead of waiting for expiry.
+                ManualMovementInput.finishTrackedTouch(trackingTouch, this::endTracking);
                 performClick();
                 return true;
             case MotionEvent.ACTION_CANCEL:

@@ -11,4 +11,14 @@ final class ManualMovementInput {
         if (!Float.isFinite(lastX) || !Float.isFinite(lastY)) return true;
         return Math.hypot(x - lastX, y - lastY) >= MIN_VECTOR_DELTA;
     }
+
+    /**
+     * Completes a normal joystick touch and emits its release exactly once.
+     * STOP/lifecycle cancellation deliberately uses a separate silent path.
+     */
+    static boolean finishTrackedTouch(boolean trackingTouch, Runnable release) {
+        if (!trackingTouch || release == null) return false;
+        release.run();
+        return true;
+    }
 }
