@@ -95,6 +95,12 @@ test('maps add-on awareness behaviors to read-only world, survival, threat and t
   assert.equal(world.requiresConfirmation, false);
   assert.equal(survival.special, 'inspect_survival');
   assert.equal(threats.special, 'inspect_threats');
+  assert.equal(survival.executable, false, 'survival perception must be capability-gated');
+  const perceptionReady = { ...manifest, skills: [
+    { name: 'recognize_hostiles', state: 'partial', reason: 'observed_entities_only' }
+  ] };
+  assert.equal(resolveAddonCommand('AI Multiplayer 1.9', 'inspect_survival', {}, perceptionReady).executable, true);
+  assert.equal(resolveAddonCommand('AI Multiplayer 1.9', 'inspect_threats', {}, perceptionReady).executable, true);
   assert.equal(blocks.targetSkillId, 'inspect_blocks_around');
   assert.equal(aboveMissing.status, 'blocked');
   assert.equal(above.targetSkillId, 'inspect_block_above');
