@@ -670,4 +670,196 @@ class BedrockGameplayAgent {
       serverVerified:this.verified>0};
   }
 }
-module.exports={BedrockGameplayAgent};
+const AUTO_MODE_RESTART_DELAY_MS = 1500;
+const AUTO_MODE_RETRY_DELAY_MS = 1000;
+const AUTO_MODE_MIN_VERIFIED_STEPS = 3;
+const AUTO_MODE_WAIT_REASONS = new Set([
+  'world_not_ready', 'world_or_respawn_not_ready', 'respawn_not_ready',
+  'survival_safety_override', 'manual_control_active', 'server_position_stale',
+  'authoritative_movement_unavailable', 'verified_terrain_unavailable',
+  'movement_unavailable', 'block_break_busy'
+]);
+
+/**
+ * Session-scoped automatic survival controller. One explicit user enable
+ * authorizes bounded "auto" gameplay cycles. The existing gameplay agent
+ * remains the sole movement owner. A new cycle starts only after the previous
+ * cycle ended on its normal budget with enough verified server progress.
+ */
+class BedrockAutomaticMode {
+  constructor(options = {}) {
+    this.clock = options.clock ?? Date.now;
+    this.enabled = false;
+    this.phase = 'idle';
+    this.reason = 'disabled';
+    this.world = null;
+    this.dimension = null;
+    this.startedAt = null;
+    this.nextStartAt = 0;
+    this.ownsAgent = false;
+    this.cyclesStarted = 0;
+    this.cyclesCompleted = 0;
+    this.totalVerifiedSteps = 0;
+    this.lastCycle = null;
+  }
+
+  preflight(world) {
+    if (!world || world.closed) return 'session_closed';
+    if (!world.spawned || world.dimension == null) return 'world_not_ready';
+    if (world.respawnRecovery?.state && world.respawnRecovery.state !== 'alive')
+      return 'respawn_not_ready';
+    if (world.gameplayWorld?.().safetyHold) return 'survival_safety_override';
+    const movement = world.movement?.snapshot?.() ?? {};
+    const lease = world.skillCoordinator?.snapshot?.()?.lease;
+    if (movement.manualOverrideActive === true || lease?.owner === 'manual_control')
+      return 'manual_control_active';
+    if (world.autonomy?.snapshot?.()?.active) return 'follow_autonomy_busy';
+    if (typeof world.gameplayAgent?.start !== 'function')
+      return 'gameplay_agent_unavailable';
+    return world.gameplayAgent.readiness?.(world) ?? null;
+  }
+
+  start(world, options = {}) {
+    if (options.confirmed !== true)
+      return { status: 'rejected', reason: 'confirmation_required' };
+    if (this.enabled) return { status: 'rejected', reason: 'automatic_mode_already_enabled' };
+    if (!world || typeof world !== 'object' || !world.gameplayAgent)
+      return { status: 'rejected', reason: 'gameplay_agent_unavailable' };
+    if (world.gameplayAgent.snapshot?.()?.active)
+      return { status: 'rejected', reason: 'gameplay_agent_busy' };
+    if (world.autonomy?.snapshot?.()?.active)
+      return { status: 'rejected', reason: 'follow_autonomy_busy' };
+
+    this.enabled = true;
+    this.phase = 'preflight';
+    this.reason = 'automatic_mode_arming';
+    this.world = world;
+    this.dimension = world.dimension;
+    this.startedAt = this.clock();
+    this.nextStartAt = this.startedAt;
+    this.ownsAgent = false;
+    this.cyclesStarted = 0;
+    this.cyclesCompleted = 0;
+    this.totalVerifiedSteps = 0;
+    this.lastCycle = null;
+    this.tick();
+    if (!this.enabled) return { status: 'rejected', reason: this.reason };
+    return {
+      status: 'accepted',
+      reason: this.ownsAgent ? 'automatic_survival_mode_started'
+        : 'automatic_mode_armed_waiting_for_readiness',
+      automaticMode: this.snapshot()
+    };
+  }
+
+  tick() {
+    if (!this.enabled) return this.snapshot();
+    const world = this.world;
+    if (!world || world.closed) {
+      this.stop('session_closed');
+      return this.snapshot();
+    }
+    if (world.dimension !== this.dimension) {
+      this.stop('dimension_changed');
+      return this.snapshot();
+    }
+
+    const agent = world.gameplayAgent;
+    const current = agent?.snapshot?.() ?? {};
+    if (current.active === true) {
+      if (!this.ownsAgent) {
+        this.stop('external_gameplay_agent_started');
+        return this.snapshot();
+      }
+      this.phase = current.phase === 'paused' ? 'paused' : 'running';
+      this.reason = current.reason ?? 'automatic_survival_cycle_running';
+      return this.snapshot();
+    }
+
+    if (this.ownsAgent) {
+      this.ownsAgent = false;
+      const verified = Number.isInteger(current.serverVerifiedSteps)
+        ? Math.max(0, current.serverVerifiedSteps) : 0;
+      const attempted = Number.isInteger(current.attemptedSteps)
+        ? Math.max(0, current.attemptedSteps) : 0;
+      const terminalReason = typeof current.reason === 'string' ? current.reason : 'unknown_agent_terminal';
+      this.cyclesCompleted++;
+      this.totalVerifiedSteps += verified;
+      this.lastCycle = {
+        reason: terminalReason, verifiedSteps: verified,
+        attemptedSteps: attempted, completedAt: this.clock(),
+        outcome: terminalReason === 'gameplay_run_budget_exhausted' &&
+          verified >= AUTO_MODE_MIN_VERIFIED_STEPS ? 'verified' : 'stopped'
+      };
+      if (this.lastCycle.outcome === 'verified') {
+        this.phase = 'cooldown';
+        this.reason = 'verified_cycle_complete_restart_scheduled';
+        this.nextStartAt = this.clock() + AUTO_MODE_RESTART_DELAY_MS;
+      } else {
+        this.stop('automatic_cycle_stopped_' + terminalReason);
+      }
+      return this.snapshot();
+    }
+
+    if (this.clock() < this.nextStartAt) return this.snapshot();
+    const blocker = this.preflight(world);
+    if (blocker) {
+      if (AUTO_MODE_WAIT_REASONS.has(blocker)) {
+        this.phase = 'waiting';
+        this.reason = blocker;
+        this.nextStartAt = this.clock() + AUTO_MODE_RETRY_DELAY_MS;
+      } else {
+        this.stop(blocker);
+      }
+      return this.snapshot();
+    }
+
+    const started = agent.start(world, { confirmed: true, goal: 'auto' });
+    if (started?.status === 'accepted') {
+      this.ownsAgent = true;
+      this.cyclesStarted++;
+      this.phase = 'running';
+      this.reason = 'automatic_survival_cycle_started';
+      return this.snapshot();
+    }
+    const failure = started?.reason ?? 'automatic_agent_start_failed';
+    if (AUTO_MODE_WAIT_REASONS.has(failure)) {
+      this.phase = 'waiting';
+      this.reason = failure;
+      this.nextStartAt = this.clock() + AUTO_MODE_RETRY_DELAY_MS;
+    } else {
+      this.stop(failure);
+    }
+    return this.snapshot();
+  }
+
+  stop(reason = 'user_disabled_automatic_mode') {
+    const world = this.world;
+    const shouldStopAgent = this.ownsAgent &&
+      world?.gameplayAgent?.snapshot?.()?.active === true;
+    this.enabled = false;
+    this.phase = 'idle';
+    this.reason = reason;
+    this.world = null;
+    this.dimension = null;
+    this.ownsAgent = false;
+    this.nextStartAt = 0;
+    if (shouldStopAgent) world.gameplayAgent.stop(reason);
+    return { status: 'ok', reason: 'automatic_mode_stopped', stopReason: reason };
+  }
+
+  snapshot() {
+    return {
+      enabled: this.enabled, mode: 'autonomous_survival',
+      phase: this.phase, reason: this.reason,
+      cyclesStarted: this.cyclesStarted, cyclesCompleted: this.cyclesCompleted,
+      totalVerifiedSteps: this.totalVerifiedSteps, startedAt: this.startedAt,
+      nextStartAt: this.enabled ? this.nextStartAt : null,
+      lastCycle: this.lastCycle ? { ...this.lastCycle } : null,
+      autonomousMining: false, autonomousCombat: false,
+      autonomousCrafting: false, autonomousBuilding: false
+    };
+  }
+}
+
+module.exports={BedrockGameplayAgent,BedrockAutomaticMode};
