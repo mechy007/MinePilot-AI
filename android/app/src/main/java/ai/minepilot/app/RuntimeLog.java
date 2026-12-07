@@ -105,10 +105,12 @@ final class RuntimeLog {
             case "runtime_ready" -> "Android runtime ready";
             case "runtime_failed" -> "Android runtime failed";
             case "runtime_interrupted" -> "Android runtime interrupted";
-            case "manual_input_sent" -> "Android manual input dispatched";
-            case "manual_input_accepted" -> "IPC queued manual input";
-            case "manual_input_rejected" -> "IPC rejected manual input";
-            case "manual_input_released" -> "Android manual input released";
+            case "manual_input_submit_attempt" -> "Android manual input submission attempted";
+            case "manual_input_queued" -> "Manual input queued for runtime (not server-confirmed)";
+            case "manual_input_queue_rejected" -> "Runtime IPC did not queue manual input";
+            case "manual_stop_queued" -> "Manual stop queued for runtime (not execution-confirmed)";
+            case "manual_stop_queue_rejected" -> "Runtime IPC did not queue manual stop";
+            case "manual_runtime_observed" -> "Runtime movement state observed";
             case "app_command_sent" -> "Android gameplay command dispatched";
             case "app_command_accepted" -> "IPC queued gameplay command";
             case "app_command_rejected" -> "IPC rejected gameplay command";
@@ -255,7 +257,8 @@ final class RuntimeLog {
     static boolean hasFailure(JSONObject event) {
         String phase = event.optString("phase");
         if (java.util.Arrays.asList("failed", "runtime_failed", "account_failed", "disconnected",
-                "runtime_interrupted", "manual_input_rejected", "app_command_rejected").contains(phase)) return true;
+                "runtime_interrupted", "manual_input_queue_rejected", "manual_stop_queue_rejected",
+                "app_command_rejected").contains(phase)) return true;
         if (event.optInt("httpStatus") >= 400 || event.optInt("nethernetCode") > 0 ||
                 event.optInt("bedrockCode", -1) >= 0 || event.has("error")) return true;
         JSONObject details = event.optJSONObject("details");
