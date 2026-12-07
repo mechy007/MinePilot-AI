@@ -6,7 +6,8 @@
 
 const { CATALOG } = require('./bedrock-odyssey-skill-library.cjs');
 const VERSION = 'minepilot.addon-command-compatibility.v1';
-const VALID_ODYSSEY_SKILLS = new Set((CATALOG?.compositions ?? []).map(item => item.id));
+const VALID_ODYSSEY_SKILLS = new Set((CATALOG?.compositions ?? [])
+  .filter(item => item.family === 'craft').map(item => item.id));
 const SOURCES = Object.freeze([
   { id: 'ai-multiplayer-1.9', aliases: ['ai multiplayer 1.9', 'ai-multiplayer-1.9', 'ai_multiplayer_1_9'] },
   { id: 'ai-player-plus-v3', aliases: ['ai player plus v3', 'ai player+ v3', 'ai player+ v3.0', 'ai player plus v3.0', 'ai-player-plus-v3.0', 'ai_player_plus_v3'] }
@@ -194,7 +195,7 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
     const skillId = typeof args?.odysseySkillId === 'string' ? args.odysseySkillId.trim() : '';
     if (!/^odyssey_[a-z0-9_]{2,80}$/.test(skillId) || !VALID_ODYSSEY_SKILLS.has(skillId.slice('odyssey_'.length)))
       return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
-        command: normalizedCommand, reason: 'explicit_registered_odyssey_skill_id_required',
+        command: normalizedCommand, reason: 'explicit_registered_bedrock_crafting_skill_id_required',
         detail: 'Recipe execution is limited to the existing Bedrock recipe/dependency executors.' };
     return { status: 'preview', compatible: true, executable: true, source: resolvedSource,
       command: normalizedCommand, targetSkillId: skillId, requiresConfirmation: true,
