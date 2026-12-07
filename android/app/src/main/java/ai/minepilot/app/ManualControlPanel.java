@@ -27,6 +27,7 @@ public final class ManualControlPanel extends LinearLayout {
     private final ArrayList<View> gatedControls = new ArrayList<>();
     private final ArrayList<Runnable> activeControlReleases = new ArrayList<>();
     private boolean controlEnabled;
+    private boolean releasingInputs;
 
     public ManualControlPanel(Context context, Listener listener) {
         super(context);
@@ -77,9 +78,7 @@ public final class ManualControlPanel extends LinearLayout {
         look.addView(actions);
         Button stop = button("STOP", true);
         stop.setContentDescription("Stop all manual movement");
-        stop.setOnClickListener(view -> {
-            if (this.listener != null) this.listener.onStop();
-        });
+        stop.setOnClickListener(view -> releaseAllInputs());
         LayoutParams stopParams = new LayoutParams(-1, dp(50));
         stopParams.topMargin = dp(4);
         look.addView(stop, stopParams);
@@ -101,10 +100,28 @@ public final class ManualControlPanel extends LinearLayout {
             view.setEnabled(true);
             view.setAlpha(enabled ? 1f : 0.58f);
         }
-        if (changed && !enabled) {
+        if (changed && !enabled) releaseAllInputs();
+    }
+
+    /**
+     * Cancels every active pointer before issuing one final neutral stop.
+     * Release callbacks are suppressed during cancellation so a held button
+     * cannot enqueue another movement pulse while the remaining controls clear.
+     */
+    public void releaseAllInputs() {
+        releasingInputs = true;
+        try {
+            joystick.cancelCurrentTouch();
             for (Runnable release : activeControlReleases) release.run();
-            if (listener != null) listener.onStop();
+        } finally {
+            releasingInputs = false;
         }
+        if (listener != null) listener.onStop();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        releaseAllInputs();
+        super.onDetachedFromWindow();
     }
 
     private void addControl(LinearLayout row, String title, String mode, boolean action) {
@@ -118,7 +135,7 @@ public final class ManualControlPanel extends LinearLayout {
             control.setPressed(false);
             if (control.getParent() != null)
                 control.getParent().requestDisallowInterceptTouchEvent(false);
-            if (listener != null) {
+            if (listener != null && !releasingInputs) {
                 if (action) listener.onActionChanged(mode, false);
                 else listener.onLookChanged(mode, false);
             }
