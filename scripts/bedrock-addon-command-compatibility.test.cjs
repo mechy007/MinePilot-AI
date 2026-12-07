@@ -42,7 +42,7 @@ test('maps useful player-compatible navigation and survival tasks to native skil
   assert.equal(sprint.targetSkillId, 'automated_sprint');
   assert.equal(jump.targetSkillId, 'automated_jump');
   assert.equal(guard.targetSkillId, 'guardian_companion');
-  assert.match(guard.summary, /not yet an attack-capable bodyguard/);
+  assert.match(guard.summary, /verified combat remains unavailable/);
 });
 
 test('requires an explicit integer target for single-block resource gathering', () => {
