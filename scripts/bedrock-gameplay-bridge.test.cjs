@@ -36,6 +36,42 @@ function initialized(client, bridge) {
   // later tests assert zero unsolicited *gameplay* input packets.
   client.sent.length = 0;
 }
+test('automatic mode start and stop commands reach the session controller', () => {
+  const client = new Client();
+  const calls = [];
+  let enabled = false;
+  const automaticMode = {
+    snapshot() { return { enabled }; },
+    start(world, options) {
+      calls.push({ action: 'start', world, options });
+      enabled = true;
+      return { status: 'accepted', reason: 'automatic_survival_mode_started' };
+    },
+    stop(reason) {
+      calls.push({ action: 'stop', reason });
+      enabled = false;
+      return { status: 'ok', reason: 'automatic_mode_stopped' };
+    }
+  };
+  const bridge = new BedrockGameplayBridge(client, { automaticMode });
+  const started = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'automatic-mode-start',
+    action: 'automatic_mode_start', confirmed: true
+  });
+  assert.equal(started.status, 'accepted');
+  assert.equal(calls[0].action, 'start');
+  assert.equal(calls[0].world, bridge);
+  assert.deepEqual(calls[0].options, { confirmed: true });
+
+  const stopped = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'automatic-mode-stop',
+    action: 'automatic_mode_stop'
+  });
+  assert.equal(stopped.status, 'ok');
+  assert.deepEqual(calls[1], { action: 'stop', reason: 'user_disabled_automatic_mode' });
+  bridge.stop();
+});
+
 test('odyssey dropItem dispatches through the shared confirmed inventory transaction executor', () => {
   const client = new Client();
   const calls = [];
