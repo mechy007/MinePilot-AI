@@ -3044,8 +3044,19 @@ class BedrockGameplayBridge {
     // runner has its own request correlation and only advances on server proof.
     let failed = false;
     try { tickBedrockSkillEcosystem(this); } catch { failed = true; }
-    try { tickBedrockOdysseyDependencyWorkflow(this); } catch { failed = true; }
-    try { this.tickCraftingTableSetup(); } catch { failed = true; }
+    let dependencyOwnsTableTick = false;
+    try {
+      const dependencyBeforeTick = snapshotBedrockOdysseyDependencyWorkflow(this);
+      tickBedrockOdysseyDependencyWorkflow(this);
+      dependencyOwnsTableTick = dependencyBeforeTick?.status === 'running' &&
+        dependencyBeforeTick?.activeStep?.skillId === 'prepare_crafting_table_session';
+    } catch { failed = true; }
+    // The dependency engine advances the setup machine itself while it owns
+    // this step. Direct setup runs are advanced here only when no dependency
+    // step already ticked it, preventing two transitions in one control cycle.
+    if (!dependencyOwnsTableTick) {
+      try { this.tickCraftingTableSetup(); } catch { failed = true; }
+    }
     this.learningTickStatus = failed
       ? { state: 'error', reason: 'learning_or_odyssey_tick_failed' }
       : { state: 'healthy', reason: 'runtime_tick_ok' };
