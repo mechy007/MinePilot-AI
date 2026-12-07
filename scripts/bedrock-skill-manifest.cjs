@@ -6,6 +6,7 @@ const {
 } = require('./bedrock-odyssey-skill-library.cjs');
 const { bedrockNativeSkillCatalog, startBedrockNativeSkill, executeBedrockNativeObservation, planBedrockNativeOdysseySkill } = require('./bedrock-native-skill-system.cjs');
 const { skillProgressionSnapshot } = require('./bedrock-skill-progression.cjs');
+const { buildAddonFeatureAdaptation } = require('./bedrock-addon-feature-adaptation.cjs');
 const { buildBedrockSkillEcosystem, tickBedrockSkillWorkflow, skillWorkflowSnapshot } = require('./bedrock-skill-ecosystem.cjs');
 
 /**
@@ -239,6 +240,7 @@ function gameplaySkillManifest(world) {
   return {
     ...manifest,
     nativeSkillLibrary: bedrockNativeSkillCatalog(world, manifest, engine, odysseyCapabilities),
+    addonFeatureAdaptation: buildAddonFeatureAdaptation(manifest),
     skillProgression: skillProgressionSnapshot({ worldReady: manifest.worldReady, navigationReady: manifest.localNavigationReady }),
     skillEcosystem: buildBedrockSkillEcosystem(world, manifest, engine),
     activeSkillWorkflow: skillWorkflowSnapshot(world),
