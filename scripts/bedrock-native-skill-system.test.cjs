@@ -78,6 +78,16 @@ test('catalog is explicitly Bedrock-native and never advertises Java runtime exe
     .every(skill => skill.status === 'unsupported'));
 });
 
+test('catalog fails individual skills closed when optional Bedrock readiness adapters throw', () => {
+  const { world, manifest } = fixture();
+  world.inventoryLedger.playerInventory = () => { throw new Error('inventory adapter failure'); };
+  const catalog = bedrockNativeSkillCatalog(world, manifest);
+  const progression = catalog.skills.find(skill => skill.id === 'plan_resource_progression');
+  assert.equal(progression.status, 'blocked');
+  assert.equal(progression.reason, 'skill_readiness_evaluation_failed');
+  assert.ok(catalog.skills.some(skill => skill.id === 'inspect_world' && skill.status === 'ready'));
+});
+
 test('world and inventory inspection require live Bedrock evidence', () => {
   const { world, manifest } = fixture();
   assert.equal(evaluateBedrockSkill({ id: 'inspect_world' }, world, manifest).status, 'ready');

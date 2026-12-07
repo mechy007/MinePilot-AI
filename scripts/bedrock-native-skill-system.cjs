@@ -224,7 +224,14 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
 function bedrockNativeSkillCatalog(world, manifest, engine = null, odysseyCapabilities = {}) {
   const now = typeof world?.clock === 'function' ? world.clock() : Date.now();
   const skills = DEFINITIONS.map(definition => {
-    const evaluated = evaluateBedrockSkill(definition, world, manifest, engine);
+    let evaluated;
+    try {
+      evaluated = evaluateBedrockSkill(definition, world, manifest, engine);
+    } catch (_) {
+      // Catalog rendering must remain available when an optional Bedrock adapter
+      // throws while reporting readiness. Fail this skill closed, not the catalog.
+      evaluated = { status: 'blocked', reason: 'skill_readiness_evaluation_failed', canStart: false };
+    }
     return { ...definition, ...evaluated, edition: 'bedrock', progression: getSkillProgression(definition.progressionId) };
   });
   const counts = { ready: 0, experimental: 0, manual_experimental: 0, blocked: 0 };
