@@ -585,7 +585,9 @@ function dispatchNext(world, state) {
           return finish(world, state, 'blocked', 'crafting_table_setup_recheck_failed:' + prepared.reason);
         continue;
       }
-      const setup = world.startCraftingTableSetup?.() ??
+      // The parent dependency workflow is user-confirmed at start; carry that
+      // authorization into this deferred server-verified table setup step.
+      const setup = world.startCraftingTableSetup?.(true) ??
         { status: 'blocked', reason: 'verified_crafting_table_setup_executor_unavailable' };
       if (setup.status === 'completed' && setup.verified === true &&
           world.hasOpenCraftingTable?.() === true) {
@@ -616,7 +618,9 @@ function dispatchNext(world, state) {
     }
     if (step.skillId === 'craft_wooden_pickaxe' &&
         typeof world.hasOpenCraftingTable === 'function' && !world.hasOpenCraftingTable()) {
-      const setup = world.startCraftingTableSetup?.() ??
+      // The parent dependency workflow is user-confirmed at start; carry that
+      // authorization into this deferred server-verified table setup step.
+      const setup = world.startCraftingTableSetup?.(true) ??
         { status: 'blocked', reason: 'verified_crafting_table_setup_executor_unavailable' };
       if (setup.status === 'completed' && setup.verified === true && world.hasOpenCraftingTable()) {
         step.reason = 'crafting_table_session_already_verified';
