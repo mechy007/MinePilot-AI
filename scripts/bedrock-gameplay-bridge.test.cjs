@@ -2255,7 +2255,7 @@ test('stone gathering verifies the fresh item in the currently selected hotbar s
   const bridge = new BedrockGameplayBridge(client, {
     clock: () => now, terrain,
     layerThree: { reset() {}, hotbarItems: () => held },
-    inventoryLedger: { reset() {}, playerInventory: () => inventory },
+    inventoryLedger: { reset() {}, snapshot: () => ({}), playerInventory: () => inventory },
     blockBreaker: { start: () => { breakCalls++; return { status: 'accepted' }; },
       snapshot: () => ({}), abort() {} },
     movement: { stop() {}, stopPresence() {}, snapshot() { return { active: false, presenceActive: true }; } }
@@ -2727,7 +2727,7 @@ test('stone gathering automatically resumes after the server confirms the select
     unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now, items: []
   };
   const layerThree = {
-    reset() {},
+    reset() {}, snapshot() { return {}; },
     hotbarItems() {
       return { known: true, observedAt: now, slots: [
         { slot: 2, itemName: 'minecraft:wooden_pickaxe', count: 1, networkId: 42 }
@@ -2758,7 +2758,7 @@ test('stone gathering automatically resumes after the server confirms the select
   };
   const bridge = new BedrockGameplayBridge(client, {
     clock: () => now, terrain, blockBreaker, movement, layerThree,
-    inventoryLedger: { reset() {}, playerInventory: () => inventory }
+    inventoryLedger: { reset() {}, snapshot: () => ({}), playerInventory: () => inventory }
   }).start();
   initialized(client, bridge);
 
@@ -2796,7 +2796,7 @@ test('cancelling a stone gather while its pickaxe selection is pending prevents 
   };
   let breaks = 0;
   const layerThree = {
-    reset() {},
+    reset() {}, snapshot() { return {}; },
     hotbarItems() {
       return { known: true, observedAt: now, slots: [
         { slot: 2, itemName: 'minecraft:stone_pickaxe', count: 1, networkId: 51 }
@@ -2817,7 +2817,7 @@ test('cancelling a stone gather while its pickaxe selection is pending prevents 
     },
     movement: { snapshot: () => ({ active: false, presenceActive: true }), stop() {}, stopPresence() {} },
     layerThree,
-    inventoryLedger: { reset() {}, playerInventory: () => inventory }
+    inventoryLedger: { reset() {}, snapshot: () => ({}), playerInventory: () => inventory }
   }).start();
   initialized(client, bridge);
 
