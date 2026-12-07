@@ -1974,6 +1974,9 @@ class BedrockGameplayBridge {
         };
       }
       if (plan.special === 'inspect_survival' || plan.special === 'inspect_threats') {
+        if (plan.executable !== true)
+          return { status: 'blocked', readOnly: true,
+            reason: plan.targetSkillReason ?? 'bedrock_perception_capability_not_ready' };
         const world = this.gameplayWorld?.() ?? {
           closed: this.closed, spawned: this.spawned, position: this.position,
           dimension: this.dimension, terrain: this.terrain, respawnState: this.respawnState
