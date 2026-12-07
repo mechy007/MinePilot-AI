@@ -71,8 +71,8 @@ test('exposes read-only inventory and recipe observations without confirmation',
 test('requires a registered Odyssey skill ID for crafting and limits the translation to a known skill', () => {
   const invalid = resolveAddonCommand('AI Player+ v3', 'craft', { odysseySkillId: 'odyssey_run_script' }, manifest);
   assert.equal(invalid.status, 'blocked');
-  assert.equal(invalid.reason, 'explicit_registered_odyssey_skill_id_required');
-  const allowedId = require('./bedrock-odyssey-skill-library.cjs').CATALOG.compositions[0].id;
+  assert.equal(invalid.reason, 'explicit_registered_bedrock_crafting_skill_id_required');
+  const allowedId = require('./bedrock-odyssey-skill-library.cjs').CATALOG.compositions.find(item => item.family === 'craft').id;
   const valid = resolveAddonCommand('AI Player+ v3', 'craft', { odysseySkillId: 'odyssey_' + allowedId, count: 2 }, manifest);
   assert.equal(valid.targetSkillId, 'odyssey_' + allowedId);
   assert.equal(valid.dispatch.execute, true);
