@@ -2466,10 +2466,8 @@ class BedrockGameplayBridge {
           const observation = this.terrain.blockObservation(this.dimension, x, y, z, maxAgeMs);
           if (observation?.fresh !== true || typeof observation.name !== 'string')
             continue;
-          const isTarget = resource === 'wood'
-            ? /^minecraft:(?:stripped_)?[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(observation.name) &&
-              (typeof options.blockName !== 'string' || observation.name === options.blockName)
-            : observation.name === 'minecraft:stone';
+          const isTarget = this.resourceDropCandidates(resource, observation.name) !== null &&
+            (typeof options.blockName !== 'string' || observation.name === options.blockName);
           if (!isTarget) continue;
           const distance = Math.hypot(x + 0.5 - center.x, y + 0.5 - center.y, z + 0.5 - center.z);
           if (!Number.isFinite(distance) || distance > 4.5) continue;
@@ -2510,9 +2508,19 @@ class BedrockGameplayBridge {
       return { status: 'rejected', reason: 'resource_gathering_busy' };
     if (this.autonomy?.snapshot?.()?.active || this.gameplayAgent?.snapshot?.()?.active)
       return { status: 'rejected', reason: 'autonomous_movement_busy' };
-    if (!position || !['x','y','z'].every(key => Number.isInteger(position[key])))
+    let targetPosition = position;
+    let targetSource = 'explicit_block_position';
+    if (targetPosition == null) {
+      targetPosition = this.findNearbyResourceTarget(resource, { radius: 4, maxAgeMs: 5000 });
+      targetSource = 'fresh_nearby_decoded_terrain';
+      if (!targetPosition)
+        return { status: 'rejected', reason: 'no_fresh_nearby_resource_target_observed',
+          targetSelection: 'bounded_scan_requires_recent_decoded_block_observations' };
+    } else if (!['x','y','z'].every(key => Number.isInteger(targetPosition[key]))) {
       return { status: 'rejected', reason: 'integer_block_position_required' };
-    const blockName = this.terrain?.blockName?.(this.dimension, position.x, position.y, position.z);
+    }
+    const blockName = this.terrain?.blockName?.(this.dimension,
+      targetPosition.x, targetPosition.y, targetPosition.z);
     const candidates = this.resourceDropCandidates(resource, blockName);
     if (!candidates) return { status: 'rejected', reason: 'selected_block_is_not_a_supported_resource_target',
       observedBlock: blockName ?? null };
@@ -2542,10 +2550,10 @@ class BedrockGameplayBridge {
           : selection.reason ?? 'server_confirmed_pickaxe_selection_required',
         toolSelection: selection };
     }
-    const started = this.blockBreaker?.start(this, position, true);
+    const started = this.blockBreaker?.start(this, targetPosition, true);
     if (started?.status !== 'accepted') return started ?? { status: 'rejected', reason: 'block_break_unavailable' };
     const pending = {
-      resource, blockName, position: { ...position }, candidates,
+      resource, blockName, position: { ...targetPosition }, targetSource, candidates,
       baseline: Object.fromEntries(candidates.map(name => [name, sumItem(inventory, name)])),
       inventoryRevision: inventory.revision, inventoryGeneration: inventory.generation,
       startedAt: this.clock(), blockChanged: false, timer: null
@@ -2560,10 +2568,10 @@ class BedrockGameplayBridge {
     this.pendingResourceGather = pending;
     this.lastResourceGather = {
       status: 'awaiting_server_confirmation', resource, blockName,
-      position: { ...position }, blockChanged: false, inventoryVerified: false
+      position: { ...targetPosition }, targetSource, blockChanged: false, inventoryVerified: false
     };
     return { status: 'accepted', reason: 'single_block_resource_gather_started_waiting_for_server_evidence',
-      resource, blockName, position: { ...position }, awaitingServerConfirmation: true };
+      resource, blockName, position: { ...targetPosition }, targetSource, awaitingServerConfirmation: true };
   }
 
   observePendingResourceBlock(packet) {
