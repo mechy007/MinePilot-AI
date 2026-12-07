@@ -15,8 +15,8 @@ const SOURCES = Object.freeze([
 
 const ROUTES = Object.freeze({
   inspect_world: { special: 'inspect_world', family: 'observation', readOnly: true, summary: 'Read authenticated player session state, position, dimension and nearby terrain coverage.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  inspect_survival: { special: 'inspect_survival', family: 'survival', readOnly: true, summary: 'Read server-observed health, hunger, air, threats and local terrain safety.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  inspect_threats: { special: 'inspect_threats', family: 'combat_observation', readOnly: true, summary: 'List only nearby mobs whose hostile type and position were observed by the Bedrock perception layer.', sources: ['ai-multiplayer-1.9'] },
+  inspect_survival: { special: 'inspect_survival', capability: 'recognize_hostiles', family: 'survival', readOnly: true, summary: 'Read server-observed health, hunger, air, threats and local terrain safety.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  inspect_threats: { special: 'inspect_threats', capability: 'recognize_hostiles', family: 'combat_observation', readOnly: true, summary: 'List only nearby mobs whose hostile type and position were observed by the Bedrock perception layer.', sources: ['ai-multiplayer-1.9'] },
   inspect_blocks_around: { skillId: 'inspect_blocks_around', family: 'observation', readOnly: true, summary: 'Read fresh decoded blocks near the player; unknown cells are omitted, never guessed.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   inspect_block_above: { skillId: 'inspect_block_above', family: 'observation', readOnly: true, needsPosition: true, summary: 'Read the fresh decoded block directly above an observed position.', sources: ['ai-multiplayer-1.9'] },
   find_safe_position: { skillId: 'find_safe_position', family: 'navigation', readOnly: true, summary: 'Find the nearest decoded walkable candidate without moving the player.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
@@ -168,7 +168,7 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
     return {
       status: 'preview',
       compatible: true,
-      executable: ['inspect_world', 'inspect_survival', 'inspect_threats', 'inspect_inventory'].includes(route.special) ? true
+      executable: ['inspect_world', 'inspect_inventory'].includes(route.special) ? true
         : route.special === 'stop_autonomy' ? true
           : route.capability ? ['ready', 'experimental', 'partial', 'manual_experimental'].includes(capability?.state)
             : ['equip_item', 'drop_item'].includes(route.special) ? true : skill?.canStart === true,
@@ -221,8 +221,9 @@ function buildAddonCommandCompatibility(manifest = {}) {
     const skill = route.skillId ? skillEvidence(manifest, route.skillId) : null;
     return {
       command, family: route.family, targetSkillId: route.skillId ?? null,
-      status: route.special ? (['stop_autonomy', 'inspect_inventory', 'inspect_world', 'inspect_survival', 'inspect_threats'].includes(route.special) ? 'ready' : 'manual_experimental') : skill?.status ?? 'not_evaluated',
-      canStart: ['inspect_world', 'inspect_survival', 'inspect_threats', 'inspect_inventory', 'stop_autonomy'].includes(route.special) ? true
+      status: route.special ? (['stop_autonomy', 'inspect_inventory', 'inspect_world'].includes(route.special) ? 'ready'
+        : route.capability ? capability?.state ?? 'blocked' : 'manual_experimental') : skill?.status ?? 'not_evaluated',
+      canStart: ['inspect_world', 'inspect_inventory', 'stop_autonomy'].includes(route.special) ? true
         : route.capability ? ['ready', 'experimental', 'partial', 'manual_experimental'].includes(
           (manifest?.skills ?? []).find(entry => entry?.name === route.capability)?.state)
           : ['equip_item', 'drop_item'].includes(route.special) ? true : skill?.canStart === true,
