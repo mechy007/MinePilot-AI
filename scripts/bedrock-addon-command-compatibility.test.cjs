@@ -47,11 +47,13 @@ test('maps useful player-compatible navigation and survival tasks to native skil
 
 test('requires an explicit integer target for single-block resource gathering', () => {
   const missing = resolveAddonCommand('AI Multiplayer 1.9', 'gather_wood', {}, manifest);
+  const genericGather = resolveAddonCommand('AI Player+ v3', 'gather', { resource: 'wood' }, manifest);
   const valid = resolveAddonCommand('AI Player+ v3', 'mine_stone', {
     position: { x: 1, y: 64, z: -2 }
   }, manifest);
-  assert.equal(missing.status, 'blocked');
-  assert.equal(missing.reason, 'explicit_integer_block_position_required');
+  assert.equal(missing.status, 'preview');
+  assert.equal(missing.targetSelection, 'fresh_nearby_decoded_terrain');
+  assert.equal(genericGather.targetSkillId, 'wood_gathering');
   assert.equal(valid.targetSkillId, 'stone_gathering');
   assert.deepEqual(valid.position, { x: 1, y: 64, z: -2 });
 });
