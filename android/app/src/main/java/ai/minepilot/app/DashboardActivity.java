@@ -1275,7 +1275,7 @@ public final class DashboardActivity extends Activity {
             int queuedFrames = current.getInt("movement_frames", 0);
             if (queuedFrames > 0) {
                 String inputFlags = current.getString("movement_last_input_flags", "");
-                message += "\nInput frames queued: " + queuedFrames;
+                message += "\nInput frames sent by controller: " + queuedFrames;
                 if (!inputFlags.isEmpty()) message += " · last flags: " + inputFlags.replace('_', ' ');
             }
             if (current.getBoolean("movement_stuck_suspected", false)) {
@@ -1334,8 +1334,7 @@ public final class DashboardActivity extends Activity {
         int frames = current.getInt("movement_frames", 0);
         int corrections = current.getInt("movement_corrections", 0);
         String fingerprint = inputState + "|" + inputReason + "|" + movementStatus + "|" +
-                movementReason + "|" + serverPosition + "|" + inputTick + "|" + inputFlags +
-                "|" + unconfirmed + "|" + frames + "|" + corrections;
+                movementReason + "|" + serverPosition + "|" + inputFlags + "|" + unconfirmed;
         if (fingerprint.equals(lastManualRuntimeFingerprint)) return;
         lastManualRuntimeFingerprint = fingerprint;
         org.json.JSONObject details = new org.json.JSONObject();
