@@ -18,6 +18,14 @@ const ROUTES = Object.freeze({
   count_logs: { skillId: 'count_logs', family: 'inventory', readOnly: true, summary: 'Count logs and wood-family items from a fresh server inventory snapshot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   count_planks: { skillId: 'count_planks', family: 'inventory', readOnly: true, summary: 'Count planks across supported wood types from a fresh server inventory snapshot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   plan_resource_progression: { skillId: 'plan_resource_progression', family: 'workflow', readOnly: true, summary: 'Preview the material, recipe and tool prerequisites for a supported resource goal.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  eat: { special: 'consume_food', family: 'survival', summary: 'Consume one allowlisted food item from the player inventory and verify inventory and hunger changes.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  eat_food: { special: 'consume_food', family: 'survival', summary: 'Consume one allowlisted food item from the player inventory and verify inventory and hunger changes.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  equip: { special: 'equip_item', family: 'inventory', summary: 'Equip one server-observed item through an authoritative inventory transaction.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  equip_item: { special: 'equip_item', family: 'inventory', summary: 'Equip one server-observed item through an authoritative inventory transaction.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  open_container: { special: 'open_container', family: 'inventory', needsPosition: true, summary: 'Open one observed container and wait for the matching server window event.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  transfer_items: { special: 'transfer_items', family: 'inventory', summary: 'Transfer items only between server-open containers using authoritative stack IDs and slot postconditions.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  drop_item: { special: 'drop_item', family: 'inventory', summary: 'Drop an item only through the verified inventory transaction path.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  place_block: { special: 'place_block', family: 'building', needsSupportPosition: true, summary: 'Place one survival block through the existing server-verified placement executor; this is not multi-block building.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   follow: { skillId: 'follow_player', family: 'navigation', summary: 'Follow the player already selected in MinePilot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   explore: { skillId: 'safe_exploration', family: 'navigation', summary: 'Explore only decoded, collision-classified terrain.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   patrol: { skillId: 'survival_patrol', family: 'survival', summary: 'Run the existing bounded survival and threat-observation task; no combat is implied.', sources: ['ai-multiplayer-1.9'] },
@@ -75,6 +83,13 @@ function sourceId(value) {
   }
   return null;
 }
+function slotAddressIsValid(address) {
+  return Boolean(address && typeof address === 'object' && !Array.isArray(address) &&
+    (typeof address.window_id === 'number' || typeof address.window_id === 'string') &&
+    address.container && typeof address.container === 'object' &&
+    typeof address.container.container_id === 'string' &&
+    Number.isInteger(address.slot) && address.slot >= 0 && address.slot <= 255);
+}
 function positionIsValid(position) {
   return Boolean(position && typeof position === 'object' &&
     ['x', 'y', 'z'].every(key => Number.isInteger(position[key]) && Math.abs(position[key]) <= 30000000));
@@ -97,11 +112,28 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
     if (!route.sources.includes(resolvedSource))
       return { status: 'blocked', compatible: false, executable: false,
         source: resolvedSource, command: normalizedCommand, reason: 'command_not_declared_by_source_addon' };
+    if (route.needsSupportPosition && !positionIsValid(args?.supportPosition))
+      return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
+        command: normalizedCommand, reason: 'explicit_integer_support_block_position_required' };
     if (route.needsPosition && !positionIsValid(args?.position))
       return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
         command: normalizedCommand, targetSkillId: route.skillId,
         reason: 'explicit_integer_block_position_required', requiresConfirmation: true };
     const skill = skillEvidence(manifest, route.skillId);
+    if (route.special === 'consume_food' && !slotAddressIsValid(args?.sourceAddress))
+      return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
+        command: normalizedCommand, reason: 'valid_player_inventory_food_slot_address_required' };
+    if (route.special === 'equip_item' &&
+        (!slotAddressIsValid(args?.sourceAddress) || !slotAddressIsValid(args?.destinationAddress)))
+      return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
+        command: normalizedCommand, reason: 'valid_source_and_equipment_slot_addresses_required' };
+    if (route.special === 'transfer_items' &&
+        (!slotAddressIsValid(args?.sourceAddress) || !slotAddressIsValid(args?.destinationAddress)))
+      return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
+        command: normalizedCommand, reason: 'valid_source_and_destination_slot_addresses_required' };
+    if (route.special === 'drop_item' && !slotAddressIsValid(args?.sourceAddress))
+      return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
+        command: normalizedCommand, reason: 'valid_player_inventory_slot_address_required' };
     if (route.skillId === 'plan_resource_progression' &&
         !['mine_wood_log', 'mine_cobblestone', 'mine_coal_ore', 'mine_five_coal_ores'].includes(args?.goalId ?? args?.goal))
       return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
@@ -110,7 +142,7 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
     return {
       status: 'preview',
       compatible: true,
-      executable: route.special === 'inspect_inventory' ? true : skill?.canStart === true,
+      executable: ['inspect_inventory', 'consume_food', 'equip_item', 'open_container', 'transfer_items', 'drop_item', 'place_block'].includes(route.special) ? true : skill?.canStart === true,
       source: resolvedSource,
       command: normalizedCommand,
       family: route.family,
@@ -118,12 +150,14 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
       targetSkillStatus: skill?.status ?? 'not_evaluated',
       targetSkillReason: skill?.reason ?? 'live_skill_preflight_not_supplied',
       summary: route.summary,
-      requiresConfirmation: !(route.special || route.readOnly),
+      requiresConfirmation: !(route.readOnly || ['inspect_inventory', 'stop_autonomy'].includes(route.special)),
       ...(route.needsPosition ? { position: { x: args.position.x, y: args.position.y, z: args.position.z } } : {}),
+      ...(route.needsSupportPosition ? { supportPosition: { x: args.supportPosition.x, y: args.supportPosition.y, z: args.supportPosition.z } } : {}),
       ...(route.special ? { special: route.special } : {}),
       dispatch: route.special ? { action: route.special }
         : { action: 'native_skill_start', skillId: route.skillId,
             ...(route.needsPosition ? { args: { position: { x: args.position.x, y: args.position.y, z: args.position.z } } } : {}),
+            ...(route.needsSupportPosition ? { args: { supportPosition: { x: args.supportPosition.x, y: args.supportPosition.y, z: args.supportPosition.z }, face: args.face } } : {}),
             ...(route.skillId === 'plan_resource_progression' ? { args: { goalId: args.goalId ?? args.goal } } : {}) }
     };
   }
