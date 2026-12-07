@@ -2482,7 +2482,7 @@ test('learning runtime tick advances the crafting-table state machine', () => {
   bridge.stop();
 });
 
-test('movement watchdog stops a stalled agent step, blocks its waypoint and requests fresh terrain',()=>
+test('movement watchdog stops a stalled agent step, blocks its waypoint and requests fresh terrain',()=>{
  const calls=[];
  const movement={
   capability:()=> 'unavailable',snapshot:()=>({active:true,manualOverrideActive:false}),
