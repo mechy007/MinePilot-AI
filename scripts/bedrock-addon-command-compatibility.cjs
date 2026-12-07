@@ -44,10 +44,10 @@ const ROUTES = Object.freeze({
   escort_and_return: { skillId: 'escort_and_return', family: 'workflow', summary: 'Escort the already selected player, then return home.', sources: ['ai-multiplayer-1.9'] },
   collect_drop: { skillId: 'retrieve_observed_drop', family: 'gathering', summary: 'Retrieve an already observed item drop and verify the inventory increase.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   pickup: { skillId: 'retrieve_observed_drop', family: 'gathering', summary: 'Retrieve an already observed item drop and verify the inventory increase.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  gather_wood: { skillId: 'wood_gathering', family: 'gathering', needsPosition: true, summary: 'Mine one explicitly selected supported wood block; requires a server-confirmed inventory delta.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  mine_wood: { skillId: 'wood_gathering', family: 'gathering', needsPosition: true, summary: 'Mine one explicitly selected supported wood block; requires a server-confirmed inventory delta.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  gather_stone: { skillId: 'stone_gathering', family: 'gathering', needsPosition: true, summary: 'Mine one explicitly selected stone block with a verified pickaxe and inventory delta.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  mine_stone: { skillId: 'stone_gathering', family: 'gathering', needsPosition: true, summary: 'Mine one explicitly selected stone block with a verified pickaxe and inventory delta.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  gather_wood: { skillId: 'wood_gathering', family: 'gathering', autoSelectTarget: true, summary: 'Mine one explicitly selected supported wood block; requires a server-confirmed inventory delta.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  mine_wood: { skillId: 'wood_gathering', family: 'gathering', autoSelectTarget: true, summary: 'Mine one explicitly selected supported wood block; requires a server-confirmed inventory delta.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  gather_stone: { skillId: 'stone_gathering', family: 'gathering', autoSelectTarget: true, summary: 'Mine one explicitly selected stone block with a verified pickaxe and inventory delta.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  mine_stone: { skillId: 'stone_gathering', family: 'gathering', autoSelectTarget: true, summary: 'Mine one explicitly selected stone block with a verified pickaxe and inventory delta.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   stay: { special: 'stop_autonomy', family: 'control', summary: 'Stop autonomous tasks and leave the player at the current position.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   stop: { special: 'stop_autonomy', family: 'control', summary: 'Stop autonomous tasks and leave the player at the current position.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] }
 });
@@ -113,7 +113,9 @@ function skillEvidence(manifest, skillId) {
 
 function resolveAddonCommand(source, command, args = {}, manifest = null) {
   const resolvedSource = sourceId(source);
-  const normalizedCommand = normalize(command);
+  let normalizedCommand = normalize(command);
+  if (['gather', 'mine'].includes(normalizedCommand) && ['wood', 'stone'].includes(normalize(args?.resource)))
+    normalizedCommand = normalizedCommand + '_' + normalize(args.resource);
   if (!resolvedSource)
     return { status: 'rejected', compatible: false, executable: false, reason: 'unknown_source_addon' };
   if (!normalizedCommand)
@@ -124,6 +126,9 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
     if (!route.sources.includes(resolvedSource))
       return { status: 'blocked', compatible: false, executable: false,
         source: resolvedSource, command: normalizedCommand, reason: 'command_not_declared_by_source_addon' };
+    if (route.autoSelectTarget && args?.position != null && !positionIsValid(args.position))
+      return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
+        command: normalizedCommand, reason: 'explicit_integer_block_position_required' };
     if (route.needsSupportPosition && !positionIsValid(args?.supportPosition))
       return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
         command: normalizedCommand, reason: 'explicit_integer_support_block_position_required' };
@@ -171,11 +176,15 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
       summary: route.summary,
       requiresConfirmation: !(route.readOnly || ['inspect_inventory', 'stop_autonomy'].includes(route.special)),
       ...(route.needsPosition ? { position: { x: args.position.x, y: args.position.y, z: args.position.z } } : {}),
+      ...(route.autoSelectTarget ? { targetSelection: 'fresh_nearby_decoded_terrain',
+        ...(positionIsValid(args?.position) ? { position: { x: args.position.x, y: args.position.y, z: args.position.z } } : {}) } : {}),
       ...(route.needsSupportPosition ? { supportPosition: { x: args.supportPosition.x, y: args.supportPosition.y, z: args.supportPosition.z } } : {}),
       ...(route.special ? { special: route.special } : {}),
       dispatch: route.special ? { action: route.special }
         : { action: 'native_skill_start', skillId: route.skillId,
             ...(route.needsPosition ? { args: { position: { x: args.position.x, y: args.position.y, z: args.position.z } } } : {}),
+            ...(route.autoSelectTarget && positionIsValid(args?.position) ? { args: { position: {
+              x: args.position.x, y: args.position.y, z: args.position.z } } } : {}),
             ...(route.needsSupportPosition ? { args: { supportPosition: { x: args.supportPosition.x, y: args.supportPosition.y, z: args.supportPosition.z }, face: args.face } } : {}),
             ...(route.skillId === 'plan_resource_progression' ? { args: { goalId: args.goalId ?? args.goal } } : {}) }
     };
