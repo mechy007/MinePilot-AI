@@ -1,6 +1,6 @@
 # Movement reliability and validation
 
-Last updated: 2026-11-26
+Last updated: 2026-12-07
 
 ## What changed
 
@@ -43,6 +43,17 @@ These checks still require the actual Android device and a friend-hosted Bedrock
 9. Keep a world session active while the app is backgrounded and the screen is off. Confirm the foreground service remains visible and the session reconnects after an Android process recreation where the OS allows sticky service restart.
 
 Record the APK version, Android version, world host version, whether each check passed, and the displayed movement reason when a check fails.
+
+### Stop-button and touch-interruption acceptance
+
+10. Hold the joystick in a movement direction. Without lifting that finger, press **STOP** with a second finger.
+11. Keep dragging the original joystick finger after pressing STOP. MinePilot must not resume movement from that still-held pointer. Release it normally.
+12. Repeat while holding jump, sprint, sneak or a look control. STOP must clear every held action and enqueue one final neutral stop, not intermediate movement pulses.
+13. Start moving, switch to another dashboard tab, and return. No old pointer may remain active.
+14. Start moving, background the app or lock the screen, then resume. The old touch must remain cancelled; movement should resume only after a fresh deliberate touch.
+
+For these checks, inspect the runtime log in order: Android submission attempt, runtime-queue receipt, controller observation, input-frame count and server-observed position. A queued stop is not proof that the controller released or that the server position stopped changing.
+
 
 ## Foreground-service note
 
