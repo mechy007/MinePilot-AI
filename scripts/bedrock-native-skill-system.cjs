@@ -84,6 +84,9 @@ const DEFINITIONS = Object.freeze([
   { id: 'craft_recipe', progressionId: 'single_recipe_crafting', title: 'Craft one recipe', family: 'crafting',
     description: 'Experimental single craft through the Bedrock server recipe ID and item-stack transaction; only exact vanilla ingredients fitting the player 2x2 grid are allowed, with fresh inventory evidence required before and after.',
     mode: 'manual_experimental', taskId: null, requires: ['craft'] },
+  { id: 'setup_crafting_table', progressionId: 'crafting_table_setup', title: 'Place and open crafting table', family: 'crafting',
+    description: 'Use a server-observed crafting table already in inventory, then verify hotbar transfer, safe survival placement, inventory decrement and the matching server ContainerOpen event.',
+    mode: 'manual_experimental', taskId: null },
   { id: 'open_container', progressionId: 'container_open', title: 'Open one container', family: 'inventory',
     description: 'Use one observed supported Bedrock container block and require the server ContainerOpen event for the same dimension and block coordinate before allowing any inventory transfer.',
     mode: 'manual_experimental', taskId: null, requires: ['container_open'] },
@@ -150,6 +153,30 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
       return { status: 'blocked', reason: 'survival_placement_executor_unavailable', canStart: false };
     return { status: 'manual_experimental',
       reason: 'single_survival_item_use_with_server_block_and_inventory_postconditions',
+      canStart: true, confirmationRequired: true };
+  }
+  if (definition.id === 'setup_crafting_table') {
+    if (world.spawned !== true || !world.position || !world.positionUsable?.())
+      return { status: 'blocked', reason: 'fresh_server_position_required', canStart: false };
+    if (world.playerGameMode !== 'survival')
+      return { status: 'blocked', reason: 'survival_game_mode_required', canStart: false };
+    if (world.itemStackNetManager !== true)
+      return { status: 'blocked', reason: 'server_authoritative_inventory_not_negotiated', canStart: false };
+    if (typeof world.gameplayTransactions?.startTransfer !== 'function' ||
+        typeof world.survivalPlacement?.start !== 'function' ||
+        typeof world.containerOpenExecutor?.start !== 'function')
+      return { status: 'blocked', reason: 'crafting_table_setup_executors_unavailable', canStart: false };
+    const now = typeof world.clock === 'function' ? world.clock() : Date.now();
+    const inventory = world.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 }) ?? null;
+    if (inventory?.known !== true || inventory?.fresh !== true || inventory?.fullSnapshotFresh !== true ||
+        inventory?.registryKnown !== true || inventory?.unresolvedItemCount !== 0 ||
+        inventory?.slotCount !== 36 || !Array.isArray(inventory.items) || !freshness(inventory.observedAt, now, 10000))
+      return { status: 'blocked', reason: 'fresh_resolved_36_slot_inventory_required', canStart: false };
+    const hasTable = inventory.items.some(item => item?.itemName === 'minecraft:crafting_table' &&
+      Number.isInteger(item.count) && item.count > 0 && Number.isInteger(item.slot) && item.slot >= 0 && item.slot <= 35);
+    if (!hasTable && world.hasOpenCraftingTable?.() !== true)
+      return { status: 'blocked', reason: 'server_observed_crafting_table_required', canStart: false };
+    return { status: 'manual_experimental', reason: 'confirmed_table_placement_and_server_open_postconditions',
       canStart: true, confirmationRequired: true };
   }
   if (definition.id === 'plan_resource_progression') {
