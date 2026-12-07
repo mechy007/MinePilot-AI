@@ -17,10 +17,10 @@ const SOURCES = Object.freeze([
       ['survival_and_environment', 'Threat awareness, retreat, water escape, weather shelter and night camp', ['recognize_hostiles', 'explore', 'eat_food']],
       ['combat_and_defense', 'Target selection, weapon switching, combos, strafing, shields and advanced combat utilities', ['attack_hostile']],
       ['shelter_and_building', 'Shelter construction, builder jobs, bridge and escape-block placement', ['build_shelter', 'block_placement']],
-      ['companionship_and_social_memory', 'Greetings, conversation, mood, sympathy, friendship and persistent social memory', ['world_memory']],
-      ['quests_and_trading', 'Player quests, trade offers, container-based deals and reward handling', ['container_open', 'container_transfer']],
+      ['companionship_and_social_memory', 'Greetings, conversation, mood, sympathy, friendship and persistent social memory', ['conversation_system', 'social_memory']],
+      ['quests_and_trading', 'Player quests, trade offers, container-based deals and reward handling', ['quest_engine', 'trade_engine']],
       ['items_and_equipment', 'Ground-item pickup, food handling, torch placement and mount interactions', ['collect_observed_drops', 'eat_food']],
-      ['factions_and_duels', 'Faction relationships, consensual duels and ally/enemy classification', ['recognize_hostiles', 'world_memory']]
+      ['factions_and_duels', 'Faction relationships, consensual duels and ally/enemy classification', ['faction_relationships', 'consensual_duels']]
     ]
   },
   {
@@ -35,7 +35,7 @@ const SOURCES = Object.freeze([
       ['crafting', 'Eight- recipe auto-crafting and recipe menu', ['craft']],
       ['combat', 'Hostile targeting, sword equipment, combo attacks and shockwave knockback', ['attack_hostile']],
       ['building_and_utility', 'Structure builder, auto-torch and medic/heal support', ['build_shelter', 'block_placement', 'eat_food']],
-      ['emotes_and_identity', 'Rename, wave, sit, dance, cheer, bow and idle emotes', ['world_memory']]
+      ['emotes_and_identity', 'Rename, wave, sit, dance, cheer, bow and idle emotes', ['companion_identity_and_emotes']]
     ]
   }
 ]);
