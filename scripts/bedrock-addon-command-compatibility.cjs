@@ -219,6 +219,8 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
 function buildAddonCommandCompatibility(manifest = {}) {
   const commands = Object.entries(ROUTES).map(([command, route]) => {
     const skill = route.skillId ? skillEvidence(manifest, route.skillId) : null;
+    const capability = route.capability && Array.isArray(manifest?.skills)
+      ? manifest.skills.find(item => item?.name === route.capability) ?? null : null;
     return {
       command, family: route.family, targetSkillId: route.skillId ?? null,
       status: route.special ? (['stop_autonomy', 'inspect_inventory', 'inspect_world'].includes(route.special) ? 'ready'
