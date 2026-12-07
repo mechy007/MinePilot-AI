@@ -1962,26 +1962,27 @@ class BedrockGameplayBridge {
         return { status: 'ok', reason: 'fresh_authoritative_inventory_observed', readOnly: true, executed: false,
           inventory };
       }
-      const definition = NATIVE_SKILL_DEFINITIONS.find(item => item.id === plan.targetSkillId);
-      if (!definition) return { status: 'blocked', reason: 'mapped_bedrock_native_skill_not_registered',
-        targetSkillId: plan.targetSkillId };
-      if (definition.mode === 'read_only' && definition.observationPrimitive)
-        return executeBedrockNativeObservation(this, plan.targetSkillId, args);
       if (raw.confirmed !== true && plan.requiresConfirmation)
         return { ...plan, reason: 'confirmation_required', dispatchAllowed: false };
-      if (plan.executable !== true)
-        return { ...plan, status: 'blocked', reason: plan.targetSkillReason ?? 'native_skill_preflight_blocked',
-          dispatchAllowed: false };
-      if (plan.targetSkillId === 'wood_gathering' || plan.targetSkillId === 'stone_gathering')
-        return this.startResourceGather(plan.targetSkillId, args.position, raw.confirmed === true);
       if (plan.targetSkillId.startsWith('odyssey_')) {
         const executionArgs = plan.dispatch?.args ?? {};
         const execution = startBedrockOdysseyDependencyWorkflow(this, plan.targetSkillId, executionArgs, {
           confirmed: raw.confirmed === true
         });
         const executable = execution.accepted === true || execution.status === 'completed';
-        return { ...execution, executable, dispatchAllowed: executable, compatibilityRoute: 'addon_command' };
+        return { ...execution, executable, dispatchAllowed: executable, compatibilityRoute: 'addon_command',
+          targetSkillId: plan.targetSkillId, sourceAddon: plan.source, requestedCommand: plan.command };
       }
+      const definition = NATIVE_SKILL_DEFINITIONS.find(item => item.id === plan.targetSkillId);
+      if (!definition) return { status: 'blocked', reason: 'mapped_bedrock_native_skill_not_registered',
+        targetSkillId: plan.targetSkillId };
+      if (definition.mode === 'read_only' && definition.observationPrimitive)
+        return executeBedrockNativeObservation(this, plan.targetSkillId, args);
+      if (plan.executable !== true)
+        return { ...plan, status: 'blocked', reason: plan.targetSkillReason ?? 'native_skill_preflight_blocked',
+          dispatchAllowed: false };
+      if (plan.targetSkillId === 'wood_gathering' || plan.targetSkillId === 'stone_gathering')
+        return this.startResourceGather(plan.targetSkillId, args.position, raw.confirmed === true);
       const started = startBedrockNativeSkill(this, evaluateCapabilities(this), learningEngineFor(this),
         plan.targetSkillId, { confirmed: raw.confirmed === true });
       return { ...started, compatibilityRoute: 'addon_command', sourceAddon: plan.source,
