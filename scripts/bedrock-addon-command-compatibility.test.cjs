@@ -72,6 +72,47 @@ test('requires a registered Odyssey skill ID for crafting and limits the transla
   assert.equal(valid.requiresConfirmation, true);
 });
 
+
+test('maps inventory consumption, equipment, containers and single-block placement to verified executors', () => {
+  const addressA = { window_id: 'inventory', container: { container_id: 'inventory' }, slot: 2 };
+  const addressB = { window_id: 'inventory', container: { container_id: 'armor' }, slot: 0 };
+  const eat = resolveAddonCommand('AI Player+ v3', 'eat_food', { sourceAddress: addressA }, {
+    ...manifest, skills: [{ name: 'eat_food', state: 'experimental', reason: 'hunger_low' }]
+  });
+  const equip = resolveAddonCommand('AI Player+ v3', 'equip', {
+    sourceAddress: addressA, destinationAddress: addressB
+  }, manifest);
+  const open = resolveAddonCommand('AI Multiplayer 1.9', 'open_container', {
+    position: { x: 5, y: 64, z: 5 }, face: 1
+  }, { ...manifest, skills: [{ name: 'container_open', state: 'experimental', reason: 'container_ready' }] });
+  const transfer = resolveAddonCommand('AI Multiplayer 1.9', 'transfer_items', {
+    sourceAddress: addressA, destinationAddress: {
+      window_id: 1, container: { container_id: 'container' }, slot: 4
+    }, count: 3
+  }, { ...manifest, skills: [{ name: 'container_transfer', state: 'experimental', reason: 'open_window' }] });
+  const place = resolveAddonCommand('AI Player+ v3', 'place_block', {
+    supportPosition: { x: 0, y: 63, z: 0 }, face: 1
+  }, { ...manifest, skills: [{ name: 'block_placement', state: 'experimental', reason: 'held_block_verified' }] });
+  assert.equal(eat.special, 'consume_food');
+  assert.equal(eat.requiresConfirmation, true);
+  assert.equal(equip.special, 'equip_item');
+  assert.equal(open.special, 'open_container');
+  assert.equal(transfer.special, 'transfer_items');
+  assert.equal(place.special, 'place_block');
+  assert.equal(place.executable, true);
+});
+
+test('rejects malformed inventory addresses and unsupported generic gathering commands', () => {
+  const invalidEat = resolveAddonCommand('AI Player+ v3', 'eat', { sourceAddress: { slot: 1 } }, manifest);
+  const invalidTransfer = resolveAddonCommand('AI Player+ v3', 'transfer_items', {
+    sourceAddress: { slot: 1 }, destinationAddress: { slot: 2 }
+  }, manifest);
+  assert.equal(invalidEat.reason, 'valid_player_inventory_food_slot_address_required');
+  assert.equal(invalidTransfer.reason, 'valid_source_and_destination_slot_addresses_required');
+  assert.equal(resolveAddonCommand('AI Player+ v3', 'gather', {}).reason,
+    'resource_type_and_exact_observed_block_target_required');
+});
+
 test('keeps NPC-only or incomplete capabilities explicitly blocked', () => {
   for (const command of ['attack', 'combat', 'farm', 'trade', 'quest', 'emote', 'rename', 'hide', 'fly', 'fishing']) {
     const result = resolveAddonCommand('AI Multiplayer 1.9', command, {}, manifest);
