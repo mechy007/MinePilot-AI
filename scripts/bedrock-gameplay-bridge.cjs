@@ -76,6 +76,7 @@ class BedrockGameplayBridge {
     }
     this.client = client;
     this.clock = options.clock ?? Date.now;
+    this.skillCoordinator = options.skillCoordinator ?? getBedrockSkillCoordinator(this, { clock: this.clock });
     this.actionTimeManager = options.actionTimeManager ?? new BedrockActionTimeManager({ clock: this.clock });
     this.commandPath = options.commandPath ?? null;
     this.receiptPath = options.receiptPath ?? null;
@@ -470,6 +471,7 @@ class BedrockGameplayBridge {
     this.positionFeedback.reset();
     if (this.position) this.positionFeedback.observe(this.position, { at: this.lastServerPositionAt, source: 'start_game' });
     this.dimension = validDimension(packet.dimension);
+    this.skillCoordinator?.invalidateDimension?.(this.dimension);
     this.blockNetworkIdsAreHashes = packet.block_network_ids_are_hashes === true;
     this.serverCustomBlockPropertiesCount = Array.isArray(packet.block_properties)
       ? Math.min(1024, packet.block_properties.length) : 0;
@@ -1360,6 +1362,7 @@ class BedrockGameplayBridge {
   dimensionChange(packet) {
     if (this.closed) return;
     this.cancelPendingBlockPlacement('dimension_changed');
+    this.cancelCraftingTableSetup('dimension_changed');
     cancelBedrockOdysseyCraftWorkflow(this, 'dimension_changed');
     this.cancelPendingCraft('dimension_changed');
     this.cancelResourceGather('dimension_changed');
@@ -1368,6 +1371,7 @@ class BedrockGameplayBridge {
     this.containerOpenExecutor?.cancel?.('dimension_changed');
     this.gameplayAgent?.stop?.('dimension_changed');
     this.dimension = validDimension(packet?.dimension);
+    this.skillCoordinator?.invalidateDimension?.(this.dimension);
     this.containerSessions?.reset?.(this.dimension, 'dimension_changed');
     this.terrain?.reset(this.dimension);
     this.navigationRoute = null;
@@ -1725,6 +1729,7 @@ class BedrockGameplayBridge {
       firstPerson: buildFirstPersonScene(this),
       controlRuntime: { ...this.controlTickStatus },
       learningRuntime: { ...this.learningTickStatus },
+      skillCoordinator: this.skillCoordinator?.snapshot?.() ?? null,
       gameplaySkills: gameplaySkillManifest(this),
       ...(this.intelligence ? { intelligence: this.lastIntelligenceDecision ?? this.intelligence.snapshot() } : {}),
       ...(this.lifeSenses ? { life: this.lifeSenses.snapshot({
@@ -1942,6 +1947,10 @@ class BedrockGameplayBridge {
     }
     if (raw.action === 'native_skill_start') {
       const definition = NATIVE_SKILL_DEFINITIONS.find(item => item.id === raw.skillId);
+      if (raw.skillId === 'setup_crafting_table') {
+        if (raw.confirmed !== true) return { status: 'rejected', reason: 'confirmation_required' };
+        return this.startCraftingTableSetup(true);
+      }
       if (definition?.observationPrimitive)
         return executeBedrockNativeObservation(this, raw.skillId, raw.args ?? {});
       if (raw.skillId === 'wood_gathering' || raw.skillId === 'stone_gathering')
@@ -2580,11 +2589,13 @@ class BedrockGameplayBridge {
       itemName, selectedSlot: candidate.slot, awaitingServerConfirmation: true };
   }
   craftingTableSetupSnapshot() {
-    return this.craftingTableSetup ? { ...this.craftingTableSetup,
-      position: this.craftingTableSetup.position ? { ...this.craftingTableSetup.position } : null } :
-      { status: 'idle', phase: 'idle', reason: 'no_crafting_table_setup' };
+    if (!this.craftingTableSetup) return { status: 'idle', phase: 'idle', reason: 'no_crafting_table_setup' };
+    const { leaseToken, ...publicState } = this.craftingTableSetup;
+    return { ...publicState,
+      position: this.craftingTableSetup.position ? { ...this.craftingTableSetup.position } : null };
   }
-  startCraftingTableSetup() {
+  startCraftingTableSetup(confirmed = false) {
+    if (confirmed !== true) return { status: 'rejected', accepted: false, reason: 'confirmation_required' };
     if (this.hasOpenCraftingTable()) return { status: 'completed', accepted: true, verified: true, reason: 'crafting_table_session_already_open' };
     if (this.craftingTableSetup?.status === 'running') return { status: 'accepted', accepted: true, ...this.craftingTableSetupSnapshot() };
     if (this.closed || !this.spawned || this.playerGameMode !== 'survival' || this.itemStackNetManager !== true ||
@@ -2602,11 +2613,20 @@ class BedrockGameplayBridge {
     const heldTable = hotbar.find(item => item.itemName === 'minecraft:crafting_table' && item.count > 0);
     const emptySlot = hotbar.find(item => item.empty === true || item.count === 0);
     const requestId = 'table-setup-' + Math.floor(this.clock()).toString(36) + '-' + Math.floor(Math.random() * 0xffffff).toString(36);
+    const lease = this.skillCoordinator?.acquireActionLease?.('crafting_table_setup', {
+      priority: 40, actionId: requestId, ttlMs: 15000
+    });
+    if (lease?.status !== 'acquired')
+      return { status: 'rejected', accepted: false, reason: lease?.reason ?? 'skill_action_lease_unavailable' };
     this.craftingTableSetup = { status: 'running', phase: 'preparing_hotbar', reason: 'crafting_table_setup_started',
-      requestId, startedAt: this.clock(), deadline: this.clock() + 45000, itemName: 'minecraft:crafting_table',
+      requestId, leaseToken: lease.lease.token, startedAt: this.clock(), deadline: this.clock() + 45000, itemName: 'minecraft:crafting_table',
       sourceSlot: table.slot, hotbarSlot: heldTable?.slot ?? emptySlot?.slot ?? null, position: null,
       transferRequestId: null, displacementRequestId: null, displacedSlot: null,
       displacementInventorySlot: null, placementRequestId: null, openRequestId: null };
+    this.skillCoordinator?.publish?.('skill.active', { skillId: 'setup_crafting_table',
+      workflowId: requestId, status: 'running' }, { dimension: this.dimension, ttlMs: 15000, source: 'crafting_table_setup' });
+    this.skillCoordinator?.emit?.('skill.started', { skillId: 'setup_crafting_table',
+      workflowId: requestId, mode: 'manual_experimental' });
     if (heldTable) return this.beginCraftingTableSelection();
     if (emptySlot) return this.moveCraftingTableToHotbar(inventory, table.slot, emptySlot.slot, requestId + '-move');
     const selected = this.selectedHotbarSlot;
@@ -2703,11 +2723,8 @@ class BedrockGameplayBridge {
   startCraftingTableOpen() {
     const state = this.craftingTableSetup;
     if (!state || state.status !== 'running') return this.craftingTableSetupSnapshot();
-    if (this.hasOpenCraftingTable()) {
-      state.status = 'completed'; state.phase = 'verified'; state.verified = true;
-      state.reason = 'crafting_table_placed_and_server_window_open_verified'; state.completedAt = this.clock();
-      return this.craftingTableSetupSnapshot();
-    }
+    if (this.hasOpenCraftingTable())
+      return this.completeCraftingTableSetup('crafting_table_placed_and_server_window_open_verified');
     const openRequestId = state.requestId + '-open';
     const opened = this.containerOpenExecutor.start(openRequestId, state.position, 1, true);
     if (opened.status !== 'accepted') return this.failCraftingTableSetup(opened.reason ?? 'crafting_table_open_rejected');
@@ -2750,6 +2767,10 @@ class BedrockGameplayBridge {
     if (!state || state.status !== 'running') return this.craftingTableSetupSnapshot();
     if (this.closed || !this.spawned || this.clock() > state.deadline)
       return this.failCraftingTableSetup(this.closed || !this.spawned ? 'bedrock_world_session_unavailable' : 'crafting_table_setup_timeout');
+    const leaseHeartbeat = this.skillCoordinator?.heartbeatActionLease?.(
+      'crafting_table_setup', state.leaseToken, 15000);
+    if (leaseHeartbeat?.status !== 'renewed')
+      return this.failCraftingTableSetup(leaseHeartbeat?.reason ?? 'crafting_table_action_lease_lost');
     if (state.phase === 'awaiting_hotbar_displacement') {
       const tx = this.gameplayTransactions.snapshot().last;
       if (tx?.requestId === state.displacementRequestId && tx.status === 'ok' && tx.postconditionVerified === true) {
@@ -2816,14 +2837,31 @@ class BedrockGameplayBridge {
       const opened = this.containerOpenExecutor.snapshot().last;
       if (this.hasOpenCraftingTable() && opened?.requestId === state.openRequestId &&
           opened.status === 'ok' && opened.serverOpenVerified === true) {
-        state.status = 'completed'; state.phase = 'verified'; state.verified = true;
-        state.reason = 'crafting_table_placed_and_server_window_open_verified';
-        state.completedAt = this.clock(); return this.craftingTableSetupSnapshot();
+        return this.completeCraftingTableSetup('crafting_table_placed_and_server_window_open_verified');
       }
       if (opened?.requestId === state.openRequestId && opened.status !== 'ok' &&
           !this.containerOpenExecutor.snapshot().pending)
         return this.failCraftingTableSetup(opened.reason ?? 'crafting_table_open_not_verified');
     }
+    return this.craftingTableSetupSnapshot();
+  }
+  completeCraftingTableSetup(reason = 'crafting_table_placed_and_server_window_open_verified') {
+    const state = this.craftingTableSetup;
+    if (!state) return this.craftingTableSetupSnapshot();
+    state.status = 'completed'; state.phase = 'verified'; state.verified = true;
+    state.reason = String(reason).slice(0, 120); state.completedAt = this.clock();
+    if (state.leaseToken) {
+      this.skillCoordinator?.releaseActionLease?.('crafting_table_setup', state.leaseToken, 'server_verified');
+      state.leaseToken = null;
+    }
+    const position = state.position ? { ...state.position } : null;
+    this.skillCoordinator?.publish?.('crafting.table.open', { position, verified: true },
+      { dimension: this.dimension, ttlMs: 15000, source: 'server_container_open' });
+    this.skillCoordinator?.recordOutcome?.('setup_crafting_table', 'verified', {
+      dimension: this.dimension, position
+    });
+    this.skillCoordinator?.emit?.('skill.completed', { skillId: 'setup_crafting_table',
+      workflowId: state.requestId, verified: true });
     return this.craftingTableSetupSnapshot();
   }
   failCraftingTableSetup(reason) {
@@ -2843,6 +2881,17 @@ class BedrockGameplayBridge {
     state.status = 'blocked'; state.phase = 'blocked';
     state.reason = String(reason || 'crafting_table_setup_failed').slice(0, 120);
     state.completedAt = this.clock();
+    if (state.leaseToken) {
+      this.skillCoordinator?.releaseActionLease?.('crafting_table_setup', state.leaseToken, state.reason);
+      state.leaseToken = null;
+    }
+    const interrupted = /cancel|session|dimension|player_died|user_stopped/i.test(state.reason);
+    this.skillCoordinator?.recordOutcome?.('setup_crafting_table', interrupted ? 'interrupted' : 'failed', {
+      dimension: this.dimension, reason: state.reason
+    });
+    this.skillCoordinator?.emit?.(interrupted ? 'skill.interrupted' : 'skill.failed', {
+      skillId: 'setup_crafting_table', workflowId: state.requestId, reason: state.reason
+    });
     return this.craftingTableSetupSnapshot();
   }
   cancelCraftingTableSetup(reason = 'cancelled') {
@@ -2996,6 +3045,7 @@ class BedrockGameplayBridge {
     let failed = false;
     try { tickBedrockSkillEcosystem(this); } catch { failed = true; }
     try { tickBedrockOdysseyDependencyWorkflow(this); } catch { failed = true; }
+    try { this.tickCraftingTableSetup(); } catch { failed = true; }
     this.learningTickStatus = failed
       ? { state: 'error', reason: 'learning_or_odyssey_tick_failed' }
       : { state: 'healthy', reason: 'runtime_tick_ok' };
