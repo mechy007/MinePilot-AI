@@ -243,7 +243,7 @@ function gameplaySkillManifest(world) {
     ...manifest,
     nativeSkillLibrary,
     addonFeatureAdaptation: buildAddonFeatureAdaptation(manifest),
-    addonCommandCompatibility: buildAddonCommandCompatibility({ nativeSkillLibrary }),
+    addonCommandCompatibility: buildAddonCommandCompatibility({ nativeSkillLibrary, skills: manifest.skills }),
     skillProgression: skillProgressionSnapshot({ worldReady: manifest.worldReady, navigationReady: manifest.localNavigationReady }),
     skillEcosystem: buildBedrockSkillEcosystem(world, manifest, engine),
     activeSkillWorkflow: skillWorkflowSnapshot(world),
