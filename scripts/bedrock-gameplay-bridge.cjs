@@ -3018,8 +3018,22 @@ class BedrockGameplayBridge {
       }
       state = JSON.parse(readFileSync(this.manualInputPath, 'utf8'));
     } catch (error) {
-      if (error.code !== 'ENOENT')
-        this.manualInputState = { active: false, status: 'rejected', reason: 'manual_input_read_failed', expiresAt: null };
+      const wasActive = this.manualInputState?.active === true || !!this.manualActionLeaseToken;
+      // A missing mailbox is normal before the first touch, but after a hold
+      // has been accepted it means the owner disappeared. Fail closed instead
+      // of leaving the previous direction active until the hold timer expires.
+      if (error.code === 'ENOENT' && !wasActive) return;
+      const reason = error.code === 'ENOENT'
+        ? 'manual_input_missing' : 'manual_input_read_failed';
+      this.movement.releaseManual?.();
+      if (this.manualActionLeaseToken) {
+        getBedrockSkillCoordinator(this).releaseActionLease(
+          'manual_control', this.manualActionLeaseToken, reason);
+        this.manualActionLeaseToken = null;
+      }
+      this.lastManualInputRequestId = null;
+      this.lastManualInputFingerprint = null;
+      this.manualInputState = { active: false, status: 'rejected', reason, expiresAt: null };
       return;
     }
     if (!state || state.version !== 'minepilot.manual-input.v1' ||

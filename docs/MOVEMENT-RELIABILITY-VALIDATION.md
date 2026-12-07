@@ -57,6 +57,8 @@ Normal joystick finger-up is a movement release, not a silent pointer cancellati
 
 For these checks, inspect the runtime log in order: Android submission attempt, runtime-queue receipt, controller observation, input-frame count and server-observed position. A queued stop is not proof that the controller released or that the server position stopped changing.
 
+Manual-input mailbox failures must fail closed: a missing file before the first hold is harmless, but a missing or malformed mailbox after a hold has been accepted must immediately release the controller and action lease.
+
 
 ## Foreground-service note
 
