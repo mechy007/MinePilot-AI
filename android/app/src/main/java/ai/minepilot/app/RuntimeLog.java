@@ -156,6 +156,26 @@ final class RuntimeLog {
             if (!commandStatus.isEmpty()) message += "\nCommand result: " + commandStatus +
                     (details.optString("reason").isEmpty() ? "" : " · " + details.optString("reason"));
         }
+        if (details != null && "manual_runtime_observed".equals(event.optString("phase"))) {
+            String inputState = details.optString("inputState", "");
+            if (!inputState.isEmpty()) message += "\nRuntime input state: " + inputState;
+            String inputReason = details.optString("inputReason", "");
+            if (!inputReason.isEmpty()) message += " · " + inputReason;
+            String movementStatus = details.optString("movementStatus", "");
+            if (!movementStatus.isEmpty()) message += "\nMovement controller: " + movementStatus +
+                    (details.optString("movementReason").isEmpty() ? "" : " · " + details.optString("movementReason"));
+            if (details.optBoolean("unconfirmed", false))
+                message += "\nServer evidence: awaiting authoritative position change";
+            String position = details.optString("serverPosition", "");
+            if (!position.isEmpty()) message += "\nServer-observed position: " + position;
+            String tick = details.optString("inputTick", "");
+            if (!tick.isEmpty()) message += "\nLast PlayerAuthInput tick: " + tick;
+            String flags = details.optString("inputFlags", "");
+            if (!flags.isEmpty()) message += "\nLast input flags: " + flags;
+            if (details.has("framesSent") || details.has("corrections"))
+                message += "\nController frames: " + details.optInt("framesSent") +
+                        " · server corrections: " + details.optInt("corrections");
+        }
         int http = event.optInt("httpStatus");
         if (http >= 400 && http <= 599) message += " · HTTP " + http;
         int nethernet = event.optInt("nethernetCode");
