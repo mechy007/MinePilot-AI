@@ -4,13 +4,20 @@
 // NPC add-ons. It translates only into MinePilot-owned authenticated-player
 // skills; it never loads add-on scripts, creates NPCs, or sends packets itself.
 
+const { CATALOG } = require('./bedrock-odyssey-skill-library.cjs');
 const VERSION = 'minepilot.addon-command-compatibility.v1';
+const VALID_ODYSSEY_SKILLS = new Set((CATALOG?.compositions ?? []).map(item => item.id));
 const SOURCES = Object.freeze([
   { id: 'ai-multiplayer-1.9', aliases: ['ai multiplayer 1.9', 'ai-multiplayer-1.9', 'ai_multiplayer_1_9'] },
   { id: 'ai-player-plus-v3', aliases: ['ai player plus v3', 'ai-player-plus-v3.0', 'ai_player_plus_v3'] }
 ]);
 
 const ROUTES = Object.freeze({
+  inventory: { special: 'inspect_inventory', family: 'inventory', summary: 'Read a fresh authoritative player-inventory snapshot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  recipe_guide: { skillId: 'recipe_guide', family: 'crafting', summary: 'Read the Bedrock recipe guide and observed server recipe catalog.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  count_logs: { skillId: 'count_logs', family: 'inventory', summary: 'Count logs and wood-family items from a fresh server inventory snapshot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  count_planks: { skillId: 'count_planks', family: 'inventory', summary: 'Count planks across supported wood types from a fresh server inventory snapshot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  plan_resource_progression: { skillId: 'plan_resource_progression', family: 'workflow', summary: 'Preview the material, recipe and tool prerequisites for a supported resource goal.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   follow: { skillId: 'follow_player', family: 'navigation', summary: 'Follow the player already selected in MinePilot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   explore: { skillId: 'safe_exploration', family: 'navigation', summary: 'Explore only decoded, collision-classified terrain.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   patrol: { skillId: 'survival_patrol', family: 'survival', summary: 'Run the existing bounded survival and threat-observation task; no combat is implied.', sources: ['ai-multiplayer-1.9'] },
@@ -95,10 +102,15 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
         command: normalizedCommand, targetSkillId: route.skillId,
         reason: 'explicit_integer_block_position_required', requiresConfirmation: true };
     const skill = skillEvidence(manifest, route.skillId);
+    if (route.skillId === 'plan_resource_progression' &&
+        !['mine_wood_log', 'mine_cobblestone', 'mine_coal_ore', 'mine_five_coal_ores'].includes(args?.goalId ?? args?.goal))
+      return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
+        command: normalizedCommand, targetSkillId: route.skillId,
+        reason: 'supported_resource_goal_id_required' };
     return {
       status: 'preview',
       compatible: true,
-      executable: skill?.canStart === true,
+      executable: route.special === 'inspect_inventory' ? true : skill?.canStart === true,
       source: resolvedSource,
       command: normalizedCommand,
       family: route.family,
@@ -106,10 +118,10 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
       targetSkillStatus: skill?.status ?? 'not_evaluated',
       targetSkillReason: skill?.reason ?? 'live_skill_preflight_not_supplied',
       summary: route.summary,
-      requiresConfirmation: route.special !== 'stop_autonomy',
+      requiresConfirmation: !route.special,
       ...(route.needsPosition ? { position: { x: args.position.x, y: args.position.y, z: args.position.z } } : {}),
       ...(route.special ? { special: route.special } : {}),
-      dispatch: route.special ? { action: 'stop_autonomy' }
+      dispatch: route.special ? { action: route.special }
         : { action: 'native_skill_start', skillId: route.skillId,
             ...(route.needsPosition ? { args: { position: { x: args.position.x, y: args.position.y, z: args.position.z } } } : {}) }
     };
@@ -117,7 +129,7 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
 
   if (normalizedCommand === 'craft') {
     const skillId = typeof args?.odysseySkillId === 'string' ? args.odysseySkillId.trim() : '';
-    if (!/^odyssey_[a-z0-9_]{2,80}$/.test(skillId))
+    if (!/^odyssey_[a-z0-9_]{2,80}$/.test(skillId) || !VALID_ODYSSEY_SKILLS.has(skillId.slice('odyssey_'.length)))
       return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
         command: normalizedCommand, reason: 'explicit_registered_odyssey_skill_id_required',
         detail: 'Recipe execution is limited to the existing Bedrock recipe/dependency executors.' };
@@ -140,8 +152,8 @@ function buildAddonCommandCompatibility(manifest = {}) {
     return {
       command, family: route.family, targetSkillId: route.skillId ?? null,
       status: route.special ? 'ready' : skill?.status ?? 'not_evaluated',
-      canStart: route.special ? true : skill?.canStart === true,
-      requiresConfirmation: route.special !== 'stop_autonomy',
+      canStart: route.special === 'inspect_inventory' ? true : route.special ? false : skill?.canStart === true,
+      requiresConfirmation: !route.special,
       summary: route.summary,
       sources: [...route.sources]
     };
