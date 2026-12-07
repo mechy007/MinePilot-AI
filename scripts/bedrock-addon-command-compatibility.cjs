@@ -14,10 +14,10 @@ const SOURCES = Object.freeze([
 
 const ROUTES = Object.freeze({
   inventory: { special: 'inspect_inventory', family: 'inventory', summary: 'Read a fresh authoritative player-inventory snapshot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  recipe_guide: { skillId: 'recipe_guide', family: 'crafting', summary: 'Read the Bedrock recipe guide and observed server recipe catalog.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  count_logs: { skillId: 'count_logs', family: 'inventory', summary: 'Count logs and wood-family items from a fresh server inventory snapshot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  count_planks: { skillId: 'count_planks', family: 'inventory', summary: 'Count planks across supported wood types from a fresh server inventory snapshot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  plan_resource_progression: { skillId: 'plan_resource_progression', family: 'workflow', summary: 'Preview the material, recipe and tool prerequisites for a supported resource goal.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  recipe_guide: { skillId: 'recipe_guide', family: 'crafting', readOnly: true, summary: 'Read the Bedrock recipe guide and observed server recipe catalog.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  count_logs: { skillId: 'count_logs', family: 'inventory', readOnly: true, summary: 'Count logs and wood-family items from a fresh server inventory snapshot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  count_planks: { skillId: 'count_planks', family: 'inventory', readOnly: true, summary: 'Count planks across supported wood types from a fresh server inventory snapshot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  plan_resource_progression: { skillId: 'plan_resource_progression', family: 'workflow', readOnly: true, summary: 'Preview the material, recipe and tool prerequisites for a supported resource goal.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   follow: { skillId: 'follow_player', family: 'navigation', summary: 'Follow the player already selected in MinePilot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   explore: { skillId: 'safe_exploration', family: 'navigation', summary: 'Explore only decoded, collision-classified terrain.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   patrol: { skillId: 'survival_patrol', family: 'survival', summary: 'Run the existing bounded survival and threat-observation task; no combat is implied.', sources: ['ai-multiplayer-1.9'] },
@@ -118,12 +118,13 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
       targetSkillStatus: skill?.status ?? 'not_evaluated',
       targetSkillReason: skill?.reason ?? 'live_skill_preflight_not_supplied',
       summary: route.summary,
-      requiresConfirmation: !route.special,
+      requiresConfirmation: !(route.special || route.readOnly),
       ...(route.needsPosition ? { position: { x: args.position.x, y: args.position.y, z: args.position.z } } : {}),
       ...(route.special ? { special: route.special } : {}),
       dispatch: route.special ? { action: route.special }
         : { action: 'native_skill_start', skillId: route.skillId,
-            ...(route.needsPosition ? { args: { position: { x: args.position.x, y: args.position.y, z: args.position.z } } } : {}) }
+            ...(route.needsPosition ? { args: { position: { x: args.position.x, y: args.position.y, z: args.position.z } } } : {}),
+            ...(route.skillId === 'plan_resource_progression' ? { args: { goalId: args.goalId ?? args.goal } } : {}) }
     };
   }
 
@@ -153,7 +154,7 @@ function buildAddonCommandCompatibility(manifest = {}) {
       command, family: route.family, targetSkillId: route.skillId ?? null,
       status: route.special ? 'ready' : skill?.status ?? 'not_evaluated',
       canStart: route.special === 'inspect_inventory' ? true : route.special ? false : skill?.canStart === true,
-      requiresConfirmation: !route.special,
+      requiresConfirmation: !(route.special || route.readOnly),
       summary: route.summary,
       sources: [...route.sources]
     };
