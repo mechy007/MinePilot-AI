@@ -285,8 +285,9 @@ public final class DashboardActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        stopManualControl();
         manualControlsEnabled = false;
+        if (manualControlPanel != null) manualControlPanel.releaseAllInputs();
+        else stopManualControl();
         dashboardVisible = false;
         worldViewGeneration++;
         logRefresh.removeCallbacks(pollWorld);
@@ -298,8 +299,9 @@ public final class DashboardActivity extends Activity {
         // stopManualControl queues a neutral input on the single session
         // executor. Drain that safety release instead of cancelling it with
         // shutdownNow while the activity is being destroyed.
-        stopManualControl();
         manualControlsEnabled = false;
+        if (manualControlPanel != null) manualControlPanel.releaseAllInputs();
+        else stopManualControl();
         manualControlHandler.removeCallbacksAndMessages(null);
         worldReader.shutdown();
         super.onDestroy();
@@ -404,9 +406,10 @@ public final class DashboardActivity extends Activity {
     }
 
     private void show(String tab) {
-        stopManualControl();
-        manualControlPanel = null;
         manualControlsEnabled = false;
+        if (manualControlPanel != null) manualControlPanel.releaseAllInputs();
+        else stopManualControl();
+        manualControlPanel = null;
         logRefresh.removeCallbacks(updateLogs);
         logRefresh.removeCallbacks(pollWorld);
         worldViewGeneration++;

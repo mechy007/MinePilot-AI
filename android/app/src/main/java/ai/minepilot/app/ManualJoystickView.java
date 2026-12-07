@@ -58,8 +58,22 @@ public final class ManualJoystickView extends View {
         controlEnabled = enabled;
         // Keep the View touchable so an offline tap can explain what is missing.
         setEnabled(true);
-        if (!enabled && trackingTouch) endTracking();
+        if (!enabled && trackingTouch) cancelCurrentTouch();
         setAlpha(enabled ? 1f : 0.58f);
+        invalidate();
+    }
+
+    /**
+     * Cancels the current pointer without emitting a new movement vector.
+     * The owning control panel sends one final stop after all held controls clear.
+     */
+    void cancelCurrentTouch() {
+        if (!trackingTouch) return;
+        trackingTouch = false;
+        activePointerId = MotionEvent.INVALID_POINTER_ID;
+        x = centerX;
+        y = centerY;
+        disallowParentInterception(false);
         invalidate();
     }
 
@@ -124,7 +138,7 @@ public final class ManualJoystickView extends View {
                     endTracking();
                 return true;
             case MotionEvent.ACTION_UP:
-                if (trackingTouch) endTracking();
+                if (trackingTouch) cancelCurrentTouch();
                 performClick();
                 return true;
             case MotionEvent.ACTION_CANCEL:
