@@ -1,33 +1,38 @@
 # MinePilot development roadmap
 
-## Integration checkpoint — 2026-12-06
+## Integration checkpoint — 2026-12-07
 
-The current `main` branch includes the dependency-aware Bedrock gameplay execution foundation and its terrain/inventory hardening:
+The current `main` branch includes the dependency-aware Bedrock gameplay execution foundation and the latest movement reliability hardening:
 
 - PR #145: shared Bedrock gameplay orchestration and verified action transactions.
 - PR #147: per-cell terrain freshness and authoritative observation timestamps.
+- PR #148: renewable manual movement holds, bounded Android input dispatch and stop priority.
+- PR #149: server-observed position feedback and navigation recovery signals.
 - PR #150: validated inventory count snapshots and fail-closed malformed-data handling.
 - PR #151: fail-closed inventory adapter exception handling.
 - PR #152: safe skill-readiness evaluation when inventory adapters throw.
-- PR #146: enabled daily ODYSSEY catalogue/dependency audit at 03:00 Asia/Kolkata.
+- PR #154: isolate native skill readiness failures per skill.
+- PR #155: distinguish Android IPC queue receipts from runtime state and server-position evidence.
+- PR #156: cancel held joystick/action/look pointers on STOP, tab changes, app pause and destruction.
+- PR #146: daily ODYSSEY catalogue/dependency audit at 03:00 Asia/Kolkata.
 
-All six PRs are merged. Their final PR validation runs passed the engine, Bedrock SDK contract, connection dry-run, Android packaging and (where applicable) ARM64 APK verification checks. The daily ODYSSEY workflow is active. The post-merge `main` push checks on commit `f9f8ae708583fa057d35218f9fd08343f5712d85` also passed Engine CI, Bedrock SDK Smoke and Android Shell APK.
+PRs #154, #155 and #156 are merged. Each passed all five PR workflows before merge: Engine CI, Bedrock SDK Smoke, Bedrock Connection Validation, Android Shell APK and Android Node Runtime Probe. PR #155 and #156 ARM64 builds passed APK-content and 16 KB alignment checks. Fresh post-merge Engine CI, Bedrock SDK Smoke and Android Shell APK checks on `main` commit `8ba17cec` were triggered and must be checked separately.
 
-**This is automated verification, not live-world acceptance.** The latest ARM64 debug APK artifact was built from the final PR #152 source tree and passed APK-content and 16 KB alignment checks: [Android Node Runtime Probe](https://github.com/mechy007/MinePilot-AI/actions/runs/47633817661). It is a debug artifact, not a signed production release.
+**This is automated verification, not live-world acceptance.** The latest Node-enabled ARM64 debug artifact was produced by [Android Node Runtime Probe run #47779121835](https://github.com/mechy007/MinePilot-AI/actions/runs/47779121835), from the PR #156 head after its five checks passed. Download the `minepilot-android-arm64-friend-world-debug` artifact from that run. It is a debug artifact, not a signed production release.
 
-The project is still not release-verified. Real Android Minecraft PE testing must confirm joystick movement, camera look, simultaneous movement/button input, server-position feedback, collision recovery, respawn, session stability and the basic-action response-time target. The 183 ODYSSEY entries remain a catalogue; they are not 183 proven executable Bedrock skills.
+No live Android Minecraft PE friend-world acceptance test has been recorded. Real device testing must still verify joystick movement, camera look, simultaneous movement/button input, STOP while a pointer remains held, tab/app lifecycle cancellation, authoritative position feedback, collision recovery, respawn, sustained-session stability and the three-second basic-action target. Do not interpret connection dry-run, packet tests or APK verification as live gameplay success. The 183 ODYSSEY entries remain a catalogue, not 183 proven executable Bedrock skills.
 
 Target: Minecraft Bedrock 1.26.66.1 on the Vivo V2544 with 8 GB RAM.
 
 | Phase | Status | Acceptance work remaining |
 | --- | --- | --- |
 | 0. Android and networking | Complete (owner-confirmed) | Preserve the accepted Android/networking path with regression coverage for identity, friend discovery, join, spawn, world packets and reconnect. |
-| 1. Gameplay controls | In progress | Integrate and validate physics-backed movement, analog joystick, camera look, jump/sprint/sneak, follow, stop, collision-aware navigation and server reconciliation. |
-| 2. Autonomy | In progress | Wire the existing planning foundation to verified gameplay. Add persistent world memory and validate commands, multistep goals and recovery. |
-| 3. Advanced gameplay | Not started | Verify representative construction, survival, defensive combat, cooperative farming, exploration and storage tasks. |
-| 4. Android experience | In progress | Add authenticated world selection, live session and task reporting, emergency stop, accessibility and settings to the Android dashboard. |
-| 5. Stability and optimization | Not started | Profile sustained sessions on the 8 GB target. Measure memory, battery, resource cleanup, recovery and Android lifecycle behavior. |
-| 6. Testing and release | In progress | Keep engine, SDK and APK workflows passing and attach a signed release APK once live, device and gameplay acceptance checks pass. |
+| 1. Gameplay controls | In progress | Verify physics-backed joystick, camera look, jump/sprint/sneak, simultaneous actions, STOP/touch cancellation, follow, collision navigation and server reconciliation in a live world. |
+| 2. Autonomy | In progress | Wire planning to verified gameplay; validate persistent world memory, multistep goals and recovery. |
+| 3. Advanced gameplay | Not started | Verify construction, survival, defensive combat, farming, exploration and storage tasks. |
+| 4. Android experience | In progress | Improve authenticated world selection, live session/task reporting, emergency stop, accessibility and settings. |
+| 5. Stability and optimization | Not started | Profile sustained sessions on the 8 GB target: memory, battery, cleanup, recovery and Android lifecycle behavior. |
+| 6. Testing and release | In progress | Keep CI and APK workflows passing; complete live device/gameplay acceptance before signing a release APK. |
 
 
 ## Physics-based movement integration
