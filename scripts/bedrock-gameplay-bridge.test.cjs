@@ -2268,7 +2268,7 @@ test('crafting-table setup moves table to hotbar, selects it, places it and open
   bridge.positionUsable = () => true;
   bridge.playerGameMode = 'survival';
   bridge.itemStackNetManager = true;
-  const started = bridge.startCraftingTableSetup();
+  const started = bridge.startCraftingTableSetup(true);
   assert.equal(started.status, 'accepted');
   assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_transfer');
   assert.equal(transferArgs[1].slot, 12);
@@ -2365,7 +2365,7 @@ test('crafting-table setup frees a hotbar slot without moving the server-selecte
   bridge.position = { x: 0.5, y: 64, z: 0.5 }; bridge.positionUsable = () => true;
   bridge.playerGameMode = 'survival'; bridge.itemStackNetManager = true;
   bridge.selectedHotbarSlot = 0; bridge.lastEquipmentAt = now;
-  const started = bridge.startCraftingTableSetup();
+  const started = bridge.startCraftingTableSetup(true);
   assert.equal(started.status, 'accepted');
   assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_displacement');
   assert.equal(transfers.length, 1);
@@ -2444,7 +2444,36 @@ test('crafting-table setup failure cancels only its owned transfer, placement an
   bridge.stop();
 });
 
-test('movement watchdog stops a stalled agent step, blocks its waypoint and requests fresh terrain',()=>{
+test('registered crafting-table skill dispatches only after explicit confirmation', () => {
+  const bridge = new BedrockGameplayBridge(new Client());
+  let dispatched = 0;
+  bridge.startCraftingTableSetup = confirmed => {
+    assert.equal(confirmed, true);
+    dispatched++;
+    return { status: 'accepted', reason: 'table_setup_started' };
+  };
+  const rejected = bridge.execute({ version: 'minepilot.gameplay.v1', requestId: 'table-unconfirmed',
+    action: 'native_skill_start', skillId: 'setup_crafting_table', confirmed: false });
+  assert.equal(rejected.reason, 'confirmation_required');
+  assert.equal(dispatched, 0);
+  const accepted = bridge.execute({ version: 'minepilot.gameplay.v1', requestId: 'table-confirmed',
+    action: 'native_skill_start', skillId: 'setup_crafting_table', confirmed: true });
+  assert.equal(accepted.status, 'accepted');
+  assert.equal(dispatched, 1);
+  bridge.stop();
+});
+
+test('learning runtime tick advances the crafting-table state machine', () => {
+  const bridge = new BedrockGameplayBridge(new Client());
+  let ticks = 0;
+  bridge.tickCraftingTableSetup = () => { ticks++; };
+  bridge.tickLearning();
+  assert.equal(ticks, 1);
+  assert.equal(bridge.learningTickStatus.state, 'healthy');
+  bridge.stop();
+});
+
+test('movement watchdog stops a stalled agent step, blocks its waypoint and requests fresh terrain',()=>
  const calls=[];
  const movement={
   capability:()=> 'unavailable',snapshot:()=>({active:true,manualOverrideActive:false}),
