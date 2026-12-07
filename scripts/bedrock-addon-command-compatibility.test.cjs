@@ -27,15 +27,20 @@ test('normalizes source archive names and commands', () => {
   assert.equal(normalize('AI Player+ v3.0'), 'ai_player_v3_0');
   assert.equal(sourceId('AI Multiplayer 1.9'), 'ai-multiplayer-1.9');
   assert.equal(sourceId('AI Player+ v3'), 'ai-player-plus-v3');
+  assert.equal(sourceId('AI Player+ v3.0'), 'ai-player-plus-v3');
 });
 
 test('maps useful player-compatible navigation and survival tasks to native skills', () => {
   const follow = resolveAddonCommand('AI Player+ v3', 'follow', {}, manifest);
   const explore = resolveAddonCommand('AI Multiplayer 1.9', 'explore', {}, manifest);
+  const sprint = resolveAddonCommand('AI Multiplayer 1.9', 'sprint', {}, manifest);
+  const jump = resolveAddonCommand('AI Multiplayer 1.9', 'jump', {}, manifest);
   const guard = resolveAddonCommand('AI Multiplayer 1.9', 'bodyguard', {}, manifest);
   assert.equal(follow.targetSkillId, 'follow_player');
   assert.equal(follow.dispatch.action, 'native_skill_start');
   assert.equal(explore.targetSkillId, 'safe_exploration');
+  assert.equal(sprint.targetSkillId, 'automated_sprint');
+  assert.equal(jump.targetSkillId, 'automated_jump');
   assert.equal(guard.targetSkillId, 'guardian_companion');
   assert.match(guard.summary, /not yet an attack-capable bodyguard/);
 });
