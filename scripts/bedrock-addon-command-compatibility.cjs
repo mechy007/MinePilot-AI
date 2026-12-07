@@ -9,7 +9,7 @@ const VERSION = 'minepilot.addon-command-compatibility.v1';
 const VALID_ODYSSEY_SKILLS = new Set((CATALOG?.compositions ?? []).map(item => item.id));
 const SOURCES = Object.freeze([
   { id: 'ai-multiplayer-1.9', aliases: ['ai multiplayer 1.9', 'ai-multiplayer-1.9', 'ai_multiplayer_1_9'] },
-  { id: 'ai-player-plus-v3', aliases: ['ai player plus v3', 'ai-player-plus-v3.0', 'ai_player_plus_v3'] }
+  { id: 'ai-player-plus-v3', aliases: ['ai player plus v3', 'ai player+ v3', 'ai player plus v3.0', 'ai-player-plus-v3.0', 'ai_player_plus_v3'] }
 ]);
 
 const ROUTES = Object.freeze({
@@ -18,14 +18,14 @@ const ROUTES = Object.freeze({
   count_logs: { skillId: 'count_logs', family: 'inventory', readOnly: true, summary: 'Count logs and wood-family items from a fresh server inventory snapshot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   count_planks: { skillId: 'count_planks', family: 'inventory', readOnly: true, summary: 'Count planks across supported wood types from a fresh server inventory snapshot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   plan_resource_progression: { skillId: 'plan_resource_progression', family: 'workflow', readOnly: true, summary: 'Preview the material, recipe and tool prerequisites for a supported resource goal.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  eat: { special: 'consume_food', family: 'survival', summary: 'Consume one allowlisted food item from the player inventory and verify inventory and hunger changes.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  eat_food: { special: 'consume_food', family: 'survival', summary: 'Consume one allowlisted food item from the player inventory and verify inventory and hunger changes.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  eat: { special: 'consume_food', capability: 'eat_food', family: 'survival', summary: 'Consume one allowlisted food item from the player inventory and verify inventory and hunger changes.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  eat_food: { special: 'consume_food', capability: 'eat_food', family: 'survival', summary: 'Consume one allowlisted food item from the player inventory and verify inventory and hunger changes.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   equip: { special: 'equip_item', family: 'inventory', summary: 'Equip one server-observed item through an authoritative inventory transaction.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   equip_item: { special: 'equip_item', family: 'inventory', summary: 'Equip one server-observed item through an authoritative inventory transaction.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  open_container: { special: 'open_container', family: 'inventory', needsPosition: true, summary: 'Open one observed container and wait for the matching server window event.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  transfer_items: { special: 'transfer_items', family: 'inventory', summary: 'Transfer items only between server-open containers using authoritative stack IDs and slot postconditions.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  open_container: { special: 'open_container', capability: 'container_open', family: 'inventory', needsPosition: true, summary: 'Open one observed container and wait for the matching server window event.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  transfer_items: { special: 'transfer_items', capability: 'container_transfer', family: 'inventory', summary: 'Transfer items only between server-open containers using authoritative stack IDs and slot postconditions.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   drop_item: { special: 'drop_item', family: 'inventory', summary: 'Drop an item only through the verified inventory transaction path.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  place_block: { special: 'place_block', family: 'building', needsSupportPosition: true, summary: 'Place one survival block through the existing server-verified placement executor; this is not multi-block building.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  place_block: { special: 'place_block', capability: 'block_placement', family: 'building', needsSupportPosition: true, summary: 'Place one survival block through the existing server-verified placement executor; this is not multi-block building.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   follow: { skillId: 'follow_player', family: 'navigation', summary: 'Follow the player already selected in MinePilot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   explore: { skillId: 'safe_exploration', family: 'navigation', summary: 'Explore only decoded, collision-classified terrain.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   patrol: { skillId: 'survival_patrol', family: 'survival', summary: 'Run the existing bounded survival and threat-observation task; no combat is implied.', sources: ['ai-multiplayer-1.9'] },
@@ -46,6 +46,11 @@ const ROUTES = Object.freeze({
 });
 
 const UNSUPPORTED = Object.freeze({
+  gather: 'resource_type_and_exact_observed_block_target_required',
+  mine: 'resource_type_and_exact_observed_block_target_required',
+  gather_ore: 'ore_specific_harvest_tier_and_target_selector_not_implemented',
+  harvest_crops: 'crop_tilling_planting_growth_and_harvest_executors_missing',
+  clear_land: 'multi_target_land_clearing_mission_not_implemented',
   attack: 'bedrock_attack_transaction_and_authoritative_hit_confirmation_missing',
   combat: 'bedrock_attack_transaction_and_authoritative_hit_confirmation_missing',
   combat_combo: 'npc_combat_animation_and_attack_executor_not_compatible_with_authenticated_player',
@@ -120,6 +125,8 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
         command: normalizedCommand, targetSkillId: route.skillId,
         reason: 'explicit_integer_block_position_required', requiresConfirmation: true };
     const skill = skillEvidence(manifest, route.skillId);
+    const capability = route.capability && Array.isArray(manifest?.skills)
+      ? manifest.skills.find(item => item?.name === route.capability) ?? null : null;
     if (route.special === 'consume_food' && !slotAddressIsValid(args?.sourceAddress))
       return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
         command: normalizedCommand, reason: 'valid_player_inventory_food_slot_address_required' };
@@ -142,13 +149,18 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
     return {
       status: 'preview',
       compatible: true,
-      executable: ['inspect_inventory', 'consume_food', 'equip_item', 'open_container', 'transfer_items', 'drop_item', 'place_block'].includes(route.special) ? true : skill?.canStart === true,
+      executable: route.special === 'inspect_inventory' ? true
+        : route.special === 'stop_autonomy' ? true
+          : route.capability ? ['ready', 'experimental', 'partial', 'manual_experimental'].includes(capability?.state)
+            : ['equip_item', 'drop_item'].includes(route.special) ? true : skill?.canStart === true,
       source: resolvedSource,
       command: normalizedCommand,
       family: route.family,
       targetSkillId: route.skillId,
       targetSkillStatus: skill?.status ?? 'not_evaluated',
-      targetSkillReason: skill?.reason ?? 'live_skill_preflight_not_supplied',
+      targetSkillReason: skill?.reason ?? capability?.reason ?? 'live_skill_preflight_not_supplied',
+      targetCapability: route.capability ?? null,
+      targetCapabilityState: capability?.state ?? null,
       summary: route.summary,
       requiresConfirmation: !(route.readOnly || ['inspect_inventory', 'stop_autonomy'].includes(route.special)),
       ...(route.needsPosition ? { position: { x: args.position.x, y: args.position.y, z: args.position.z } } : {}),
@@ -186,8 +198,11 @@ function buildAddonCommandCompatibility(manifest = {}) {
     const skill = route.skillId ? skillEvidence(manifest, route.skillId) : null;
     return {
       command, family: route.family, targetSkillId: route.skillId ?? null,
-      status: route.special ? 'ready' : skill?.status ?? 'not_evaluated',
-      canStart: route.special === 'inspect_inventory' ? true : route.special ? false : skill?.canStart === true,
+      status: route.special ? (route.special === 'stop_autonomy' || route.special === 'inspect_inventory' ? 'ready' : 'manual_experimental') : skill?.status ?? 'not_evaluated',
+      canStart: route.special === 'inspect_inventory' || route.special === 'stop_autonomy' ? true
+        : route.capability ? ['ready', 'experimental', 'partial', 'manual_experimental'].includes(
+          (manifest?.skills ?? []).find(entry => entry?.name === route.capability)?.state)
+          : ['equip_item', 'drop_item'].includes(route.special) ? true : skill?.canStart === true,
       requiresConfirmation: !(route.special || route.readOnly),
       summary: route.summary,
       sources: [...route.sources]
