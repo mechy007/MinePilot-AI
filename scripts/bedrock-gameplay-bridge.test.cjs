@@ -2268,6 +2268,10 @@ test('crafting-table setup moves table to hotbar, selects it, places it and open
   bridge.positionUsable = () => true;
   bridge.playerGameMode = 'survival';
   bridge.itemStackNetManager = true;
+  const unconfirmed = bridge.startCraftingTableSetup();
+  assert.equal(unconfirmed.status, 'rejected');
+  assert.equal(unconfirmed.reason, 'confirmation_required');
+  assert.equal(transferArgs.length, 0, 'unconfirmed setup must not rearrange inventory');
   const started = bridge.startCraftingTableSetup(true);
   assert.equal(started.status, 'accepted');
   assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_transfer');
