@@ -2267,22 +2267,22 @@ test('stone gathering verifies the fresh item in the currently selected hotbar s
     networkId: 7, slot: 1 };
   bridge.selectedHotbarSlot = 1;
   const reselect = bridge.startResourceGather('stone_gathering', { x: 8, y: 64, z: 10 }, true);
-  assert.equal(reselect.status, 'blocked');
-  assert.equal(reselect.reason, 'pickaxe_selection_sent_wait_for_server_confirmation_then_retry');
+  assert.equal(reselect.status, 'accepted');
+  assert.equal(reselect.autoResume, true);
   assert.equal(breakCalls, 0);
   assert.deepEqual(client.sent.at(-1), { packet: 'player_hotbar',
     value: { selected_slot: 2, window_id: 0, select_slot: true } });
 
-  // Only a matching fresh hotbar observation plus the server equipment ack unlocks mining.
+  // The matching server equipment acknowledgement now resumes mining automatically.
   held = { known: true, observedAt: ++now, slots: [
     { slot: 1, itemName: 'minecraft:stone', count: 1, networkId: 9 },
     { slot: 2, itemName: 'minecraft:iron_pickaxe', count: 1, networkId: 7 }
   ] };
   client.emit('mob_equipment', { runtime_entity_id: 123n, selected_slot: 2, slot: 2,
     item: { network_id: 7, count: 1 } });
-  const started = bridge.startResourceGather('stone_gathering', { x: 8, y: 64, z: 10 }, true);
-  assert.equal(started.status, 'accepted');
   assert.equal(breakCalls, 1);
+  assert.equal(bridge.pendingResourceGather?.position.x, 8);
+  assert.equal(bridge.lastResourceGather.resumedAfterToolSelection, true);
   bridge.stop();
 });
 
@@ -2735,7 +2735,7 @@ test('stone gathering automatically resumes after the server confirms the select
     }
   };
   const terrain = {
-    reset() {},
+    reset() {}, levelChunk() {}, snapshot() { return { decodedSections: 1 }; },
     blockName() { return 'minecraft:stone'; },
     blockObservation() { return { fresh: true, name: 'minecraft:stone' }; },
     kind() { return 'solid'; },
@@ -2806,7 +2806,7 @@ test('cancelling a stone gather while its pickaxe selection is pending prevents 
   const bridge = new BedrockGameplayBridge(client, {
     clock: () => now,
     terrain: {
-      reset() {},
+      reset() {}, levelChunk() {}, snapshot() { return { decodedSections: 1 }; },
       blockName() { return 'minecraft:stone'; },
       blockObservation() { return { fresh: true, name: 'minecraft:stone' }; }
     },
