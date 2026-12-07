@@ -27,11 +27,11 @@ const ROUTES = Object.freeze({
   plan_resource_progression: { skillId: 'plan_resource_progression', family: 'workflow', readOnly: true, summary: 'Preview the material, recipe and tool prerequisites for a supported resource goal.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   eat: { special: 'consume_food', capability: 'eat_food', family: 'survival', summary: 'Consume one allowlisted food item from the player inventory and verify inventory and hunger changes.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   eat_food: { special: 'consume_food', capability: 'eat_food', family: 'survival', summary: 'Consume one allowlisted food item from the player inventory and verify inventory and hunger changes.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  equip: { special: 'equip_item', family: 'inventory', summary: 'Equip one server-observed item through an authoritative inventory transaction.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  equip_item: { special: 'equip_item', family: 'inventory', summary: 'Equip one server-observed item through an authoritative inventory transaction.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  equip: { special: 'equip_item', capability: 'inventory_transactions', family: 'inventory', summary: 'Equip one server-observed item through an authoritative inventory transaction.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  equip_item: { special: 'equip_item', capability: 'inventory_transactions', family: 'inventory', summary: 'Equip one server-observed item through an authoritative inventory transaction.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   open_container: { special: 'open_container', capability: 'container_open', family: 'inventory', needsPosition: true, summary: 'Open one observed container and wait for the matching server window event.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   transfer_items: { special: 'transfer_items', capability: 'container_transfer', family: 'inventory', summary: 'Transfer items only between server-open containers using authoritative stack IDs and slot postconditions.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
-  drop_item: { special: 'drop_item', family: 'inventory', summary: 'Drop an item only through the verified inventory transaction path.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
+  drop_item: { special: 'drop_item', capability: 'inventory_transactions', family: 'inventory', summary: 'Drop an item only through the verified inventory transaction path.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   place_block: { special: 'place_block', capability: 'block_placement', family: 'building', needsSupportPosition: true, summary: 'Place one survival block through the existing server-verified placement executor; this is not multi-block building.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   follow: { skillId: 'follow_player', family: 'navigation', summary: 'Follow the player already selected in MinePilot.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
   sprint: { skillId: 'automated_sprint', family: 'movement', summary: 'Use verified sprint corridors and only bounded sprint-jumps with known landing space.', sources: ['ai-multiplayer-1.9', 'ai-player-plus-v3'] },
@@ -171,7 +171,7 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
       executable: ['inspect_world', 'inspect_inventory'].includes(route.special) ? true
         : route.special === 'stop_autonomy' ? true
           : route.capability ? ['ready', 'experimental', 'partial', 'manual_experimental'].includes(capability?.state)
-            : ['equip_item', 'drop_item'].includes(route.special) ? true : skill?.canStart === true,
+            : skill?.canStart === true,
       source: resolvedSource,
       command: normalizedCommand,
       family: route.family,
@@ -226,7 +226,7 @@ function buildAddonCommandCompatibility(manifest = {}) {
       canStart: ['inspect_world', 'inspect_inventory', 'stop_autonomy'].includes(route.special) ? true
         : route.capability ? ['ready', 'experimental', 'partial', 'manual_experimental'].includes(
           (manifest?.skills ?? []).find(entry => entry?.name === route.capability)?.state)
-          : ['equip_item', 'drop_item'].includes(route.special) ? true : skill?.canStart === true,
+          : skill?.canStart === true,
       requiresConfirmation: !(route.readOnly || ['inspect_inventory', 'stop_autonomy'].includes(route.special)),
       targetCapability: route.capability ?? null,
       summary: route.summary,
