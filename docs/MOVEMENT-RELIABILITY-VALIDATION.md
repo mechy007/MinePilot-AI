@@ -46,11 +46,14 @@ Record the APK version, Android version, world host version, whether each check 
 
 ### Stop-button and touch-interruption acceptance
 
-10. Hold the joystick in a movement direction. Without lifting that finger, press **STOP** with a second finger.
-11. Keep dragging the original joystick finger after pressing STOP. MinePilot must not resume movement from that still-held pointer. Release it normally.
-12. Repeat while holding jump, sprint, sneak or a look control. STOP must clear every held action and enqueue one final neutral stop, not intermediate movement pulses.
-13. Start moving, switch to another dashboard tab, and return. No old pointer may remain active.
-14. Start moving, background the app or lock the screen, then resume. The old touch must remain cancelled; movement should resume only after a fresh deliberate touch.
+Normal joystick finger-up is a movement release, not a silent pointer cancellation. The Android view must emit one neutral vector on a tracked `ACTION_UP`, which cancels the held runtime input and repeat pulse. Emergency STOP and lifecycle cancellation remain silent at the child-view level and emit one owner-level stop after all pointers and buttons are cleared.
+
+10. Drag the joystick and lift the finger normally. The manual input should become neutral immediately; the repeat pulse must stop and the bot must not continue moving from the old vector.
+11. Hold the joystick in a movement direction. Without lifting that finger, press **STOP** with a second finger.
+12. Keep dragging the original joystick finger after pressing STOP. MinePilot must not resume movement from that still-held pointer. Release it normally.
+13. Repeat while holding jump, sprint, sneak or a look control. STOP must clear every held action and enqueue one final neutral stop, not intermediate movement pulses.
+14. Start moving, switch to another dashboard tab, and return. No old pointer may remain active.
+15. Start moving, background the app or lock the screen, then resume. The old touch must remain cancelled; movement should resume only after a fresh deliberate touch.
 
 For these checks, inspect the runtime log in order: Android submission attempt, runtime-queue receipt, controller observation, input-frame count and server-observed position. A queued stop is not proof that the controller released or that the server position stopped changing.
 
