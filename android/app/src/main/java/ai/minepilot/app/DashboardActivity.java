@@ -57,6 +57,8 @@ public final class DashboardActivity extends Activity {
     private TextView manualControlStatus;
     private boolean manualMovementReady;
     private boolean manualQueueNoticeShown;
+    private String lastManualRuntimeFingerprint = "";
+    private String lastManualRuntimeSession = "";
     private final ManualMovementDispatchQueue<ManualDispatch> manualDispatchQueue =
             new ManualMovementDispatchQueue<>();
     private static final class ManualDispatch {
@@ -1173,6 +1175,12 @@ public final class DashboardActivity extends Activity {
 
     private void showManualControlStatus(Bundle current) {
         String phase = current.getString("phase", "");
+        String observedSession = current.getString("session_id", "");
+        if (!observedSession.equals(lastManualRuntimeSession)) {
+            lastManualRuntimeSession = observedSession;
+            lastManualRuntimeFingerprint = "";
+        }
+        recordManualRuntimeObservation(current);
         worldSessionId = current.getString("session_id", "");
         boolean playing = "spawned".equals(phase);
         boolean dead = WorldSessionStatus.isDead(
@@ -1231,10 +1239,23 @@ public final class DashboardActivity extends Activity {
                 String unknown = current.getString("movement_unknown_reason", "");
                 if (!unknown.isEmpty()) message += "\nUnknown block: " + unknown.replace('_', ' ');
             }
-            if (current.getBoolean("movement_input_active", false) && !manualMovementReady) {
-                message += "\nLocal input: " + (inputState.isEmpty() ? "waiting" : inputState.replace('_', ' '));
+            if (current.getBoolean("movement_input_active", false) || !inputState.isEmpty()) {
+                message += "\nRuntime manual input: " + (inputState.isEmpty() ? "unknown" : inputState.replace('_', ' '));
                 if (!inputReason.isEmpty()) message += " · " + inputReason.replace('_', ' ');
             }
+            String movementStatus = current.getString("movement_last_status", "");
+            String movementReason = current.getString("movement_last_reason", "");
+            if (!movementStatus.isEmpty()) {
+                message += "\nMovement controller: " + movementStatus.replace('_', ' ');
+                if (!movementReason.isEmpty()) message += " · " + movementReason.replace('_', ' ');
+            }
+            if (current.getBoolean("movement_unconfirmed", false)) {
+                message += "\nServer evidence: awaiting an authoritative position change; input frames are not proof of movement.";
+            } else if (!movementStatus.isEmpty()) {
+                message += "\nServer evidence: no movement is currently pending confirmation; this alone does not prove the last input moved the player.";
+            }
+            String serverPosition = current.getString("position", "");
+            if (!serverPosition.isEmpty()) message += "\nServer-observed position: " + serverPosition;
             String movementPresence = current.getString("movement_presence_state", "");
             if (!movementPresence.isEmpty()) {
                 message += "\nMovement input queue: " + movementPresence.replace('_', ' ');
@@ -1254,7 +1275,7 @@ public final class DashboardActivity extends Activity {
             int queuedFrames = current.getInt("movement_frames", 0);
             if (queuedFrames > 0) {
                 String inputFlags = current.getString("movement_last_input_flags", "");
-                message += "\nInput frames queued: " + queuedFrames;
+                message += "\nInput frames sent by controller: " + queuedFrames;
                 if (!inputFlags.isEmpty()) message += " · last flags: " + inputFlags.replace('_', ' ');
             }
             if (current.getBoolean("movement_stuck_suspected", false)) {
@@ -1299,6 +1320,32 @@ public final class DashboardActivity extends Activity {
             }
             manualControlStatus.setText(message);
         }
+    }
+
+    private void recordManualRuntimeObservation(Bundle current) {
+        String inputState = current.getString("movement_input_state", "");
+        String inputReason = current.getString("movement_input_reason", "");
+        String movementStatus = current.getString("movement_last_status", "");
+        String movementReason = current.getString("movement_last_reason", "");
+        String serverPosition = current.getString("position", "");
+        String inputTick = current.getString("movement_last_input_tick", "");
+        String inputFlags = current.getString("movement_last_input_flags", "");
+        boolean unconfirmed = current.getBoolean("movement_unconfirmed", false);
+        int frames = current.getInt("movement_frames", 0);
+        int corrections = current.getInt("movement_corrections", 0);
+        String fingerprint = inputState + "|" + inputReason + "|" + movementStatus + "|" +
+                movementReason + "|" + serverPosition + "|" + inputFlags + "|" + unconfirmed;
+        if (fingerprint.equals(lastManualRuntimeFingerprint)) return;
+        lastManualRuntimeFingerprint = fingerprint;
+        org.json.JSONObject details = new org.json.JSONObject();
+        try {
+            details.put("inputState", inputState).put("inputReason", inputReason)
+                    .put("movementStatus", movementStatus).put("movementReason", movementReason)
+                    .put("serverPosition", serverPosition).put("inputTick", inputTick)
+                    .put("inputFlags", inputFlags).put("unconfirmed", unconfirmed)
+                    .put("framesSent", frames).put("corrections", corrections);
+        } catch (org.json.JSONException ignored) {}
+        RuntimeLog.record(this, "manual_runtime_observed", details);
     }
 
     private void addManualControlPanel() {
@@ -1473,13 +1520,18 @@ public final class DashboardActivity extends Activity {
         try {
             if (dispatch.release) {
                 Bundle receipt = worldRequest("gameplay", dispatch.session, dispatch.extras);
+                boolean accepted = receipt != null && receipt.getBoolean("accepted", false);
+                String queueStage = receipt == null ? "" : receipt.getString("queue_stage", "");
+                boolean queued = ManualDispatchReceipt.isQueued(accepted, queueStage);
                 org.json.JSONObject details = new org.json.JSONObject();
                 try {
-                    details.put("status", receipt != null && receipt.getBoolean("accepted") ? "accepted" : "rejected")
+                    details.put("status", queued ? "queued_for_runtime" : "rejected")
+                            .put("queueStage", queueStage)
+                            .put("requestId", receipt == null ? "" : receipt.getString("request_id", ""))
                             .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
-                                    : receipt.getString("reason", "manual_control_released"));
+                                    : receipt.getString("reason", queued ? "" : "runtime_queue_not_confirmed"));
                 } catch (org.json.JSONException ignored) {}
-                RuntimeLog.record(this, "manual_input_released", details);
+                RuntimeLog.record(this, queued ? "manual_stop_queued" : "manual_stop_queue_rejected", details);
             } else if (dispatch.generation == manualControlGeneration &&
                     !activeManualMode.isEmpty() && manualControlsEnabled &&
                     dispatch.session.equals(worldSessionId)) {
@@ -1493,22 +1545,26 @@ public final class DashboardActivity extends Activity {
                             .put("sneak", dispatch.extras.getBoolean("sneak"))
                             .put("ticks", dispatch.extras.getInt("motion_ticks"));
                 } catch (org.json.JSONException ignored) {}
-                RuntimeLog.record(this, "manual_input_sent", sent);
+                RuntimeLog.record(this, "manual_input_submit_attempt", sent);
                 Bundle receipt = worldRequest("gameplay", dispatch.session, dispatch.extras);
-                boolean accepted = receipt != null && receipt.getBoolean("accepted");
+                boolean accepted = receipt != null && receipt.getBoolean("accepted", false);
+                String queueStage = receipt == null ? "" : receipt.getString("queue_stage", "");
+                boolean queued = ManualDispatchReceipt.isQueued(accepted, queueStage);
                 org.json.JSONObject outcome = new org.json.JSONObject();
                 try {
-                    outcome.put("mode", mode).put("status", accepted ? "accepted" : "rejected")
+                    outcome.put("mode", mode).put("status", queued ? "queued_for_runtime" : "rejected")
+                            .put("queueStage", queueStage)
+                            .put("requestId", receipt == null ? "" : receipt.getString("request_id", ""))
                             .put("reason", receipt == null ? "no_receipt_from_world_session_provider"
-                                    : receipt.getString("reason", "unspecified"));
+                                    : receipt.getString("reason", queued ? "" : "runtime_queue_not_confirmed"));
                 } catch (org.json.JSONException ignored) {}
-                RuntimeLog.record(this, accepted ? "manual_input_accepted" : "manual_input_rejected", outcome);
-                if (!accepted) {
+                RuntimeLog.record(this, queued ? "manual_input_queued" : "manual_input_queue_rejected", outcome);
+                if (!queued) {
                     runOnUiThread(() -> {
                         if (dispatch.generation == manualControlGeneration && !activeManualMode.isEmpty() &&
                                 !manualQueueNoticeShown) {
                             manualQueueNoticeShown = true;
-                            showStatus("The game movement engine has not accepted this input yet. The command is sent directly; keep holding to retry while terrain and physics are checked.");
+                            showStatus("MinePilot could not confirm that this input reached the runtime queue. No in-game movement is confirmed; keep holding only after checking the connection and diagnostics.");
                         }
                     });
                 } else {

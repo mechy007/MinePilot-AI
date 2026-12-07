@@ -105,10 +105,12 @@ final class RuntimeLog {
             case "runtime_ready" -> "Android runtime ready";
             case "runtime_failed" -> "Android runtime failed";
             case "runtime_interrupted" -> "Android runtime interrupted";
-            case "manual_input_sent" -> "Android manual input dispatched";
-            case "manual_input_accepted" -> "IPC queued manual input";
-            case "manual_input_rejected" -> "IPC rejected manual input";
-            case "manual_input_released" -> "Android manual input released";
+            case "manual_input_submit_attempt" -> "Android manual input submission attempted";
+            case "manual_input_queued" -> "Manual input queued for runtime (not server-confirmed)";
+            case "manual_input_queue_rejected" -> "Runtime IPC did not queue manual input";
+            case "manual_stop_queued" -> "Manual stop queued for runtime (not execution-confirmed)";
+            case "manual_stop_queue_rejected" -> "Runtime IPC did not queue manual stop";
+            case "manual_runtime_observed" -> "Runtime movement state observed";
             case "app_command_sent" -> "Android gameplay command dispatched";
             case "app_command_accepted" -> "IPC queued gameplay command";
             case "app_command_rejected" -> "IPC rejected gameplay command";
@@ -153,6 +155,26 @@ final class RuntimeLog {
             String commandStatus = details.optString("status", "");
             if (!commandStatus.isEmpty()) message += "\nCommand result: " + commandStatus +
                     (details.optString("reason").isEmpty() ? "" : " · " + details.optString("reason"));
+        }
+        if (details != null && "manual_runtime_observed".equals(event.optString("phase"))) {
+            String inputState = details.optString("inputState", "");
+            if (!inputState.isEmpty()) message += "\nRuntime input state: " + inputState;
+            String inputReason = details.optString("inputReason", "");
+            if (!inputReason.isEmpty()) message += " · " + inputReason;
+            String movementStatus = details.optString("movementStatus", "");
+            if (!movementStatus.isEmpty()) message += "\nMovement controller: " + movementStatus +
+                    (details.optString("movementReason").isEmpty() ? "" : " · " + details.optString("movementReason"));
+            if (details.optBoolean("unconfirmed", false))
+                message += "\nServer evidence: awaiting authoritative position change";
+            String position = details.optString("serverPosition", "");
+            if (!position.isEmpty()) message += "\nServer-observed position: " + position;
+            String tick = details.optString("inputTick", "");
+            if (!tick.isEmpty()) message += "\nLast PlayerAuthInput tick: " + tick;
+            String flags = details.optString("inputFlags", "");
+            if (!flags.isEmpty()) message += "\nLast input flags: " + flags;
+            if (details.has("framesSent") || details.has("corrections"))
+                message += "\nController frames: " + details.optInt("framesSent") +
+                        " · server corrections: " + details.optInt("corrections");
         }
         int http = event.optInt("httpStatus");
         if (http >= 400 && http <= 599) message += " · HTTP " + http;
@@ -255,7 +277,8 @@ final class RuntimeLog {
     static boolean hasFailure(JSONObject event) {
         String phase = event.optString("phase");
         if (java.util.Arrays.asList("failed", "runtime_failed", "account_failed", "disconnected",
-                "runtime_interrupted", "manual_input_rejected", "app_command_rejected").contains(phase)) return true;
+                "runtime_interrupted", "manual_input_queue_rejected", "manual_stop_queue_rejected",
+                "app_command_rejected").contains(phase)) return true;
         if (event.optInt("httpStatus") >= 400 || event.optInt("nethernetCode") > 0 ||
                 event.optInt("bedrockCode", -1) >= 0 || event.has("error")) return true;
         JSONObject details = event.optJSONObject("details");
