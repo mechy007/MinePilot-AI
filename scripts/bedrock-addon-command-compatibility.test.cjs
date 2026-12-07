@@ -80,6 +80,28 @@ test('requires a registered Odyssey skill ID for crafting and limits the transla
 });
 
 
+
+test('maps add-on awareness behaviors to read-only world, survival, threat and terrain observations', () => {
+  const world = resolveAddonCommand('AI Player+ v3.0', 'inspect_world', {}, manifest);
+  const survival = resolveAddonCommand('AI Multiplayer 1.9', 'inspect_survival', {}, manifest);
+  const threats = resolveAddonCommand('AI Multiplayer 1.9', 'inspect_threats', {}, manifest);
+  const blocks = resolveAddonCommand('AI Player+ v3', 'inspect_blocks_around', {}, manifest);
+  const aboveMissing = resolveAddonCommand('AI Multiplayer 1.9', 'inspect_block_above', {}, manifest);
+  const above = resolveAddonCommand('AI Multiplayer 1.9', 'inspect_block_above', {
+    position: { x: 2, y: 64, z: 3 }
+  }, manifest);
+  const safe = resolveAddonCommand('AI Player+ v3', 'find_safe_position', {}, manifest);
+  assert.equal(world.special, 'inspect_world');
+  assert.equal(world.requiresConfirmation, false);
+  assert.equal(survival.special, 'inspect_survival');
+  assert.equal(threats.special, 'inspect_threats');
+  assert.equal(blocks.targetSkillId, 'inspect_blocks_around');
+  assert.equal(aboveMissing.status, 'blocked');
+  assert.equal(above.targetSkillId, 'inspect_block_above');
+  assert.deepEqual(above.position, { x: 2, y: 64, z: 3 });
+  assert.equal(safe.targetSkillId, 'find_safe_position');
+});
+
 test('maps inventory consumption, equipment, containers and single-block placement to verified executors', () => {
   const addressA = { window_id: 'inventory', container: { container_id: 'inventory' }, slot: 2 };
   const addressB = { window_id: 'inventory', container: { container_id: 'armor' }, slot: 0 };
