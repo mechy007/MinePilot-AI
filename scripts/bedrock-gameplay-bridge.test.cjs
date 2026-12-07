@@ -358,6 +358,33 @@ test('confirmed resource gathering automatically chooses the nearest fresh decod
   bridge.stop();
 });
 
+
+test('add-on compatibility routes read-only world and threat observations without gameplay packets', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client).start();
+  initialized(client, bridge);
+  bridge.layerEight = null;
+  const beforePackets = client.sent.length;
+  const world = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'addon-inspect-world',
+    action: 'addon_compatibility', sourceAddon: 'AI Player+ v3.0',
+    command: 'inspect_world', args: {}
+  });
+  const threats = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'addon-inspect-threats',
+    action: 'addon_compatibility', sourceAddon: 'AI Multiplayer 1.9',
+    command: 'inspect_threats', args: {}
+  });
+  assert.equal(world.status, 'ok');
+  assert.equal(world.readOnly, true);
+  assert.equal(world.world.spawned, true);
+  assert.equal(threats.status, 'ok');
+  assert.equal(threats.readOnly, true);
+  assert.ok(Array.isArray(threats.threats));
+  assert.equal(client.sent.length, beforePackets, 'observations must not send gameplay packets');
+  bridge.stop();
+});
+
 test('ODYSSEY native skill requests return a Bedrock compatibility preview without dispatching gameplay', () => {
   const client = new Client();
   const bridge = new BedrockGameplayBridge(client).start();
