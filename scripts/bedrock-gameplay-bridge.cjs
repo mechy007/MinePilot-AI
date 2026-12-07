@@ -34,11 +34,12 @@ const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skil
 const { resolveAddonCommand } = require('./bedrock-addon-command-compatibility.cjs');
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
 const { PositionFeedback } = require('./runtime/bedrock/navigation/position-feedback.cjs');
+const { BedrockAutomaticMode } = require('./bedrock-gameplay-agent.cjs');
 
 const MAX_COMMAND_BYTES = 2048;
 const MAX_VISIBLE_PLAYERS = 64;
 const MAX_CHUNKS = 128;
-const COMMAND_ACTIONS = new Set(['status', 'inspect', 'wait', 'stay', 'set_home', 'plan_follow', 'plan_return', 'plan_collect', 'inspect_block', 'plan_food', 'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'advisor_mode', 'advisor_review', 'stop_movement', 'manual_move', 'manual_stop', 'immediate_respawn', 'autonomy_follow', 'follow_player', 'autonomy_stop', 'agent_start', 'agent_stop', 'verified_step', 'experimental_break', 'learning_start', 'native_skill_start', 'addon_compatibility', 'learning_stop', 'learning_propose', 'learning_autopilot_start', 'learning_autopilot_stop', 'odyssey_observe', 'odyssey_execute', 'plan_obtain']);
+const COMMAND_ACTIONS = new Set(['status', 'inspect', 'wait', 'stay', 'set_home', 'plan_follow', 'plan_return', 'plan_collect', 'inspect_block', 'plan_food', 'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'advisor_mode', 'advisor_review', 'stop_movement', 'manual_move', 'manual_stop', 'immediate_respawn', 'autonomy_follow', 'follow_player', 'autonomy_stop', 'agent_start', 'agent_stop', 'verified_step', 'experimental_break', 'learning_start', 'native_skill_start', 'addon_compatibility', 'learning_stop', 'learning_propose', 'learning_autopilot_start', 'learning_autopilot_stop', 'automatic_mode_start', 'automatic_mode_stop', 'odyssey_observe', 'odyssey_execute', 'plan_obtain']);
 const finitePosition = value => value && typeof value === 'object' &&
   ['x', 'y', 'z'].every(key => typeof value[key] === 'number' &&
     Number.isFinite(value[key]) && Math.abs(value[key]) <= 30_000_000);
@@ -123,6 +124,7 @@ class BedrockGameplayBridge {
     this.lifeSenses = options.lifeSenses ?? null;
     this.intelligence = options.intelligence ?? null;
     this.gameplayAgent = options.gameplayAgent ?? null;
+    this.automaticMode = options.automaticMode ?? new BedrockAutomaticMode({ clock: this.clock });
     this.setInterval = options.setInterval ?? setInterval;
     this.clearInterval = options.clearInterval ?? clearInterval;
     this.spawned = false;
@@ -451,6 +453,7 @@ class BedrockGameplayBridge {
   }
   startGame(packet) {
     if (!packet || typeof packet !== 'object') return;
+    this.automaticMode?.stop('new_world_session');
     stopLocalAutopilot(this, 'new_world_session');
     this.gameplayAgent?.stop?.('new_world_session');
     this.cancelPendingBlockPlacement('new_world_session');
@@ -1459,6 +1462,7 @@ class BedrockGameplayBridge {
     this.layerSix?.dimensionChanged();
     this.layerSeven?.reset();
     this.addonNavigation?.reset();
+    this.automaticMode?.stop('dimension_changed');
     this.autonomy?.stop('dimension_changed');
     this.blockBreaker?.abort('dimension_changed');
     this.playerNames.clear();
@@ -1777,6 +1781,7 @@ class BedrockGameplayBridge {
       ...(this.navigationRoute ? { navigationRoute: this.navigationRoute } : {}),
       ...(this.autonomy ? { autonomy: this.autonomy.snapshot() } : {}),
       ...(this.gameplayAgent ? { gameplayAgent: this.gameplayAgent.snapshot() } : {}),
+      automaticMode: this.automaticMode?.snapshot?.() ?? { enabled: false, phase: 'unavailable', reason: 'automatic_mode_unavailable' },
       ...(this.blockBreaker ? { blockBreak: this.blockBreaker.snapshot() } : {}),
       firstPerson: buildFirstPersonScene(this),
       controlRuntime: { ...this.controlTickStatus },
@@ -1882,7 +1887,7 @@ class BedrockGameplayBridge {
     }
     if (this.closed) return { status: 'rejected', reason: 'session_closed' };
     if (this.gameplayAgent?.snapshot()?.active && ![
-      'status','inspect','agent_stop','autonomy_stop','stop_movement','manual_move','manual_stop','advisor_review','learning_stop','learning_autopilot_stop','odyssey_observe'
+      'status','inspect','agent_stop','autonomy_stop','stop_movement','manual_move','manual_stop','advisor_review','learning_stop','learning_autopilot_stop','automatic_mode_stop','odyssey_observe'
     ].includes(raw.action))
       return {status:'rejected',reason:'gameplay_agent_busy_stop_first'};
     // Layer 8 enforces a fresh authenticated world for *new* plans.
@@ -1978,12 +1983,16 @@ class BedrockGameplayBridge {
       return { status: 'rejected', reason: 'primitive_executor_unavailable' };
     }
     if (raw.action === 'agent_stop') {
+      if (this.automaticMode?.snapshot?.()?.enabled)
+        return this.automaticMode.stop('user_stopped');
       const learning = gameplaySkillManifest(this).learning;
       if (learning?.activeTask) return { status: 'rejected', reason: 'learning_task_owned_use_learning_stop' };
       return this.gameplayAgent?.stop?.('user_stopped') ??
         {status:'rejected',reason:'gameplay_agent_unavailable'};
     }
     if (raw.action === 'agent_start') {
+      if (this.automaticMode?.snapshot?.()?.enabled)
+        return { status: 'rejected', reason: 'automatic_mode_active_stop_first' };
       // Reconcile a completed learning run before a new goal can replace its snapshot.
       // Direct command callers get the same explicit lifecycle tick as the IPC loop.
       this.tickLearning();
@@ -1994,6 +2003,8 @@ class BedrockGameplayBridge {
       })??{status:'rejected',reason:'gameplay_agent_unavailable'};
     }
     if (raw.action === 'learning_start') {
+      if (this.automaticMode?.snapshot?.()?.enabled)
+        return { status: 'rejected', reason: 'automatic_mode_active_stop_first' };
       return startLearningTask(this, raw.taskId, { confirmed: raw.confirmed });
     }
     if (raw.action === 'addon_compatibility') {
@@ -2141,6 +2152,8 @@ class BedrockGameplayBridge {
         raw.skillId, { confirmed: raw.confirmed });
     }
     if (raw.action === 'learning_stop') {
+      if (this.automaticMode?.snapshot?.()?.enabled)
+        this.automaticMode.stop('learning_stop_requested');
       const workflowStopped = cancelBedrockOdysseyDependencyWorkflow(this, 'learning_user_stopped');
       const legacyWorkflowStopped = workflowStopped ? false :
         cancelBedrockOdysseyCraftWorkflow(this, 'learning_user_stopped');
@@ -2149,7 +2162,21 @@ class BedrockGameplayBridge {
         ? { status: 'accepted', reason: 'odyssey_workflow_cancelled' }
         : learningResult;
     }
+    if (raw.action === 'automatic_mode_start') {
+      const engine = learningEngineFor(this);
+      if (engine?.activeRun && engine.activeRun.owner !== 'autopilot')
+        return { status: 'rejected', reason: 'manual_learning_task_active' };
+      if (this.autonomy?.snapshot?.()?.active)
+        return { status: 'rejected', reason: 'follow_autonomy_busy' };
+      stopLocalAutopilot(this, 'automatic_mode_preempted');
+      return this.automaticMode.start(this, { confirmed: raw.confirmed });
+    }
+    if (raw.action === 'automatic_mode_stop') {
+      return this.automaticMode.stop('user_disabled_automatic_mode');
+    }
     if (raw.action === 'learning_autopilot_start') {
+      if (this.automaticMode?.snapshot?.()?.enabled)
+        return { status: 'rejected', reason: 'automatic_mode_active_stop_first' };
       return startLocalAutopilot(this, { confirmed: raw.confirmed });
     }
     if (raw.action === 'learning_autopilot_stop') {
@@ -2166,6 +2193,7 @@ class BedrockGameplayBridge {
         ?? {status:'rejected',reason:'block_break_unavailable'};
     }
     if(raw.action === 'autonomy_stop') {
+      this.automaticMode?.stop('user_stopped');
       this.gameplayAgent?.stop?.('user_stopped');
       this.autonomy?.stop('user_stopped');
       return {status:'ok',reason:'autonomy_stopped'};
@@ -2319,6 +2347,7 @@ class BedrockGameplayBridge {
       return result;
     }
     if (raw.action === 'stop_movement') {
+      this.automaticMode?.stop('user_stop');
       this.cancelPendingBlockPlacement('user_stop');
       this.gameplayAgent?.stop?.('user_stop');
       this.layerOne?.stop();
@@ -3197,6 +3226,7 @@ class BedrockGameplayBridge {
     let failed = false;
     try { tickBedrockSkillEcosystem(this); } catch { failed = true; }
     try { tickBedrockOdysseyDependencyWorkflow(this); } catch { failed = true; }
+    try { this.automaticMode?.tick?.(); } catch { failed = true; }
     this.learningTickStatus = failed
       ? { state: 'error', reason: 'learning_or_odyssey_tick_failed' }
       : { state: 'healthy', reason: 'runtime_tick_ok' };
@@ -3629,6 +3659,7 @@ class BedrockGameplayBridge {
     this.containerOpenExecutor?.close?.('session_closed');
     this.pendingGameplayTransactionCompletions.clear();
     this.closed = true;
+    this.automaticMode?.stop('session_closed');
     stopLocalAutopilot(this, 'session_closed');
     if (this.watch) this.clearInterval(this.watch);
     if (this.controlWatch) this.clearInterval(this.controlWatch);
