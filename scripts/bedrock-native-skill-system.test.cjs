@@ -293,7 +293,32 @@ test('wood and stone gathering skills require explicit confirmation and remain b
   }
 });
 
-test('resource progression is a read-only cross-skill plan and blocks mining until the crafting-table pickaxe chain exists', () => {
+test('crafting-table setup skill requires fresh server inventory and all placement/open executors', () => {
+  const { world, manifest } = fixture();
+  const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS
+    .find(item => item.id === 'setup_crafting_table');
+  assert.ok(definition);
+  world.spawned = true;
+  world.positionUsable = () => true;
+  world.playerGameMode = 'survival';
+  world.itemStackNetManager = true;
+  world.gameplayTransactions = { startTransfer() {} };
+  world.survivalPlacement = { start() {} };
+  world.containerOpenExecutor = { start() {} };
+  world.inventoryLedger = { playerInventory: () => ({ known: true, fresh: true,
+    fullSnapshotFresh: true, registryKnown: true, unresolvedItemCount: 0, slotCount: 36,
+    observedAt: 1000, items: [{ slot: 12, itemName: 'minecraft:crafting_table', count: 1 }] }) };
+  assert.equal(evaluateBedrockSkill(definition, world, manifest).status, 'manual_experimental');
+  world.inventoryLedger.playerInventory = () => ({ known: true, fresh: true,
+    fullSnapshotFresh: true, registryKnown: true, unresolvedItemCount: 0, slotCount: 36,
+    observedAt: 1000, items: [] });
+  assert.equal(evaluateBedrockSkill(definition, world, manifest).reason,
+    'server_observed_crafting_table_required');
+  world.playerGameMode = 'creative';
+  assert.equal(evaluateBedrockSkill(definition, world, manifest).reason, 'survival_game_mode_required');
+});
+
+test('resource progression is a read-only cross-skill plan and blocks mining until the crafting-table pickaxe chain exists', () =>
   const { world, manifest } = fixture();
   const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS
     .find(item => item.id === 'plan_resource_progression');
