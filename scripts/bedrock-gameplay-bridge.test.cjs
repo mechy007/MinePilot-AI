@@ -361,7 +361,9 @@ test('confirmed resource gathering automatically chooses the nearest fresh decod
 
 test('add-on compatibility routes read-only world and threat observations without gameplay packets', () => {
   const client = new Client();
-  const bridge = new BedrockGameplayBridge(client).start();
+  const bridge = new BedrockGameplayBridge(client, { lifeSenses: {
+    reset() {}, snapshot: () => ({ state: 'exploring_ready', nearbyEntities: [], hostilesNearby: 0 })
+  } }).start();
   initialized(client, bridge);
   bridge.layerEight = null;
   const beforePackets = client.sent.length;
