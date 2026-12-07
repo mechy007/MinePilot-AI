@@ -2314,7 +2314,12 @@ test('crafting-table setup moves table to hotbar, selects it, places it and open
   const completed = bridge.craftingTableSetupSnapshot();
   assert.equal(completed.status, 'completed');
   assert.equal(completed.verified, true);
+  assert.equal(Object.hasOwn(completed, 'leaseToken'), false, 'internal action token must not escape in snapshots');
   assert.equal(bridge.hasOpenCraftingTable(), true);
+  const coordinator = bridge.snapshot().skillCoordinator;
+  assert.equal(coordinator.lease, null, 'verified completion must release action ownership');
+  assert.equal(coordinator.outcomes.setup_crafting_table.lastOutcome, 'verified');
+  assert.ok(coordinator.artifacts.some(item => item.key === 'crafting.table.open'));
   bridge.stop();
 });
 
