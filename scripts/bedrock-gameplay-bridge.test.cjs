@@ -308,6 +308,56 @@ test('confirmed resource gathering automatically chooses the nearest fresh decod
   bridge.stop();
 });
 
+
+test('confirmed resource gathering automatically chooses the nearest fresh decoded block when no position is supplied', () => {
+  let now = 1000;
+  const target = { x: 5, y: 64, z: 6 };
+  const starts = [];
+  let breakerActive = false;
+  const inventory = { known: true, fresh: true, fullSnapshotFresh: true,
+    registryKnown: true, unresolvedItemCount: 0, revision: 1, generation: 1,
+    observedAt: now, items: [] };
+  const terrain = {
+    reset() {},
+    blockObservation(_dimension, x, y, z, maxAgeMs) {
+      assert.equal(maxAgeMs, 5000);
+      return x === target.x && y === target.y && z === target.z
+        ? { fresh: true, name: 'minecraft:oak_log' }
+        : { fresh: false, name: 'minecraft:oak_log' };
+    },
+    blockName(_dimension, x, y, z) {
+      return x === target.x && y === target.y && z === target.z
+        ? 'minecraft:oak_log' : 'minecraft:air';
+    }
+  };
+  const blockBreaker = {
+    start(_world, position, confirmed) {
+      starts.push({ position: { ...position }, confirmed });
+      breakerActive = true;
+      return { status: 'accepted' };
+    },
+    snapshot() { return { active: breakerActive }; },
+    abort() { breakerActive = false; }
+  };
+  const bridge = new BedrockGameplayBridge(new Client(), {
+    clock: () => now, terrain, blockBreaker,
+    inventoryLedger: { playerInventory: () => inventory },
+    movement: { snapshot: () => ({ active: false, presenceActive: true }), stop() {}, stopPresence() {} }
+  });
+  bridge.spawned = true;
+  bridge.position = { x: 5.5, y: 64, z: 5.5 };
+  bridge.dimension = 0;
+  bridge.positionUsable = () => true;
+
+  const result = bridge.startResourceGather('wood_gathering', undefined, true);
+  assert.equal(result.status, 'accepted');
+  assert.equal(result.targetSource, 'fresh_nearby_decoded_terrain');
+  assert.deepEqual(result.position, target);
+  assert.deepEqual(starts, [{ position: target, confirmed: true }]);
+  assert.equal(bridge.pendingResourceGather.targetSource, 'fresh_nearby_decoded_terrain');
+  bridge.stop();
+});
+
 test('ODYSSEY native skill requests return a Bedrock compatibility preview without dispatching gameplay', () => {
   const client = new Client();
   const bridge = new BedrockGameplayBridge(client).start();
