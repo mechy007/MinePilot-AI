@@ -105,6 +105,13 @@ test('the dependency graph connects every progression skill to the shared world 
   }
 });
 
+test('crafting-table recipe capability reflects the newly wired but unverified setup path', () => {
+  const capability = CAPABILITY_SOLUTIONS.find(item => item.id === 'crafting_table_recipes');
+  assert.equal(capability.status, 'partial');
+  assert.ok(capability.dependsOn.includes('crafting_table_setup'));
+  assert.match(capability.currentLimit, /not been validated in a live Android Bedrock world/);
+});
+
 test('the mission catalogue composes existing Bedrock tasks without inventing executors', () => {
   assert.deepEqual(WORKFLOWS.map(item => item.id), [
     'guardian_companion', 'scout_and_return', 'collect_and_return', 'escort_and_return'
