@@ -9,7 +9,7 @@ const VERSION = 'minepilot.addon-command-compatibility.v1';
 const VALID_ODYSSEY_SKILLS = new Set((CATALOG?.compositions ?? []).map(item => item.id));
 const SOURCES = Object.freeze([
   { id: 'ai-multiplayer-1.9', aliases: ['ai multiplayer 1.9', 'ai-multiplayer-1.9', 'ai_multiplayer_1_9'] },
-  { id: 'ai-player-plus-v3', aliases: ['ai player plus v3', 'ai player+ v3', 'ai player plus v3.0', 'ai-player-plus-v3.0', 'ai_player_plus_v3'] }
+  { id: 'ai-player-plus-v3', aliases: ['ai player plus v3', 'ai player+ v3', 'ai player+ v3.0', 'ai player plus v3.0', 'ai-player-plus-v3.0', 'ai_player_plus_v3'] }
 ]);
 
 const ROUTES = Object.freeze({
@@ -203,7 +203,8 @@ function buildAddonCommandCompatibility(manifest = {}) {
         : route.capability ? ['ready', 'experimental', 'partial', 'manual_experimental'].includes(
           (manifest?.skills ?? []).find(entry => entry?.name === route.capability)?.state)
           : ['equip_item', 'drop_item'].includes(route.special) ? true : skill?.canStart === true,
-      requiresConfirmation: !(route.special || route.readOnly),
+      requiresConfirmation: !(route.readOnly || ['inspect_inventory', 'stop_autonomy'].includes(route.special)),
+      targetCapability: route.capability ?? null,
       summary: route.summary,
       sources: [...route.sources]
     };
