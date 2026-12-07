@@ -1955,6 +1955,37 @@ class BedrockGameplayBridge {
         this.autonomy?.stop?.('addon_stay_mode');
         return { status: 'ok', reason: 'autonomous_tasks_stopped', manualControlsUnaffected: true };
       }
+      if (plan.special === 'inspect_world') {
+        const terrain = this.terrain?.snapshot?.() ?? {};
+        return { status: 'ok', readOnly: true, executed: false,
+          world: {
+            connected: this.closed !== true,
+            spawned: this.spawned === true,
+            worldReady: this.closed !== true && this.spawned === true &&
+              this.positionUsable?.() === true && this.dimension != null,
+            position: safePoint(this.position),
+            dimension: this.dimension ?? null,
+            serverPositionObservedAt: Number.isFinite(this.lastServerPositionAt) ? this.lastServerPositionAt : null,
+            decodedTerrainSections: Number.isInteger(terrain.decodedSections) ? terrain.decodedSections : 0,
+            terrainRegistryEntries: Number.isInteger(terrain.registryEntries) ? terrain.registryEntries : 0,
+            playerGameMode: this.playerGameMode ?? null
+          }
+        };
+      }
+      if (plan.special === 'inspect_survival' || plan.special === 'inspect_threats') {
+        const world = this.gameplayWorld?.() ?? {
+          closed: this.closed, spawned: this.spawned, position: this.position,
+          dimension: this.dimension, terrain: this.terrain, respawnState: this.respawnState
+        };
+        const survival = this.lifeSenses?.snapshot?.(world) ?? null;
+        if (!survival)
+          return { status: 'blocked', readOnly: true, reason: 'bedrock_survival_observation_unavailable' };
+        if (plan.special === 'inspect_threats')
+          return { status: 'ok', readOnly: true, executed: false,
+            threats: survival.nearbyEntities.filter(item => item?.hostile === true),
+            hostilesNearby: survival.hostilesNearby, observedAt: this.clock() };
+        return { status: 'ok', readOnly: true, executed: false, survival };
+      }
       if (plan.special === 'inspect_inventory') {
         const inventory = this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 }) ?? null;
         if (!inventory?.known || inventory.fresh !== true || inventory.fullSnapshotFresh !== true ||
