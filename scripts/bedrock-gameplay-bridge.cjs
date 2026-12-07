@@ -175,6 +175,7 @@ class BedrockGameplayBridge {
     this.pendingCraft = null;
     this.lastCraft = null;
     this.pendingResourceGather = null;
+    this.pendingResourceGatherIntent = null;
     this.lastResourceGather = null;
     this.selectedHotbarSlot = null;
     this.lastEquipmentAt = null;
@@ -487,6 +488,7 @@ class BedrockGameplayBridge {
     this.lastEquipmentSlot = null;
     this.lastEquipmentNetworkId = null;
     this.pendingHotbarSelection = null;
+    this.pendingResourceGatherIntent = null;
     this.lastHotbarSelection = null;
     this.terrain?.reset(this.dimension);
     this.terrainCheck?.reset?.();
@@ -1046,6 +1048,7 @@ class BedrockGameplayBridge {
       this.lastHotbarSelection = { ...pending, status: 'verified',
         verifiedAt: this.clock(), reason: 'server_mob_equipment_confirmed' };
       this.pendingHotbarSelection = null;
+      this.resumePendingResourceGatherAfterToolSelection(this.lastHotbarSelection);
     }
   }
   hotbarSelectionSnapshot() {
@@ -1054,12 +1057,56 @@ class BedrockGameplayBridge {
       this.lastHotbarSelection = { ...pending, status: 'timed_out',
         reason: 'server_equipment_confirmation_timeout' };
       this.pendingHotbarSelection = null;
+      this.failPendingResourceGatherIntent('server_equipment_confirmation_timeout', 'incomplete');
     }
     return {
       selectedSlot: this.selectedHotbarSlot,
       pending: this.pendingHotbarSelection ? { ...this.pendingHotbarSelection } : null,
       last: this.lastHotbarSelection ? { ...this.lastHotbarSelection } : null
     };
+  }
+  failPendingResourceGatherIntent(reason, status = 'incomplete') {
+    const intent = this.pendingResourceGatherIntent;
+    if (!intent) return false;
+    this.pendingResourceGatherIntent = null;
+    this.lastResourceGather = {
+      status, reason, resource: intent.resource, blockName: intent.blockName,
+      position: { ...intent.position }, targetSource: intent.targetSource,
+      blockChanged: false, inventoryVerified: false, completedAt: this.clock()
+    };
+    return true;
+  }
+  resumePendingResourceGatherAfterToolSelection(selection) {
+    const intent = this.pendingResourceGatherIntent;
+    if (!intent || selection?.status !== 'verified' ||
+        selection.slot !== intent.expectedSlot ||
+        selection.networkId !== intent.expectedNetworkId) return false;
+    this.pendingResourceGatherIntent = null;
+    if (this.clock() > intent.deadline)
+      return this.failDetachedResourceGatherIntent(intent, 'server_equipment_confirmation_timeout');
+    const observation = this.terrain?.blockObservation?.(
+      this.dimension, intent.position.x, intent.position.y, intent.position.z, 5000
+    );
+    if (typeof this.terrain?.blockObservation === 'function' &&
+        (observation?.fresh !== true || observation.name !== intent.blockName)) {
+      return this.failDetachedResourceGatherIntent(intent, 'resource_target_changed_or_observation_stale_after_tool_selection');
+    }
+    const result = this.startResourceGather(intent.skillId, intent.position, true);
+    if (result?.status === 'accepted') {
+      this.lastResourceGather = { ...this.lastResourceGather, resumedAfterToolSelection: true };
+      return result;
+    }
+    return this.failDetachedResourceGatherIntent(intent,
+      result?.reason ?? 'resource_gather_resume_failed', result);
+  }
+  failDetachedResourceGatherIntent(intent, reason, result = null) {
+    this.lastResourceGather = {
+      status: 'incomplete', reason, resource: intent.resource, blockName: intent.blockName,
+      position: { ...intent.position }, targetSource: intent.targetSource,
+      blockChanged: false, inventoryVerified: false, completedAt: this.clock(),
+      ...(result ? { resumeResult: { status: result.status ?? null, reason: result.reason ?? null } } : {})
+    };
+    return false;
   }
   selectHotbarTool(primitive) {
     this.hotbarSelectionSnapshot();
@@ -1719,6 +1766,13 @@ class BedrockGameplayBridge {
         blockName: this.pendingResourceGather.blockName, position: { ...this.pendingResourceGather.position },
         targetSource: this.pendingResourceGather.targetSource,
         blockChanged: this.pendingResourceGather.blockChanged
+      } : this.pendingResourceGatherIntent ? {
+        state: 'awaiting_tool_confirmation', status: 'awaiting_tool_confirmation',
+        resource: this.pendingResourceGatherIntent.resource,
+        blockName: this.pendingResourceGatherIntent.blockName,
+        position: { ...this.pendingResourceGatherIntent.position },
+        expectedToolSlot: this.pendingResourceGatherIntent.expectedSlot,
+        deadline: this.pendingResourceGatherIntent.deadline
       } : this.lastResourceGather ? { ...this.lastResourceGather } : { state: 'idle' },
       ...(this.navigationRoute ? { navigationRoute: this.navigationRoute } : {}),
       ...(this.autonomy ? { autonomy: this.autonomy.snapshot() } : {}),
@@ -2540,6 +2594,8 @@ class BedrockGameplayBridge {
     if (this.closed || !this.spawned || !this.position || this.dimension == null ||
         !this.positionUsable())
       return { status: 'rejected', reason: 'fresh_authenticated_bedrock_position_required' };
+    if (this.pendingResourceGatherIntent)
+      return { status: 'rejected', reason: 'resource_gather_tool_selection_pending' };
     if (this.pendingResourceGather || this.blockBreaker?.snapshot?.()?.active)
       return { status: 'rejected', reason: 'resource_gathering_busy' };
     if (this.autonomy?.snapshot?.()?.active || this.gameplayAgent?.snapshot?.()?.active)
@@ -2557,6 +2613,13 @@ class BedrockGameplayBridge {
     }
     const blockName = this.terrain?.blockName?.(this.dimension,
       targetPosition.x, targetPosition.y, targetPosition.z);
+    const targetObservation = this.terrain?.blockObservation?.(
+      this.dimension, targetPosition.x, targetPosition.y, targetPosition.z, 5000
+    );
+    if (typeof this.terrain?.blockObservation === 'function' &&
+        (targetObservation?.fresh !== true || targetObservation.name !== blockName))
+      return { status: 'rejected', reason: 'fresh_server_observed_resource_target_required',
+        observedBlock: blockName ?? null };
     const candidates = this.resourceDropCandidates(resource, blockName);
     if (!candidates) return { status: 'rejected', reason: 'selected_block_is_not_a_supported_resource_target',
       observedBlock: blockName ?? null };
@@ -2580,10 +2643,25 @@ class BedrockGameplayBridge {
       this.selectedHotbarSlot === this.lastHotbarSelection.slot;
     if (resource === 'stone' && !heldPickaxeVerified) {
       const selection = this.selectHotbarTool('equipPickaxe');
+      if (selection.status === 'accepted' && this.pendingHotbarSelection) {
+        const selected = this.pendingHotbarSelection;
+        this.pendingResourceGatherIntent = {
+          skillId, resource, blockName, position: { ...targetPosition }, targetSource,
+          requestedAt: this.clock(), deadline: selected.requestedAt + 5000,
+          expectedSlot: selected.slot, expectedNetworkId: selected.networkId
+        };
+        this.lastResourceGather = {
+          status: 'awaiting_tool_confirmation', reason: 'pickaxe_selection_sent_waiting_server_equipment',
+          resource, blockName, position: { ...targetPosition }, targetSource,
+          tool: selected.itemName, toolSlot: selected.slot, awaitingServerConfirmation: true
+        };
+        return { status: 'accepted',
+          reason: 'pickaxe_selection_sent_gather_will_resume_after_server_equipment_confirmation',
+          resource, blockName, position: { ...targetPosition }, targetSource,
+          toolSelection: selection, awaitingServerConfirmation: true, autoResume: true };
+      }
       return { status: 'blocked',
-        reason: selection.status === 'accepted'
-          ? 'pickaxe_selection_sent_wait_for_server_confirmation_then_retry'
-          : selection.reason ?? 'server_confirmed_pickaxe_selection_required',
+        reason: selection.reason ?? 'server_confirmed_pickaxe_selection_required',
         toolSelection: selection };
     }
     const started = this.blockBreaker?.start(this, targetPosition, true);
@@ -2666,8 +2744,11 @@ class BedrockGameplayBridge {
   }
 
   cancelResourceGather(reason = 'cancelled') {
-    if (!this.pendingResourceGather) return false;
-    return this.finishResourceGather('stopped', reason);
+    if (!this.pendingResourceGather)
+      return this.failPendingResourceGatherIntent(reason, 'stopped');
+    const stopped = this.finishResourceGather('stopped', reason);
+    this.pendingResourceGatherIntent = null;
+    return stopped;
   }
 
   selectHotbarItem(itemName) {
