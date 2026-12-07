@@ -298,6 +298,10 @@ test('crafting-table setup skill requires fresh server inventory and all placeme
   const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS
     .find(item => item.id === 'setup_crafting_table');
   assert.ok(definition);
+  const catalogSkill = bedrockNativeSkillCatalog(world, manifest).skills
+    .find(item => item.id === 'setup_crafting_table');
+  assert.equal(catalogSkill.progression.id, 'crafting_table_setup');
+  assert.equal(catalogSkill.progression.level, 2);
   world.spawned = true;
   world.positionUsable = () => true;
   world.playerGameMode = 'survival';
