@@ -117,6 +117,10 @@ test('maps inventory consumption, equipment, containers and single-block placeme
   const equip = resolveAddonCommand('AI Player+ v3', 'equip', {
     sourceAddress: addressA, destinationAddress: addressB
   }, manifest);
+  const equipReady = resolveAddonCommand('AI Player+ v3', 'equip', {
+    sourceAddress: addressA, destinationAddress: addressB
+  }, { ...manifest, skills: [{ name: 'inventory_transactions', state: 'experimental',
+    reason: 'fresh_inventory_and_stack_requests' }] });
   const open = resolveAddonCommand('AI Multiplayer 1.9', 'open_container', {
     position: { x: 5, y: 64, z: 5 }, face: 1
   }, { ...manifest, skills: [{ name: 'container_open', state: 'experimental', reason: 'container_ready' }] });
@@ -131,6 +135,9 @@ test('maps inventory consumption, equipment, containers and single-block placeme
   assert.equal(eat.special, 'consume_food');
   assert.equal(eat.requiresConfirmation, true);
   assert.equal(equip.special, 'equip_item');
+  assert.equal(equip.executable, false);
+  assert.equal(equipReady.executable, true);
+  assert.equal(equipReady.requiresConfirmation, true);
   assert.equal(open.special, 'open_container');
   assert.equal(transfer.special, 'transfer_items');
   assert.equal(place.special, 'place_block');
