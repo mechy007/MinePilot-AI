@@ -2183,7 +2183,9 @@ class BedrockGameplayBridge {
       })??{status:'rejected',reason:'gameplay_agent_unavailable'};
     }
     if (raw.action === 'learning_start') {
-      return startLearningTask(this, raw.taskId, { confirmed: raw.confirmed });
+      return this.missionCoordinator?.start?.(this, 'voyager_skill', {
+        confirmed: raw.confirmed === true, taskId: raw.taskId
+      }) ?? { status: 'rejected', reason: 'mission_coordinator_unavailable' };
     }
     if (raw.action === 'native_skill_start') {
       const definition = NATIVE_SKILL_DEFINITIONS.find(item => item.id === raw.skillId);
@@ -2200,10 +2202,10 @@ class BedrockGameplayBridge {
           ? raw.args : {};
         const executeRequested = raw.execute === true || args.execute === true;
         if (executeRequested) {
-          const execution = startBedrockOdysseyDependencyWorkflow(this, raw.skillId, args, {
-            confirmed: raw.confirmed === true
-          });
-          const executable = execution.accepted === true || execution.status === 'completed';
+          const execution = this.missionCoordinator?.start?.(this, 'odyssey_skill', {
+            confirmed: raw.confirmed === true, taskId: raw.skillId, args
+          }) ?? { status: 'rejected', reason: 'mission_coordinator_unavailable' };
+          const executable = execution.status === 'accepted' || execution.status === 'completed';
           return { ...execution, executable, dispatchAllowed: executable };
         }
         const skillId = raw.skillId.slice('odyssey_'.length);
@@ -2220,6 +2222,9 @@ class BedrockGameplayBridge {
         raw.skillId, { confirmed: raw.confirmed });
     }
     if (raw.action === 'learning_stop') {
+      const owner = this.missionCoordinator?.snapshot?.()?.active?.owner;
+      if (owner === 'voyager' || owner === 'odyssey')
+        return this.missionCoordinator.stop(this, 'learning_user_stopped');
       const workflowStopped = cancelBedrockOdysseyDependencyWorkflow(this, 'learning_user_stopped');
       const legacyWorkflowStopped = workflowStopped ? false :
         cancelBedrockOdysseyCraftWorkflow(this, 'learning_user_stopped');
