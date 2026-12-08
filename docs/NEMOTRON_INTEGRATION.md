@@ -13,6 +13,16 @@ MinePilot uses NVIDIA-hosted `nvidia/nemotron-3.5-super-vl-120b-a12b` as its opt
 
 The planner is disabled by default. It only runs after the user explicitly enables Nemotron in the MinePilot World screen. It requests a decision after a meaningful change in the observed world state, not on every 100 ms control tick.
 
+Validated Nemotron intents are delegated through the shared Bedrock mission coordinator, not directly to movement or packet code:
+- `survive` → bounded `survival_patrol` mission;
+- `explore` → bounded `safe_exploration` mission;
+- `follow` → `guardian_escort` only when Layer Two has a selected exact gamertag and the same gamertag is currently visible;
+- `return_home` → mission only when the existing home-return plan is selected;
+- `gather` → mission only when a specific observed drop is selected;
+- `build_preview` → verified Builder preflight preview only; no construction starts;
+- `pause` → stops only the mission whose ownership record was created by Nemotron.
+Every AI-started mission is visible to the same mission commander and is stopped through that coordinator. A user-owned mission always blocks a competing model plan.
+
 ## Architecture
 
 The existing authenticated Android Xbox/NetherNet player session and Bedrock client remain the only game connection. The flow is:
