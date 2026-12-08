@@ -139,6 +139,9 @@ function resolveAddonCommand(source, command, args = {}, manifest = null) {
     if (route.needsSupportPosition && !positionIsValid(args?.supportPosition))
       return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
         command: normalizedCommand, reason: 'explicit_integer_support_block_position_required' };
+    if (route.needsSupportPosition && (!Number.isInteger(args?.face) || args.face < 0 || args.face > 5))
+      return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
+        command: normalizedCommand, reason: 'valid_bedrock_block_face_required' };
     if (route.needsPosition && !positionIsValid(args?.position))
       return { status: 'blocked', compatible: true, executable: false, source: resolvedSource,
         command: normalizedCommand, targetSkillId: route.skillId,
