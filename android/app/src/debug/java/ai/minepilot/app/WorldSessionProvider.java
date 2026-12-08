@@ -199,6 +199,7 @@ public final class WorldSessionProvider extends ContentProvider {
                     result.putBoolean("nemotron_enabled", nemotron.optBoolean("enabled", false));
                     result.putBoolean("nemotron_configured", nemotron.optBoolean("configured", false));
                     result.putInt("nemotron_calls_hour", Math.max(0, Math.min(60, nemotron.optInt("callsLastHour", 0))));
+                    result.putBoolean("nemotron_in_flight", nemotron.optBoolean("inFlight", false));
                     for (String key : new String[]{"state", "reason", "provider", "lastError"}) {
                         String value = nemotron.optString(key, "");
                         if (value.matches("[a-zA-Z0-9_:.-]{1,120}"))
