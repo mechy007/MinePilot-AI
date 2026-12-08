@@ -127,6 +127,7 @@ class BedrockGameplayBridge {
     this.nemotronPlanner = options.nemotronPlanner ?? (options.nemotronClient
       ? new BedrockNemotronStrategicPlanner({ client: options.nemotronClient, clock: this.clock }) : null);
     this.nemotronStartedAgent = false;
+    this.nemotronStartedMission = null;
     this.missionCoordinator = options.missionCoordinator ?? new BedrockMissionCoordinator({ clock: this.clock });
     this.nemotronPlanner?.onDecision && (this.nemotronPlanner.onDecision = plan => this.applyNemotronDecision(plan));
     this.setInterval = options.setInterval ?? setInterval;
@@ -1636,47 +1637,86 @@ class BedrockGameplayBridge {
     if (this.gameplayWorld().safetyHold || this.respawnRecovery.state !== 'alive')
       return blocked('bedrock_safety_gate_active');
     if (!plan || typeof plan.intent !== 'string') return blocked('invalid_strategic_plan');
-    const currentAgent = this.gameplayAgent?.snapshot?.() ?? {};
     if (plan.confidence < 0.55 && !['pause', 'observe'].includes(plan.intent))
       return { status: 'recommendation_only', reason: 'confidence_below_execution_threshold' };
+
+    const activeMission = this.missionCoordinator?.snapshot?.()?.active ?? null;
+    const currentAgent = this.gameplayAgent?.snapshot?.() ?? {};
     if (plan.intent === 'pause') {
-      if (this.nemotronStartedAgent && currentAgent.active) {
+      if (this.nemotronStartedMission && activeMission?.missionId === this.nemotronStartedMission) {
+        const stopped = this.missionCoordinator.stop(this, 'nemotron_requested_pause');
+        this.nemotronStartedMission = null;
+        this.nemotronStartedAgent = false;
+        return { status: 'ok', reason: 'nemotron_owned_mission_stopped',
+          missionId: stopped.missionId ?? null };
+      }
+      if (this.nemotronStartedAgent && currentAgent.active && !activeMission) {
         const stopped = this.gameplayAgent.stop('nemotron_requested_pause');
         this.nemotronStartedAgent = false;
-        return { status: 'ok', reason: 'nemotron_owned_task_stopped', detail: stopped.reason };
+        return { status: 'ok', reason: 'legacy_nemotron_owned_agent_stopped',
+          detail: stopped?.reason ?? 'stopped' };
       }
       return { status: 'recommendation_only', reason: 'no_nemotron_owned_task_to_stop' };
     }
-    if (['observe','build_preview','craft_preview','farm_preview'].includes(plan.intent))
-      return { status: 'recommendation_only', reason: 'intent_is_advisory_only' };
-    if (currentAgent.active) return { status: 'not_executed', reason: 'gameplay_agent_already_active' };
-    if (this.missionCoordinator?.snapshot?.()?.active) return blocked('another_mission_owns_gameplay');
-    if (this.autonomy?.snapshot?.()?.active) return blocked('existing_autonomy_task_active');
-    const start = (goal, extra = {}) => {
-      const result = this.gameplayAgent?.start?.(this, { confirmed: true, goal, ...extra })
-        ?? { status: 'rejected', reason: 'gameplay_agent_unavailable' };
-      if (result.status === 'accepted') this.nemotronStartedAgent = true;
-      return { status: result.status, reason: result.reason ?? 'agent_start_result', goal,
-        serverVerified: false, dispatchAccepted: result.status === 'accepted' };
+
+    const preview = this.layerTwo?.snapshot?.(this.gameplayWorld()) ?? {};
+    const startMission = (missionId, args = {}) => {
+      if (activeMission) return blocked('another_mission_owns_gameplay');
+      if (currentAgent.active) return blocked('gameplay_agent_already_active');
+      if (this.autonomy?.snapshot?.()?.active) return blocked('existing_autonomy_task_active');
+      const result = this.missionCoordinator?.start?.(this, missionId, {
+        confirmed: true, ...args
+      }) ?? blocked('mission_coordinator_unavailable');
+      if (result.accepted === true || result.status === 'accepted' || result.status === 'running') {
+        this.nemotronStartedMission = missionId;
+        this.nemotronStartedAgent = false;
+        return {
+          status: result.status,
+          reason: result.reason ?? 'nemotron_mission_started_waiting_for_server_verification',
+          missionId,
+          dispatchAccepted: true,
+          serverVerified: result.serverVerified === true,
+          detail: result.detail ?? null
+        };
+      }
+      return result;
     };
-    if (plan.intent === 'survive') return start('auto');
-    if (plan.intent === 'explore') return start('explore');
+
+    if (plan.intent === 'observe')
+      return { status: 'recommendation_only', reason: 'observation_only_intent' };
+    if (plan.intent === 'build_preview') {
+      const result = this.missionCoordinator?.preview?.(this, 'builder_shelter_walls') ??
+        blocked('mission_coordinator_unavailable');
+      return { status: result.status === 'ready' ? 'recommendation_only' : result.status,
+        reason: result.reason ?? 'builder_preview_available',
+        missionId: 'builder_shelter_walls',
+        dispatchAccepted: false, serverVerified: false,
+        preview: result };
+    }
+    if (['craft_preview', 'farm_preview'].includes(plan.intent))
+      return { status: 'recommendation_only', reason: 'intent_is_advisory_only' };
+
+    if (plan.intent === 'survive') return startMission('survival_patrol');
+    if (plan.intent === 'explore') return startMission('safe_exploration');
     if (plan.intent === 'follow') {
-      if (this.layerTwo?.preview?.(this.gameplayWorld())?.goal !== 'follow')
-        return blocked('follow_target_must_be_selected_in_minepilot');
-      return start('follow');
+      const selectedTarget = this.layerTwo?.preview?.(this.gameplayWorld()) ?? {};
+      const playerName = typeof selectedTarget.targetName === 'string' ? selectedTarget.targetName : '';
+      if (selectedTarget.goal !== 'follow' || !playerName ||
+          !(this.layerTwo?.knownPlayers?.(this.gameplayWorld()) ?? []).includes(playerName))
+        return blocked('follow_target_must_be_selected_and_currently_visible_in_minepilot');
+      return startMission('guardian_escort', { playerName });
     }
     if (plan.intent === 'return_home') {
-      if (this.layerTwo?.preview?.(this.gameplayWorld())?.goal !== 'return')
+      if (preview.preview?.goal !== 'return')
         return blocked('home_target_must_be_selected_in_minepilot');
-      return start('return_home');
+      return startMission('return_home');
     }
     if (plan.intent === 'gather') {
       const target = this.layerThree?.preview?.(this.gameplayWorld());
       if (!target?.itemName) return blocked('observed_drop_must_be_selected_in_minepilot');
-      return start('gather');
+      return startMission('retrieve_selected_drop');
     }
-    return blocked('intent_not_supported_by_bedrock_executor');
+    return blocked('intent_not_supported_by_bedrock_mission_coordinator');
   }
   nemotronCommand(raw) {
     if (!this.nemotronPlanner) return { status: 'blocked', reason: 'nemotron_runtime_not_configured' };
@@ -1684,8 +1724,14 @@ class BedrockGameplayBridge {
     if (raw.action === 'nemotron_mode') {
       if (raw.enabled === true && !this.spawned) return { status: 'rejected', reason: 'world_not_ready' };
       const result = this.nemotronPlanner.setEnabled(raw.enabled === true);
-      if (result.enabled === false && this.nemotronStartedAgent) {
-        this.gameplayAgent?.stop?.('nemotron_disabled_by_user');
+      if (result.enabled === false) {
+        const activeMission = this.missionCoordinator?.snapshot?.()?.active ?? null;
+        if (this.nemotronStartedMission && activeMission?.missionId === this.nemotronStartedMission) {
+          this.missionCoordinator.stop(this, 'nemotron_disabled_by_user');
+          this.nemotronStartedMission = null;
+        } else if (this.nemotronStartedAgent && this.gameplayAgent?.snapshot?.()?.active) {
+          this.gameplayAgent.stop('nemotron_disabled_by_user');
+        }
         this.nemotronStartedAgent = false;
       }
       if (result.enabled === true) this.intelligenceTick();
@@ -3716,6 +3762,7 @@ class BedrockGameplayBridge {
     this.missionCoordinator?.reset?.(this, 'session_closed');
     this.nemotronPlanner?.close?.();
     this.nemotronStartedAgent = false;
+    this.nemotronStartedMission = null;
     this.pendingHotbarSelection = null;
     this.stackRequests.close('bedrock_session_closed');
     this.selectedHotbarSlot = null;
