@@ -1511,6 +1511,22 @@ class BedrockGameplayBridge {
     const gather = this.layerThree?.preview?.(world) ?? {};
     const resourceState = this.layerThree?.snapshot?.(world) ?? {};
     const survival = this.layerFour?.snapshot?.() ?? {};
+    const runtimeSnapshot = this.runtimeExtensions?.snapshot?.() ?? {};
+    const awareness = runtimeSnapshot.worldAwareness ?? {};
+    const awarenessLayer = id => {
+      const layer = awareness.layers?.[id] ?? {};
+      return {
+        status: String(layer.status ?? 'unknown').slice(0, 16),
+        radius: Number.isFinite(layer.radius) ? Math.max(0, Math.min(64, layer.radius)) : null,
+        coverage: Number.isFinite(layer.coverage) ? Math.max(0, Math.min(1, layer.coverage)) : null,
+        walkable: Number.isFinite(layer.walkable) ? Math.max(0, Math.min(4096, layer.walkable)) : null,
+        blocked: Number.isFinite(layer.blocked) ? Math.max(0, Math.min(4096, layer.blocked)) : null,
+        hazard: Number.isFinite(layer.hazard) ? Math.max(0, Math.min(4096, layer.hazard)) : null,
+        unknown: Number.isFinite(layer.unknown) ? Math.max(0, Math.min(4096, layer.unknown)) : null,
+        hostiles: Number.isFinite(layer.entities?.hostiles) ? Math.max(0, Math.min(32, layer.entities.hostiles)) : 0,
+        players: Number.isFinite(layer.entities?.players) ? Math.max(0, Math.min(32, layer.entities.players)) : 0
+      };
+    };
     const learning = learningEngineFor(this);
     const learnedTasks = learning?.learned instanceof Map
       ? Array.from(learning.learned.keys()).slice(0, 8) : [];
@@ -1540,7 +1556,31 @@ class BedrockGameplayBridge {
       perception: {
         state: String(life?.state ?? 'unknown').slice(0, 32),
         reason: String(life?.reason ?? 'observation_unavailable').slice(0, 64),
-        closestHostileDistance: nearestHostile
+        closestHostileDistance: nearestHostile,
+        worldAwareness: {
+          status: String(awareness.status ?? 'unavailable').slice(0, 16),
+          fresh: awareness.freshness?.fresh === true,
+          ageMs: Number.isFinite(awareness.freshness?.ageMs)
+            ? Math.max(0, Math.min(600000, awareness.freshness.ageMs)) : null,
+          counts: {
+            players: Math.max(0, Math.min(32, awareness.counts?.players ?? 0)),
+            hostiles: Math.max(0, Math.min(32, awareness.counts?.hostiles ?? 0)),
+            passive: Math.max(0, Math.min(32, awareness.counts?.passive ?? 0)),
+            drops: Math.max(0, Math.min(32, awareness.counts?.drops ?? 0))
+          },
+          terrain: {
+            status: String(awareness.terrain?.status ?? 'unknown').slice(0, 16),
+            walkable: Math.max(0, Math.min(289, awareness.terrain?.walkable ?? 0)),
+            blocked: Math.max(0, Math.min(289, awareness.terrain?.blocked ?? 0)),
+            hazard: Math.max(0, Math.min(289, awareness.terrain?.hazard ?? 0)),
+            unknown: Math.max(0, Math.min(289, awareness.terrain?.unknown ?? 0))
+          },
+          layers: {
+            primary: awarenessLayer('primary'),
+            secondary: awarenessLayer('secondary'),
+            tertiary: awarenessLayer('tertiary')
+          }
+        }
       },
       localTerrain: {
         status: String(terrain.status ?? 'unknown').slice(0, 16),
@@ -1568,7 +1608,22 @@ class BedrockGameplayBridge {
       agent: { active: agent.active === true, goal: String(agent.goal ?? 'none').slice(0, 24),
         phase: String(agent.phase ?? 'idle').slice(0, 24), reason: String(agent.reason ?? '').slice(0, 80),
         verifiedSteps: Number.isInteger(agent.serverVerifiedSteps) ? agent.serverVerifiedSteps : 0 },
-      taskStatus: String(survival.taskStatus ?? 'none').slice(0, 32)
+      taskStatus: String(survival.taskStatus ?? 'none').slice(0, 32),
+      mission: (() => {
+        const state = this.missionCoordinator?.snapshot?.() ?? {};
+        const active = state.active ?? {};
+        const last = state.last ?? {};
+        return {
+          active: !!state.active,
+          missionId: String(active.missionId ?? last.missionId ?? 'none').slice(0, 32),
+          owner: String(active.owner ?? last.owner ?? 'none').slice(0, 24),
+          status: String(last.status ?? 'idle').slice(0, 24),
+          reason: String(last.reason ?? 'no_active_mission').slice(0, 96),
+          verifiedSteps: Number.isInteger(last.verifiedSteps)
+            ? Math.max(0, Math.min(100000, last.verifiedSteps)) : 0,
+          serverVerified: last.serverVerified === true
+        };
+      })()
     };
   }
   async applyNemotronDecision(plan) {
@@ -1595,6 +1650,7 @@ class BedrockGameplayBridge {
     if (['observe','build_preview','craft_preview','farm_preview'].includes(plan.intent))
       return { status: 'recommendation_only', reason: 'intent_is_advisory_only' };
     if (currentAgent.active) return { status: 'not_executed', reason: 'gameplay_agent_already_active' };
+    if (this.missionCoordinator?.snapshot?.()?.active) return blocked('another_mission_owns_gameplay');
     if (this.autonomy?.snapshot?.()?.active) return blocked('existing_autonomy_task_active');
     const start = (goal, extra = {}) => {
       const result = this.gameplayAgent?.start?.(this, { confirmed: true, goal, ...extra })
