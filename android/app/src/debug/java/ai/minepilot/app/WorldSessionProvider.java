@@ -836,6 +836,45 @@ public final class WorldSessionProvider extends ContentProvider {
                     result.putInt("terrain_decode_errors", terrain.optInt("decodeErrors", 0));
                     result.putBoolean("terrain_registry_ready", terrain.optBoolean("collisionClassificationReady", false));
                 }
+                JSONObject perception = gameplay.optJSONObject("perception");
+                JSONObject worldAwareness = perception == null ? null : perception.optJSONObject("worldAwareness");
+                if (worldAwareness != null) {
+                    String awarenessStatus = worldAwareness.optString("status", "");
+                    if (awarenessStatus.matches("[a-z_]{1,24}"))
+                        result.putString("perception_awareness_status", awarenessStatus);
+                    result.putBoolean("perception_awareness_fresh", worldAwareness.optBoolean("fresh", false));
+                    result.putInt("perception_awareness_age_ms", Math.max(0,
+                            Math.min(600000, worldAwareness.optInt("ageMs", 0))));
+                    JSONObject counts = worldAwareness.optJSONObject("counts");
+                    if (counts != null) {
+                        result.putInt("perception_players", Math.max(0, Math.min(32, counts.optInt("players", 0))));
+                        result.putInt("perception_hostiles", Math.max(0, Math.min(32, counts.optInt("hostiles", 0))));
+                        result.putInt("perception_passive", Math.max(0, Math.min(32, counts.optInt("passive", 0))));
+                        result.putInt("perception_drops", Math.max(0, Math.min(32, counts.optInt("drops", 0))));
+                    }
+                    JSONObject layers = worldAwareness.optJSONObject("layers");
+                    if (layers != null) {
+                        for (String layerName : new String[]{"primary", "secondary", "tertiary"}) {
+                            JSONObject layer = layers.optJSONObject(layerName);
+                            if (layer == null) continue;
+                            String status = layer.optString("status", "");
+                            if (status.matches("[a-z_]{1,24}"))
+                                result.putString("perception_" + layerName + "_status", status);
+                            for (String measure : new String[]{"walkable", "blocked", "hazard", "unknown", "hostiles", "players"}) {
+                                result.putInt("perception_" + layerName + "_" + measure,
+                                        Math.max(0, Math.min(4096, layer.optInt(measure, 0))));
+                            }
+                            if (layer.has("radius"))
+                                result.putInt("perception_" + layerName + "_radius",
+                                        Math.max(0, Math.min(64, layer.optInt("radius", 0))));
+                            if (layer.has("coverage")) {
+                                double coverage = layer.optDouble("coverage", 0);
+                                result.putFloat("perception_" + layerName + "_coverage",
+                                        (float) Math.max(0, Math.min(1, coverage)));
+                            }
+                        }
+                    }
+                }
                 JSONObject route = gameplay.optJSONObject("navigationRoute");
                 if (route != null) {
                     result.putString("terrain_route_status", route.optString("status", ""));
