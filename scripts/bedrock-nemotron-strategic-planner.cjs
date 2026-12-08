@@ -36,7 +36,16 @@ function fingerprint(world) {
     selectedFollow: world?.selectedFollow === true,
     homeKnown: world?.homeKnown === true,
     selectedGather: world?.selectedGather === true,
-    task: world?.taskStatus ?? 'none'
+    task: world?.taskStatus ?? 'none',
+    learnedTasks: Array.isArray(world?.skillMemory?.learnedTasks)
+      ? world.skillMemory.learnedTasks.slice(0, 8) : [],
+    learningSteps: Number.isInteger(world?.skillMemory?.totalServerVerifiedSteps)
+      ? world.skillMemory.totalServerVerifiedSteps : 0,
+    latestLearningOutcome: Array.isArray(world?.skillMemory?.recentRuns) && world.skillMemory.recentRuns.length
+      ? world.skillMemory.recentRuns[world.skillMemory.recentRuns.length - 1].outcome : 'none',
+    perceptionState: world?.perception?.state ?? 'unknown',
+    nearestHostileBucket: Number.isFinite(world?.perception?.closestHostileDistance)
+      ? Math.floor(world.perception.closestHostileDistance / 4) : null
   });
 }
 
