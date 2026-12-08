@@ -93,6 +93,13 @@ public final class DashboardActivity extends Activity {
     private Button nemotronModeButton;
     private Button nemotronReviewButton;
     private boolean nemotronEnabled;
+    private TextView missionStatusText;
+    private Button missionGuardianButton;
+    private Button missionSurvivalButton;
+    private Button missionExploreButton;
+    private Button missionBuilderPreviewButton;
+    private Button missionBuilderStartButton;
+    private Button missionStopButton;
     private TextView learningState;
     private Button learningStart;
     private Button learningStop;
@@ -668,6 +675,38 @@ public final class DashboardActivity extends Activity {
         nemotronReviewButton.setVisibility(View.GONE);
         intelligencePanel.addView(nemotronReviewButton, panelLayout(2));
         body.addView(intelligencePanel, panelLayout(10));
+
+        LinearLayout missionPanel = card();
+        missionPanel.addView(text("BEDROCK MISSION COMMANDER", 11, GRASS, true));
+        missionStatusText = text("Join a Bedrock world to inspect supported Guardian, Survival, Explorer and Builder missions.", 13, MUTED, false);
+        missionStatusText.setPadding(0, dp(8), 0, dp(5));
+        missionPanel.addView(missionStatusText);
+        missionGuardianButton = actionButton("Start Guardian escort · select visible player", true,
+                this::requestGuardianMission);
+        missionGuardianButton.setVisibility(View.GONE);
+        missionPanel.addView(missionGuardianButton, panelLayout(5));
+        missionSurvivalButton = actionButton("Start bounded Survival patrol", true,
+                () -> confirmMissionStart("survival_patrol", null));
+        missionSurvivalButton.setVisibility(View.GONE);
+        missionPanel.addView(missionSurvivalButton, panelLayout(5));
+        missionExploreButton = actionButton("Start safe Explorer mission", true,
+                () -> confirmMissionStart("safe_exploration", null));
+        missionExploreButton.setVisibility(View.GONE);
+        missionPanel.addView(missionExploreButton, panelLayout(5));
+        missionBuilderPreviewButton = actionButton("Preview verified 3×3 Builder shelter", false,
+                () -> requestMissionCommand("mission_preview", "builder_shelter_walls", null));
+        missionBuilderPreviewButton.setVisibility(View.GONE);
+        missionPanel.addView(missionBuilderPreviewButton, panelLayout(5));
+        missionBuilderStartButton = actionButton("Build 14-block shelter walls", true,
+                () -> confirmMissionStart("builder_shelter_walls", null));
+        missionBuilderStartButton.setVisibility(View.GONE);
+        missionPanel.addView(missionBuilderStartButton, panelLayout(5));
+        missionStopButton = actionButton("Stop current mission", false,
+                () -> requestMissionCommand("mission_stop", null, null));
+        missionStopButton.setVisibility(View.GONE);
+        missionPanel.addView(missionStopButton, panelLayout(5));
+        missionPanel.addView(text("Guardian follows one exact visible player and retreats from recognized threats; it does not attack. Builder places 14 full blocks as a two-high perimeter with a two-block-high doorway and no roof. Every block needs fresh terrain plus server-confirmed block and inventory updates. Manual control always takes priority.", 11, MUTED, false));
+        body.addView(missionPanel, panelLayout(10));
 
         LinearLayout learningPanel = card();
         learningPanel.addView(text("VOYAGER + ODYSSEY LEARNING", 11, GRASS, true));
