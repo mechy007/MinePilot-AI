@@ -74,6 +74,34 @@ NVIDIA's Build page currently labels the hosted endpoint as a free prototype end
 - https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b
 - https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/apireference
 
+## Bedrock mission commander and gameplay integrations
+
+MinePilot's authenticated Bedrock bridge now owns one mission at a time through `BedrockMissionCoordinator`. This is orchestration, not a new player connection: every mission delegates to the existing Bedrock gameplay agent, Voyager learning engine, ODYSSEY dependency engine or server-verified survival placement executor.
+
+| Mission | Executor and boundary |
+| --- | --- |
+| `guardian_escort` | Follows one exact player name only when the player is currently visible. It uses the existing verified navigation agent and may retreat from a recognized hostile on a verified safe route. It does not perform autonomous combat or attacks. |
+| `survival_patrol` | Uses the existing bounded survival goal and its health/threat checks. Missing health, stale state, unknown terrain or an unsafe route pauses the task. |
+| `safe_exploration` | Uses the existing Bedrock physics controller, voxel/collision route planner, position feedback and server-confirmed movement steps. |
+| `return_home` / `retrieve_selected_drop` | Requires a home or drop target already selected and observed in MinePilot. |
+| `voyager_skill` | Starts the existing persistent learning curriculum. The mission reads the learning engine's recent outcome and only marks completion when the learning engine records a verified outcome. |
+| `odyssey_skill` | Runs the existing Bedrock-native ODYSSEY dependency planner/executor. It advances sequentially, fails closed when an executor or prerequisite is missing, and only reports success on the workflow's authoritative verified terminal state. |
+| `builder_shelter_walls` | Places a bounded 3×3 two-high perimeter using 14 full blocks, with a two-block-high doorway and no roof. Every placement goes through the existing Bedrock survival-placement transaction. |
+
+All missions require an authenticated, spawned world, fresh server position and observations, live movement capability, no survival safety hold, and no user-owned manual input. A mission never bypasses the shared action envelope or acquires a second movement controller. Manual takeover, emergency stop, death/respawn, session close or a failed postcondition cancels/pauses the mission. A queued request is not represented as a completed action.
+
+### Verified Builder details
+
+The Builder is intentionally not advertised as a complete house builder. Its supported blueprint is only the 14-block perimeter above. Before the first placement, MinePilot requires Survival mode, negotiated server-authoritative inventory, a fresh resolved inventory registry, the selected hotbar slot confirmed by a server equipment observation, at least 14 blocks of the same full-block material, a fresh air target and solid support for every blueprint cell, placement reach, and no observed entity occupying a target cell.
+
+The Builder sends one placement at a time. It dispatches the next block only after the existing placement executor reports all three postconditions: matching server block update, exact server inventory decrement and overall verified completion. A missing/stale observation, item mismatch, block mismatch, manual override, survival safety hold, dimension/world change or placement failure stops the run. No blind retries, guessed coordinates, or completion claims are used.
+
+### Shared perception and navigation
+
+The Bridge exposes the existing JARVIS-inspired structured world-awareness snapshot to Android and Nemotron. It contains primary (immediate), secondary (tactical) and tertiary (strategic) perception layer status, bounded terrain counts, freshness, and coarse player/hostile/drop counts. Unknown terrain remains unknown; this is not a camera/screenshot or video understanding system. No player names, chat or screenshots are sent to NVIDIA.
+
+Navigation remains inside MinePilot's existing Android Bedrock physics and voxel path planner, using decoded terrain, collision classification, waypoint feedback and server-position acknowledgements. This is the safe Bedrock adaptation of relevant Acacia-style ideas, not the upstream Rust Acacia runtime embedded into Android. The existing player/session/protocol implementation is not replaced.
+
 ## Relationship to Voyager, JARVIS-1 and Acacia
 
 MinePilot does not embed Java/Mineflayer or start a Java server. Its existing Bedrock skill manifest, dependency-aware ODYSSEY workflows, skill coordinator and learning curriculum provide the reusable-skill and progression layer. Nemotron selects among bounded strategic intents; it does not replace those skills.
