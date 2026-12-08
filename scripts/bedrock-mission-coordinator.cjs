@@ -1,14 +1,20 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
-const { startLearningTask, stopLearningTask, gameplaySkillManifest } = require('./bedrock-skill-manifest.cjs');
+const { startLearningTask, stopLearningTask, gameplaySkillManifest, learningEngineFor } = require('./bedrock-skill-manifest.cjs');
+const {
+  planBedrockOdysseyDependencyWorkflow,
+  startBedrockOdysseyDependencyWorkflow,
+  cancelBedrockOdysseyDependencyWorkflow,
+  snapshotBedrockOdysseyDependencyWorkflow
+} = require('./bedrock-odyssey-dependency-engine.cjs');
 
 const MAX_OBSERVATION_AGE_MS = 10000;
 const MAX_PLACEMENT_REACH = 4.75;
 const WALL_STEPS = 14;
 const VALID_MISSIONS = new Set([
   'guardian_escort', 'survival_patrol', 'safe_exploration',
-  'return_home', 'retrieve_selected_drop', 'voyager_skill', 'builder_shelter_walls'
+  'return_home', 'retrieve_selected_drop', 'voyager_skill', 'odyssey_skill', 'builder_shelter_walls'
 ]);
 
 function finitePosition(value) {
