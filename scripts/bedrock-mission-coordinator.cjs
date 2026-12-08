@@ -397,6 +397,10 @@ class BedrockMissionCoordinator {
     if (world.movement?.capability?.(world) !== 'ready') return { status: 'blocked', reason: 'verified_physics_movement_unavailable' };
     if (world.gameplayAgent?.snapshot?.()?.active || world.autonomy?.snapshot?.()?.active)
       return { status: 'blocked', reason: 'another_navigation_executor_is_active' };
+    if (world.blockBreaker?.snapshot?.()?.active || world.pendingCraft || world.pendingResourceGather ||
+        world.pendingBlockPlacement || world.gameplayTransactions?.snapshot?.()?.pending ||
+        world.survivalPlacement?.snapshot?.()?.pending)
+      return { status: 'blocked', reason: 'another_bedrock_interaction_owns_the_world' };
     if (this.active) return { status: 'blocked', reason: 'another_mission_is_active' };
 
     const envelope = world.runtimeExtensions?.envelope?.evaluate?.('execute_skill', {
@@ -413,7 +417,9 @@ class BedrockMissionCoordinator {
         ? typeof world.survivalPlacement?.start === 'function'
         : missionId === 'voyager_skill'
           ? typeof startLearningTask === 'function'
-          : typeof world.gameplayAgent?.start === 'function',
+          : missionId === 'odyssey_skill'
+            ? typeof startBedrockOdysseyDependencyWorkflow === 'function'
+            : typeof world.gameplayAgent?.start === 'function',
       capabilityAvailable: world.movement?.capability?.(world) === 'ready'
     });
     if (envelope && envelope.allowed !== true)
@@ -452,6 +458,16 @@ class BedrockMissionCoordinator {
       const state = gameplaySkillManifest(world).learning;
       if (!state || state.status === 'unavailable') return { status: 'blocked', reason: 'voyager_learning_engine_unavailable' };
       return { status: 'ready', executor: 'persistent_voyager_bedrock_learning_engine', taskId };
+    }
+    if (missionId === 'odyssey_skill') {
+      const taskId = args.taskId;
+      if (typeof taskId !== 'string' || !/^[a-z][a-z0-9_]{2,47}$/.test(taskId))
+        return { status: 'rejected', reason: 'valid_odyssey_skill_id_required' };
+      const taskArgs = args.args && typeof args.args === 'object' && !Array.isArray(args.args) ? args.args : {};
+      const plan = planBedrockOdysseyDependencyWorkflow(world, taskId, taskArgs);
+      return plan.canStart === true
+        ? { status: 'ready', executor: 'existing_bedrock_odyssey_dependency_engine', taskId, plan }
+        : { status: 'blocked', reason: plan.reason ?? 'odyssey_dependency_preflight_failed', plan };
     }
     if (missionId === 'builder_shelter_walls') {
       const plan = this.builder.plan(world, { material: args.material ?? null });
