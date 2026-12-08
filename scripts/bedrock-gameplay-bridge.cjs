@@ -34,11 +34,12 @@ const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skil
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
 const { PositionFeedback } = require('./runtime/bedrock/navigation/position-feedback.cjs');
 const { BedrockNemotronStrategicPlanner } = require('./bedrock-nemotron-strategic-planner.cjs');
+const { BedrockMissionCoordinator } = require('./bedrock-mission-coordinator.cjs');
 
 const MAX_COMMAND_BYTES = 2048;
 const MAX_VISIBLE_PLAYERS = 64;
 const MAX_CHUNKS = 128;
-const COMMAND_ACTIONS = new Set(['status', 'inspect', 'wait', 'stay', 'set_home', 'plan_follow', 'plan_return', 'plan_collect', 'inspect_block', 'plan_food', 'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'advisor_mode', 'advisor_review', 'nemotron_mode', 'nemotron_review', 'stop_movement', 'manual_move', 'manual_stop', 'immediate_respawn', 'autonomy_follow', 'follow_player', 'autonomy_stop', 'agent_start', 'agent_stop', 'verified_step', 'experimental_break', 'learning_start', 'native_skill_start', 'learning_stop', 'learning_propose', 'learning_autopilot_start', 'learning_autopilot_stop', 'odyssey_observe', 'odyssey_execute', 'plan_obtain']);
+const COMMAND_ACTIONS = new Set(['status', 'inspect', 'wait', 'stay', 'set_home', 'plan_follow', 'plan_return', 'plan_collect', 'inspect_block', 'plan_food', 'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'advisor_mode', 'advisor_review', 'nemotron_mode', 'nemotron_review', 'mission_start', 'mission_preview', 'mission_stop', 'stop_movement', 'manual_move', 'manual_stop', 'immediate_respawn', 'autonomy_follow', 'follow_player', 'autonomy_stop', 'agent_start', 'agent_stop', 'verified_step', 'experimental_break', 'learning_start', 'native_skill_start', 'learning_stop', 'learning_propose', 'learning_autopilot_start', 'learning_autopilot_stop', 'odyssey_observe', 'odyssey_execute', 'plan_obtain']);
 const finitePosition = value => value && typeof value === 'object' &&
   ['x', 'y', 'z'].every(key => typeof value[key] === 'number' &&
     Number.isFinite(value[key]) && Math.abs(value[key]) <= 30_000_000);
@@ -126,6 +127,7 @@ class BedrockGameplayBridge {
     this.nemotronPlanner = options.nemotronPlanner ?? (options.nemotronClient
       ? new BedrockNemotronStrategicPlanner({ client: options.nemotronClient, clock: this.clock }) : null);
     this.nemotronStartedAgent = false;
+    this.missionCoordinator = options.missionCoordinator ?? new BedrockMissionCoordinator({ clock: this.clock });
     this.nemotronPlanner?.onDecision && (this.nemotronPlanner.onDecision = plan => this.applyNemotronDecision(plan));
     this.setInterval = options.setInterval ?? setInterval;
     this.clearInterval = options.clearInterval ?? clearInterval;
@@ -1688,6 +1690,7 @@ class BedrockGameplayBridge {
           watchdogRecovered = this.handleMovementWatchdog(observation.stuckRecovery);
       } catch { this.runtimeExtensions?.recordSystem?.('bridge_observation_error', { source: 'control_plane' }); }
       if (!this.gameplayAgent?.snapshot?.()?.active) this.intelligenceTick();
+      this.missionCoordinator?.tick?.(this);
       if (this.addonNavigation) this.updateAddonNavigation();
       this.controlTickStatus = watchdogRecovered
         ? { state: 'degraded', reason: 'movement_watchdog_stopped_and_replanning' }
@@ -1891,6 +1894,7 @@ class BedrockGameplayBridge {
       gameplaySkills: gameplaySkillManifest(this),
       ...(this.intelligence ? { intelligence: this.lastIntelligenceDecision ?? this.intelligence.snapshot() } : {}),
       ...(this.nemotronPlanner ? { nemotron: this.nemotronPlanner.snapshot() } : { nemotron: { enabled: false, configured: false, state: 'unavailable', reason: 'nemotron_runtime_not_configured' } }),
+      mission: this.missionCoordinator?.snapshot?.() ?? { active: null, last: { status: 'unavailable', reason: 'mission_coordinator_unavailable' } },
       ...(this.lifeSenses ? { life: this.lifeSenses.snapshot({
         position:this.position,dimension:this.dimension,spawned:this.spawned,
         closed:this.closed,respawnState:this.respawnRecovery.state,
@@ -1990,7 +1994,7 @@ class BedrockGameplayBridge {
     }
     if (this.closed) return { status: 'rejected', reason: 'session_closed' };
     if (this.gameplayAgent?.snapshot()?.active && ![
-      'status','inspect','agent_stop','autonomy_stop','stop_movement','manual_move','manual_stop','advisor_review','nemotron_mode','nemotron_review','learning_stop','learning_autopilot_stop','odyssey_observe'
+      'status','inspect','agent_stop','autonomy_stop','stop_movement','manual_move','manual_stop','advisor_review','nemotron_mode','nemotron_review','mission_stop','mission_preview','learning_stop','learning_autopilot_stop','odyssey_observe'
     ].includes(raw.action))
       return {status:'rejected',reason:'gameplay_agent_busy_stop_first'};
     // Layer 8 enforces a fresh authenticated world for *new* plans.
@@ -2005,6 +2009,21 @@ class BedrockGameplayBridge {
     }
     if (raw.action === 'status') return { status: 'ok', reason: 'snapshot_available' };
     if (raw.action === 'nemotron_mode' || raw.action === 'nemotron_review') return this.nemotronCommand(raw);
+    if (raw.action === 'mission_preview') {
+      if (typeof raw.missionId !== 'string') return { status: 'rejected', reason: 'mission_id_required' };
+      return this.missionCoordinator?.preview?.(this, raw.missionId, {
+        playerName: raw.playerName, taskId: raw.taskId, material: raw.material
+      }) ?? { status: 'blocked', reason: 'mission_coordinator_unavailable' };
+    }
+    if (raw.action === 'mission_start') {
+      if (raw.confirmed !== true) return { status: 'rejected', reason: 'confirmation_required' };
+      if (typeof raw.missionId !== 'string') return { status: 'rejected', reason: 'mission_id_required' };
+      return this.missionCoordinator?.start?.(this, raw.missionId, {
+        confirmed: true, playerName: raw.playerName, taskId: raw.taskId, material: raw.material
+      }) ?? { status: 'blocked', reason: 'mission_coordinator_unavailable' };
+    }
+    if (raw.action === 'mission_stop') return this.missionCoordinator?.stop?.(this, 'user_stopped')
+      ?? { status: 'ok', reason: 'no_active_mission' };
     if (raw.action === 'immediate_respawn') return this.requestImmediateRespawn();
     if (raw.action === 'plan_obtain') {
       if (typeof raw.itemName !== 'string') return { status: 'rejected', reason: 'item_name_required' };
@@ -2318,6 +2337,7 @@ class BedrockGameplayBridge {
       return result;
     }
     if (raw.action === 'stop_movement') {
+      this.missionCoordinator?.stop?.(this, 'user_stop');
       this.cancelPendingBlockPlacement('user_stop');
       this.gameplayAgent?.stop?.('user_stop');
       this.layerOne?.stop();
@@ -2356,6 +2376,8 @@ class BedrockGameplayBridge {
         return { status: 'rejected', reason: 'invalid_analog_vector' };
       if (this.blockBreaker?.snapshot()?.active)
         return { status: 'rejected', reason: 'block_action_busy' };
+      if (this.missionCoordinator?.snapshot?.()?.active?.owner === 'builder')
+        this.missionCoordinator.stop(this, 'manual_control_preempted');
       if (this.layerOne?.snapshot()?.safetyHold)
         return { status: 'rejected', reason: 'critical_health' };
       if (this.layerFour?.critical)
@@ -3590,6 +3612,7 @@ class BedrockGameplayBridge {
     this.watch = null;
     this.controlWatch = null;
     this.gameplayAgent?.stop?.('session_closed');
+    this.missionCoordinator?.reset?.(this, 'session_closed');
     this.nemotronPlanner?.close?.();
     this.nemotronStartedAgent = false;
     this.pendingHotbarSelection = null;
