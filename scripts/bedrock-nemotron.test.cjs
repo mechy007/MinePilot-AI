@@ -298,7 +298,7 @@ test('Nemotron delegates survival and exploration to the unified mission coordin
     assert.equal(result.status, 'accepted');
     assert.equal(started.id, missionId);
     assert.equal(started.options.confirmed, true);
-    assert.equal(bridge.nemotronStartedMission, missionId);
+    assert.deepEqual(bridge.nemotronStartedMission, { missionId, generation: null });
     assert.equal(bridge.nemotronStartedAgent, false);
   }
 });
@@ -372,9 +372,9 @@ test('Nemotron Builder preview never starts construction and pause only stops it
   assert.equal(preview.dispatchAccepted, false);
   assert.equal(starts, 0);
 
-  bridge.nemotronStartedMission = 'builder_shelter_walls';
+  bridge.nemotronStartedMission = { missionId: 'builder_shelter_walls', generation: 7 };
   bridge.missionCoordinator.snapshot = () => ({
-    active: { missionId: 'builder_shelter_walls', owner: 'builder' }
+    active: { missionId: 'builder_shelter_walls', generation: 7, owner: 'builder' }
   });
   const paused = await bridge.applyNemotronDecision({
     intent: 'pause', confidence: 0.9, reason: 'stop my own mission'
@@ -410,7 +410,7 @@ test('Nemotron delegates survival and exploration through the unified mission co
     assert.equal(result.status, 'accepted');
     assert.equal(started.id, missionId);
     assert.equal(started.options.confirmed, true);
-    assert.equal(bridge.nemotronStartedMission, missionId);
+    assert.deepEqual(bridge.nemotronStartedMission, { missionId, generation: null });
     assert.equal(bridge.nemotronStartedAgent, false);
   }
 });
@@ -484,9 +484,9 @@ test('Nemotron Builder preview never starts construction; pause stops only its o
   assert.equal(preview.dispatchAccepted, false);
   assert.equal(starts, 0);
 
-  bridge.nemotronStartedMission = 'builder_shelter_walls';
+  bridge.nemotronStartedMission = { missionId: 'builder_shelter_walls', generation: 7 };
   bridge.missionCoordinator.snapshot = () => ({
-    active: { missionId: 'builder_shelter_walls', owner: 'builder' }
+    active: { missionId: 'builder_shelter_walls', generation: 7, owner: 'builder' }
   });
   const paused = await bridge.applyNemotronDecision({
     intent: 'pause', confidence: 0.9, reason: 'stop my own mission'
@@ -494,6 +494,31 @@ test('Nemotron Builder preview never starts construction; pause stops only its o
   assert.equal(paused.status, 'ok');
   assert.equal(stops, 1);
   assert.equal(bridge.nemotronStartedMission, null);
+});
+
+test('Nemotron cannot pause a replacement user mission with the same mission ID', async () => {
+  const { BedrockGameplayBridge } = require('./bedrock-gameplay-bridge.cjs');
+  const bridge = Object.create(BedrockGameplayBridge.prototype);
+  let stopped = 0;
+  bridge.closed = false;
+  bridge.spawned = true;
+  bridge.manualInputState = { active: false };
+  bridge.movement = { snapshot: () => ({ active: false, manualOverrideActive: false }) };
+  bridge.respawnRecovery = { state: 'alive' };
+  bridge.nemotronPlanner = { snapshot: () => ({ enabled: true }) };
+  bridge.gameplayWorld = () => ({ safetyHold: false });
+  bridge.gameplayAgent = { snapshot: () => ({ active: false }) };
+  bridge.missionCoordinator = {
+    snapshot: () => ({ active: { missionId: 'survival_patrol', generation: 12, owner: 'gameplay_agent' } }),
+    stop: () => { stopped++; return { status: 'ok' }; }
+  };
+  bridge.nemotronStartedMission = { missionId: 'survival_patrol', generation: 11 };
+  const result = await bridge.applyNemotronDecision({
+    intent: 'pause', confidence: 0.95, reason: 'older AI mission ended'
+  });
+  assert.equal(result.status, 'recommendation_only');
+  assert.equal(result.reason, 'no_nemotron_owned_task_to_stop');
+  assert.equal(stopped, 0);
 });
 
 test('response parser accepts a fenced JSON object but not arbitrary text', () => {
