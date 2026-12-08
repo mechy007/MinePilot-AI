@@ -2411,6 +2411,91 @@ public final class DashboardActivity extends Activity {
         });
     }
 
+    private void requestGuardianMission() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setTextColor(INK);
+        input.setHintTextColor(MUTED);
+        input.setHint("Exact visible Minecraft gamertag");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Choose Guardian escort target")
+                .setMessage("Enter the exact gamertag of a player currently visible in this Bedrock world. Guardian follows that player and retreats from recognized threats. It does not attack.")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Continue", (dialog, which) -> {
+                    String target = input.getText().toString().trim();
+                    if (!target.matches("[a-zA-Z0-9_ #.\\-]{1,32}")) {
+                        showStatus("Enter a valid visible gamertag.");
+                        return;
+                    }
+                    confirmMissionStart("guardian_escort", target);
+                }).show();
+    }
+
+    private void confirmMissionStart(String missionId, String playerName) {
+        String title;
+        String detail;
+        switch (missionId) {
+            case "guardian_escort":
+                title = "Start Guardian escort";
+                detail = "Follow the selected, currently visible player using the existing Bedrock agent. Retreat is allowed only on a verified safe route. No autonomous combat or weapon attacks are enabled.";
+                break;
+            case "survival_patrol":
+                title = "Start Survival patrol";
+                detail = "Start the existing bounded survival gameplay goal. MinePilot uses observed world state, verified terrain and its safety policy. It does not claim autonomous combat, eating or mining.";
+                break;
+            case "safe_exploration":
+                title = "Start safe exploration";
+                detail = "Explore only collision-classified, server-observed terrain within the existing agent's time and step budgets. Unknown terrain, manual control and safety holds stop the mission.";
+                break;
+            case "builder_shelter_walls":
+                title = "Build verified shelter walls";
+                detail = "Place 14 full blocks: a 3×3 perimeter, two blocks high, with a two-block-high doorway. There is no roof. MinePilot requires Survival mode, 14 server-observed full blocks in the selected hotbar stack, fresh air/support observations, and a server block update plus inventory decrement after every placement. One missing confirmation stops the build.";
+                break;
+            default:
+                showStatus("Unsupported mission.");
+                return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(detail + "\n\nOnly one mission may own gameplay at a time. Manual movement always has priority. You can stop the mission at any time.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Start mission", (dialog, which) ->
+                        requestMissionCommand("mission_start", missionId, playerName))
+                .show();
+    }
+
+    private void requestMissionCommand(String action, String missionId, String playerName) {
+        String session = worldSessionId;
+        if (session.isEmpty()) {
+            showStatus("Join a friend-hosted Bedrock world before starting a mission.");
+            return;
+        }
+        Bundle extras = new Bundle();
+        extras.putString("action", action);
+        if (missionId != null) extras.putString("mission_id", missionId);
+        if ("mission_start".equals(action)) extras.putBoolean("confirmed", true);
+        if (playerName != null) extras.putString("player_name", playerName);
+        int generation = worldViewGeneration;
+        worldReader.execute(() -> {
+            Bundle receipt = worldRequest("gameplay", session, extras);
+            boolean accepted = receipt != null && receipt.getBoolean("accepted", false);
+            String reason = receipt == null ? "no_runtime_receipt" : receipt.getString("reason", "");
+            runOnUiThread(() -> {
+                if (generation != worldViewGeneration || !dashboardVisible) return;
+                if (accepted) {
+                    showStatus("Mission command queued. MinePilot will report preflight and server-verified progress in the Mission Commander.");
+                } else {
+                    showStatus("Mission command was not queued" +
+                            (reason.isEmpty() ? "." : ": " + reason.replace('_', ' ') + "."));
+                }
+                refreshCommandCenter();
+            });
+        });
+    }
+
     private void requestGameplay(String action, boolean confirmed) {
         requestGameplay(action, confirmed, null);
     }
