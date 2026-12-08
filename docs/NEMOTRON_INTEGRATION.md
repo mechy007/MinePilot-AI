@@ -18,11 +18,12 @@ The planner is disabled by default. It only runs after the user explicitly enabl
 The existing authenticated Android Xbox/NetherNet player session and Bedrock client remain the only game connection. The flow is:
 
 1. The existing Bedrock bridge collects a bounded observation from life senses, terrain, inventory and the current task state.
-2. The Nemotron planner submits a sanitized strategic summary to NVIDIA.
-3. The response is parsed and checked against a strict intent schema.
-4. The bridge checks current Bedrock readiness, safety holds, manual-control priority and existing task ownership.
-5. Where supported, the bridge starts the existing bounded `BedrockGameplayAgent` using the existing physics controller and server-position confirmation.
-6. Authoritative world state remains the only source of action completion evidence.
+2. The bridge supplies a small summary of MinePilot's existing Voyager-style persistent skill memory: previously verified tasks, recent verified/failed/interrupted outcomes and server-verified step totals. The learned skill code and raw run logs are not sent.
+3. The Nemotron planner submits a sanitized strategic summary to NVIDIA.
+4. The response is parsed and checked against a strict intent schema.
+5. The bridge checks current Bedrock readiness, safety holds, manual-control priority and existing task ownership.
+6. Where supported, the bridge starts the existing bounded `BedrockGameplayAgent` using the existing physics controller and server-position confirmation.
+7. Authoritative world state remains the only source of action completion evidence.
 
 Nemotron cannot create raw Bedrock packets, execute code, issue chat commands, change account identity, invent a player target, or bypass deterministic validators.
 
