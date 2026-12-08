@@ -242,9 +242,9 @@ public final class WorldSessionProvider extends ContentProvider {
                         if (state.matches("[a-z_]{1,24}")) result.putString("mission_builder_status", state);
                         if (reason.matches("[a-zA-Z0-9_:.-]{1,96}"))
                             result.putString("mission_builder_reason", reason);
-                        result.putInt("mission_builder_completed", Math.max(0, Math.min(15,
+                        result.putInt("mission_builder_completed", Math.max(0, Math.min(14,
                                 builder.optInt("completedBlocks", 0))));
-                        result.putInt("mission_builder_total", Math.max(0, Math.min(15,
+                        result.putInt("mission_builder_total", Math.max(0, Math.min(14,
                                 builder.optInt("totalBlocks", 0))));
                     }
                 }
