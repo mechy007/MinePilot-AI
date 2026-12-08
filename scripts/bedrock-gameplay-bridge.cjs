@@ -1626,7 +1626,6 @@ class BedrockGameplayBridge {
       if (result.enabled === false && this.nemotronStartedAgent) {
         this.gameplayAgent?.stop?.('nemotron_disabled_by_user');
         this.nemotronStartedAgent = false;
-        this.movement?.stop?.('nemotron_disabled_by_user', { silent: true });
       }
       if (result.enabled === true) this.intelligenceTick();
       return result;
