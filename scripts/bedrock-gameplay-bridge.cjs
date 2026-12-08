@@ -2049,10 +2049,15 @@ class BedrockGameplayBridge {
       return { status: 'rejected', reason: 'invalid_command' };
     }
     if (this.closed) return { status: 'rejected', reason: 'session_closed' };
-    if (this.gameplayAgent?.snapshot()?.active && ![
-      'status','inspect','agent_stop','autonomy_stop','stop_movement','manual_move','manual_stop','advisor_review','nemotron_mode','nemotron_review','mission_stop','mission_preview','learning_stop','learning_autopilot_stop','odyssey_observe'
+    const gameplayAgentBusy = this.gameplayAgent?.snapshot?.()?.active === true;
+    const missionBusy = this.missionCoordinator?.snapshot?.()?.active != null;
+    if ((gameplayAgentBusy || missionBusy) && ![
+      'status','inspect','agent_stop','autonomy_stop','stop_movement','manual_move','manual_stop',
+      'advisor_review','nemotron_mode','nemotron_review','mission_stop','mission_preview',
+      'learning_stop','learning_autopilot_stop','odyssey_observe'
     ].includes(raw.action))
-      return {status:'rejected',reason:'gameplay_agent_busy_stop_first'};
+      return { status: 'rejected', reason: missionBusy
+        ? 'mission_owns_gameplay_stop_or_finish_first' : 'gameplay_agent_busy_stop_first' };
     // Layer 8 enforces a fresh authenticated world for *new* plans.
     // Stop, status and disabling suggestions remain possible when stale.
     if (this.layerEight && [
