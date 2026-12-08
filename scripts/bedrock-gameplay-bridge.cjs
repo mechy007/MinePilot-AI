@@ -1458,6 +1458,9 @@ class BedrockGameplayBridge {
     // Release stale Nemotron ownership when its bounded gameplay run ends.
     if (this.nemotronStartedAgent && this.gameplayAgent?.snapshot?.()?.active !== true)
       this.nemotronStartedAgent = false;
+    if (this.nemotronStartedMission &&
+        this.missionCoordinator?.snapshot?.()?.active?.missionId !== this.nemotronStartedMission)
+      this.nemotronStartedMission = null;
     const life=this.lifeSenses?.snapshot({
       position:this.position,dimension:this.dimension,spawned:this.spawned,
       closed:this.closed,respawnState:this.respawnRecovery.state,terrain:this.terrain
