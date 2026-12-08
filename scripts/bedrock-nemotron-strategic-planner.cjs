@@ -45,7 +45,25 @@ function fingerprint(world) {
       ? world.skillMemory.recentRuns[world.skillMemory.recentRuns.length - 1].outcome : 'none',
     perceptionState: world?.perception?.state ?? 'unknown',
     nearestHostileBucket: Number.isFinite(world?.perception?.closestHostileDistance)
-      ? Math.floor(world.perception.closestHostileDistance / 4) : null
+      ? Math.floor(world.perception.closestHostileDistance / 4) : null,
+    awareness: {
+      status: world?.perception?.worldAwareness?.status ?? 'unavailable',
+      fresh: world?.perception?.worldAwareness?.fresh === true,
+      hazards: world?.perception?.worldAwareness?.terrain?.hazard ?? null,
+      unknownTerrain: world?.perception?.worldAwareness?.terrain?.unknown ?? null,
+      primary: world?.perception?.worldAwareness?.layers?.primary?.status ?? 'unknown',
+      secondary: world?.perception?.worldAwareness?.layers?.secondary?.status ?? 'unknown',
+      tertiary: world?.perception?.worldAwareness?.layers?.tertiary?.status ?? 'unknown',
+      primaryHazards: world?.perception?.worldAwareness?.layers?.primary?.hazard ?? null,
+      secondaryHazards: world?.perception?.worldAwareness?.layers?.secondary?.hazard ?? null,
+      tertiaryHazards: world?.perception?.worldAwareness?.layers?.tertiary?.hazard ?? null
+    },
+    mission: {
+      active: world?.mission?.active === true,
+      id: world?.mission?.missionId ?? 'none',
+      status: world?.mission?.status ?? 'idle',
+      verifiedSteps: world?.mission?.verifiedSteps ?? 0
+    }
   });
 }
 
