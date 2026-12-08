@@ -46,7 +46,7 @@ test('Nemotron client uses the official NVIDIA endpoint and fixed model', async 
   assert.equal(body.model, DEFAULT_MODEL);
   assert.equal(body.stream, false);
   assert.equal(body.max_tokens, 256);
-  assert.equal(body.reasoning_effort, 'low');
+  assert.equal(body.reasoning_effort, 'none');
   assert.equal(body.messages[1].content.includes('nvidia-test-key'), false);
 });
 
