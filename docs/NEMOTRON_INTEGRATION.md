@@ -1,0 +1,86 @@
+# NVIDIA Nemotron integration for MinePilot
+
+## Scope
+
+MinePilot uses NVIDIA-hosted `nvidia/nemotron-3.5-super-vl-120b-a12b` as its optional strategic planner. The request endpoint is NVIDIA's OpenAI-compatible chat-completions endpoint:
+
+- `POST https://integrate.api.nvidia.com/v1/chat/completions`
+- Model: `nvidia/nemotron-3.5-super-vl-120b-a12b`
+- Transport: HTTPS, JSON, non-streaming
+- Per-request generation budget: 256 output tokens
+- Client timeout: 20 seconds
+- MinePilot local budget: 12 requests per hour, at least 20 seconds between decisions
+
+The planner is disabled by default. It only runs after the user explicitly enables Nemotron in the MinePilot World screen. It requests a decision after a meaningful change in the observed world state, not on every 100 ms control tick.
+
+## Architecture
+
+The existing authenticated Android Xbox/NetherNet player session and Bedrock client remain the only game connection. The flow is:
+
+1. The existing Bedrock bridge collects a bounded observation from life senses, terrain, inventory and the current task state.
+2. The Nemotron planner submits a sanitized strategic summary to NVIDIA.
+3. The response is parsed and checked against a strict intent schema.
+4. The bridge checks current Bedrock readiness, safety holds, manual-control priority and existing task ownership.
+5. Where supported, the bridge starts the existing bounded `BedrockGameplayAgent` using the existing physics controller and server-position confirmation.
+6. Authoritative world state remains the only source of action completion evidence.
+
+Nemotron cannot create raw Bedrock packets, execute code, issue chat commands, change account identity, invent a player target, or bypass deterministic validators.
+
+## Supported intents
+
+| Model intent | MinePilot behavior |
+| --- | --- |
+| `survive` | May start the existing bounded survival policy (`auto`), which explores verified terrain and retreats from recognized hostiles when a verified safe route exists. It does not initiate combat. |
+| `explore` | May start bounded exploration on collision-verified terrain. |
+| `follow` | Only starts if the user has already selected an observed follow target in MinePilot. |
+| `return_home` | Only starts if the user has already selected a valid home-return plan. |
+| `gather` | Only starts if MinePilot already has an observed item/drop goal selected. |
+| `build_preview`, `craft_preview`, `farm_preview` | Recommendation only. The model does not execute these operations. Use the existing skill/ODYSSEY screens and their individual confirmation and server-verification gates. |
+| `pause` | Stops only a bounded gameplay task that Nemotron itself started. It does not stop a user-owned independent task. |
+| `observe` | No gameplay action. |
+
+An accepted gameplay-agent start is not proof of movement or task completion. MinePilot continues to require authoritative server observations for progress.
+
+## Secret handling
+
+- The user enters the NVIDIA key in Android Settings.
+- MinePilot encrypts the key using AES-GCM and a non-exportable Android Keystore key. The encrypted file is in the app's no-backup private directory.
+- During a friend-world join, the Android service passes the key to the runtime through a private pipe/file descriptor. `device-session.json` contains only the descriptor number, never the key.
+- The Node runtime reads the descriptor once and closes it. The key is not read from environment variables, written to normal configuration, included in telemetry, or printed to logs.
+- The key is sent only in the HTTPS `Authorization: Bearer` header to the fixed NVIDIA endpoint. Custom endpoints are rejected.
+- Removing the key deletes the encrypted file and its Keystore alias.
+
+The key is not embedded into an APK. Users must configure their own NVIDIA API key on the device.
+
+## Data minimization
+
+The prompt contains only bounded gameplay information: dimension, position rounded to an 8-block grid, position freshness, health/hunger/air, nearby hostile and drop counts, coarse terrain and survival state, selected goal flags, a bounded inventory name/count summary and current agent state.
+
+The integration does not send Xbox refresh tokens, XUIDs, gamertags, player names, chat messages, real-world location or screenshots. The model is not currently being used as an image-perception stream; its vision capability is not a reason to transmit screenshots.
+
+## Outage and quota behavior
+
+There is no alternate model provider and no local AI fallback. On missing credentials, authentication failure, quota/rate limit, timeout, invalid output or NVIDIA outage:
+
+- New AI-dependent strategic decisions stop.
+- The provider state and a sanitized error reason are surfaced in the dashboard.
+- Existing deterministic safety checks, manual control and emergency stop remain available.
+- A previously accepted bounded action is governed by the existing Bedrock executor and its server-verification rules; no new model action is substituted.
+- The client enters a cooldown after failures and respects `Retry-After` where supplied.
+
+NVIDIA's Build page currently labels the hosted endpoint as a free prototype endpoint, but free availability is not a promise of unlimited quota, permanent availability or a production SLA. NVIDIA trial-service terms say prompts and outputs may be recorded for the trial experience, product improvement and security monitoring. Do not submit confidential or personal information. Review NVIDIA's current terms and endpoint limits before use:
+
+- https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b
+- https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/apireference
+
+## Relationship to Voyager, JARVIS-1 and Acacia
+
+MinePilot does not embed Java/Mineflayer or start a Java server. Its existing Bedrock skill manifest, dependency-aware ODYSSEY workflows, skill coordinator and learning curriculum provide the reusable-skill and progression layer. Nemotron selects among bounded strategic intents; it does not replace those skills.
+
+The perception concept is implemented through the existing Bedrock protocol observations, life senses, decoded terrain, inventory ledger and three-layer world awareness. There is no live screenshot/video input in this integration yet, so JARVIS-1's visual-agent stack is not represented as a screenshot-capable implementation.
+
+Acacia is not used to replace the established Android Node/NetherNet runtime or the current physics controller. A Rust protocol/runtime replacement would require a separate Android ARM64 compatibility and protocol-parity spike and is outside this safe integration.
+
+## Validation boundaries
+
+Unit tests mock NVIDIA responses; they do not call the hosted API. No real API-key test, signed Android APK build, ARM64 packaging verification or live Minecraft PE world test is implied by a green unit test. Those checks must be reported separately.
