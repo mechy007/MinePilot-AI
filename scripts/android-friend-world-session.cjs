@@ -295,7 +295,9 @@ async function observeSession(client, publish, signal, getStage, timeoutMs = ATT
     autonomy: new VerifiedAutonomyRunner(),
     lifeSenses: new BedrockLifeSenses(),
     intelligence: new MinePilotIntelligence(),
-    gameplayAgent: new BedrockGameplayAgent()
+    gameplayAgent: new BedrockGameplayAgent(),
+    nemotronClient: gameplayOptions.nemotronClient,
+    nemotronPlanner: gameplayOptions.nemotronPlanner
   }).start() : null;
   let startGame = false;
   let spawn = false;
