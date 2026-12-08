@@ -1458,9 +1458,12 @@ class BedrockGameplayBridge {
     // Release stale Nemotron ownership when its bounded gameplay run ends.
     if (this.nemotronStartedAgent && this.gameplayAgent?.snapshot?.()?.active !== true)
       this.nemotronStartedAgent = false;
-    if (this.nemotronStartedMission &&
-        this.missionCoordinator?.snapshot?.()?.active?.missionId !== this.nemotronStartedMission)
-      this.nemotronStartedMission = null;
+    if (this.nemotronStartedMission) {
+      const active = this.missionCoordinator?.snapshot?.()?.active ?? null;
+      if (!active || active.missionId !== this.nemotronStartedMission.missionId ||
+          active.generation !== this.nemotronStartedMission.generation)
+        this.nemotronStartedMission = null;
+    }
     const life=this.lifeSenses?.snapshot({
       position:this.position,dimension:this.dimension,spawned:this.spawned,
       closed:this.closed,respawnState:this.respawnRecovery.state,terrain:this.terrain
@@ -1646,7 +1649,9 @@ class BedrockGameplayBridge {
     const activeMission = this.missionCoordinator?.snapshot?.()?.active ?? null;
     const currentAgent = this.gameplayAgent?.snapshot?.() ?? {};
     if (plan.intent === 'pause') {
-      if (this.nemotronStartedMission && activeMission?.missionId === this.nemotronStartedMission) {
+      if (this.nemotronStartedMission &&
+          activeMission?.missionId === this.nemotronStartedMission.missionId &&
+          activeMission?.generation === this.nemotronStartedMission.generation) {
         const stopped = this.missionCoordinator.stop(this, 'nemotron_requested_pause');
         this.nemotronStartedMission = null;
         this.nemotronStartedAgent = false;
@@ -1671,7 +1676,11 @@ class BedrockGameplayBridge {
         confirmed: true, ...args
       }) ?? blocked('mission_coordinator_unavailable');
       if (result.accepted === true || result.status === 'accepted' || result.status === 'running') {
-        this.nemotronStartedMission = missionId;
+        const startedMission = this.missionCoordinator?.snapshot?.()?.active ?? null;
+        this.nemotronStartedMission = {
+          missionId,
+          generation: Number.isInteger(startedMission?.generation) ? startedMission.generation : null
+        };
         this.nemotronStartedAgent = false;
         return {
           status: result.status,
@@ -1729,7 +1738,9 @@ class BedrockGameplayBridge {
       const result = this.nemotronPlanner.setEnabled(raw.enabled === true);
       if (result.enabled === false) {
         const activeMission = this.missionCoordinator?.snapshot?.()?.active ?? null;
-        if (this.nemotronStartedMission && activeMission?.missionId === this.nemotronStartedMission) {
+        if (this.nemotronStartedMission &&
+            activeMission?.missionId === this.nemotronStartedMission.missionId &&
+            activeMission?.generation === this.nemotronStartedMission.generation) {
           this.missionCoordinator.stop(this, 'nemotron_disabled_by_user');
           this.nemotronStartedMission = null;
         } else if (this.nemotronStartedAgent && this.gameplayAgent?.snapshot?.()?.active) {
