@@ -272,6 +272,118 @@ test('bridge refuses follow unless MinePilot already has a selected follow targe
   assert.equal(starts, 0);
 });
 
+test('Nemotron delegates survival and exploration to the unified mission coordinator', async () => {
+  const { BedrockGameplayBridge } = require('./bedrock-gameplay-bridge.cjs');
+  for (const [intent, missionId] of [['survive', 'survival_patrol'], ['explore', 'safe_exploration']]) {
+    const bridge = Object.create(BedrockGameplayBridge.prototype);
+    let started = null;
+    bridge.closed = false;
+    bridge.spawned = true;
+    bridge.manualInputState = { active: false };
+    bridge.movement = { snapshot: () => ({ active: false, manualOverrideActive: false }) };
+    bridge.respawnRecovery = { state: 'alive' };
+    bridge.nemotronPlanner = { snapshot: () => ({ enabled: true }) };
+    bridge.gameplayWorld = () => ({ safetyHold: false });
+    bridge.gameplayAgent = { snapshot: () => ({ active: false }) };
+    bridge.autonomy = { snapshot: () => ({ active: false }) };
+    bridge.layerTwo = { snapshot: () => ({ preview: { goal: null } }) };
+    bridge.missionCoordinator = {
+      snapshot: () => ({ active: null }),
+      start: (_world, id, options) => {
+        started = { id, options };
+        return { status: 'accepted', accepted: true, reason: 'mission_queued', serverVerified: false };
+      }
+    };
+    const result = await bridge.applyNemotronDecision({ intent, confidence: 0.9, reason: 'test' });
+    assert.equal(result.status, 'accepted');
+    assert.equal(started.id, missionId);
+    assert.equal(started.options.confirmed, true);
+    assert.equal(bridge.nemotronStartedMission, missionId);
+    assert.equal(bridge.nemotronStartedAgent, false);
+  }
+});
+
+test('Nemotron follow requires exact visible selected Guardian target and delegates ownership', async () => {
+  const { BedrockGameplayBridge } = require('./bedrock-gameplay-bridge.cjs');
+  const bridge = Object.create(BedrockGameplayBridge.prototype);
+  let started = null;
+  bridge.closed = false;
+  bridge.spawned = true;
+  bridge.manualInputState = { active: false };
+  bridge.movement = { snapshot: () => ({ active: false, manualOverrideActive: false }) };
+  bridge.respawnRecovery = { state: 'alive' };
+  bridge.nemotronPlanner = { snapshot: () => ({ enabled: true }) };
+  bridge.gameplayWorld = () => ({ safetyHold: false });
+  bridge.gameplayAgent = { snapshot: () => ({ active: false }) };
+  bridge.autonomy = { snapshot: () => ({ active: false }) };
+  bridge.layerTwo = {
+    snapshot: () => ({ preview: { goal: 'follow' } }),
+    preview: () => ({ goal: 'follow', targetName: 'FriendOne' }),
+    knownPlayers: () => ['FriendOne']
+  };
+  bridge.missionCoordinator = {
+    snapshot: () => ({ active: null }),
+    start: (_world, id, options) => {
+      started = { id, options };
+      return { status: 'accepted', accepted: true, reason: 'guardian_started' };
+    }
+  };
+  const result = await bridge.applyNemotronDecision({
+    intent: 'follow', confidence: 0.9, reason: 'follow selected player'
+  });
+  assert.equal(result.status, 'accepted');
+  assert.equal(started.id, 'guardian_escort');
+  assert.equal(started.options.playerName, 'FriendOne');
+  bridge.layerTwo.knownPlayers = () => [];
+  bridge.missionCoordinator.snapshot = () => ({ active: null });
+  const blocked = await bridge.applyNemotronDecision({
+    intent: 'follow', confidence: 0.9, reason: 'visibility expired'
+  });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.reason, 'follow_target_must_be_selected_and_currently_visible_in_minepilot');
+});
+
+test('Nemotron Builder preview never starts construction and pause only stops its own mission', async () => {
+  const { BedrockGameplayBridge } = require('./bedrock-gameplay-bridge.cjs');
+  const bridge = Object.create(BedrockGameplayBridge.prototype);
+  let starts = 0;
+  let stops = 0;
+  bridge.closed = false;
+  bridge.spawned = true;
+  bridge.manualInputState = { active: false };
+  bridge.movement = { snapshot: () => ({ active: false, manualOverrideActive: false }) };
+  bridge.respawnRecovery = { state: 'alive' };
+  bridge.nemotronPlanner = { snapshot: () => ({ enabled: true }) };
+  bridge.gameplayWorld = () => ({ safetyHold: false });
+  bridge.gameplayAgent = { snapshot: () => ({ active: false }) };
+  bridge.autonomy = { snapshot: () => ({ active: false }) };
+  bridge.layerTwo = { snapshot: () => ({ preview: { goal: null } }) };
+  bridge.missionCoordinator = {
+    snapshot: () => ({ active: null }),
+    preview: () => ({ status: 'ready', executable: true, dispatchAllowed: false,
+      blueprint: 'shelter_perimeter_walls_3x3_two_high' }),
+    start: () => { starts++; return { status: 'accepted', accepted: true }; },
+    stop: (_world, reason) => { stops++; return { status: 'ok', reason, missionId: 'builder_shelter_walls' }; }
+  };
+  const preview = await bridge.applyNemotronDecision({
+    intent: 'build_preview', confidence: 0.9, reason: 'consider shelter'
+  });
+  assert.equal(preview.status, 'recommendation_only');
+  assert.equal(preview.dispatchAccepted, false);
+  assert.equal(starts, 0);
+
+  bridge.nemotronStartedMission = 'builder_shelter_walls';
+  bridge.missionCoordinator.snapshot = () => ({
+    active: { missionId: 'builder_shelter_walls', owner: 'builder' }
+  });
+  const paused = await bridge.applyNemotronDecision({
+    intent: 'pause', confidence: 0.9, reason: 'stop my own mission'
+  });
+  assert.equal(paused.status, 'ok');
+  assert.equal(stops, 1);
+  assert.equal(bridge.nemotronStartedMission, null);
+});
+
 test('response parser accepts a fenced JSON object but not arbitrary text', () => {
   const fence = String.fromCharCode(96).repeat(3);
   assert.deepEqual(parseDecision(fence + 'json\n' + JSON.stringify(goodDecision) + '\n' + fence), goodDecision);
