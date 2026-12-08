@@ -93,6 +93,20 @@ test('decision schema permits only bounded, known strategic intents', () => {
   assert.equal(validatePlan({ ...goodDecision, reason: 'x'.repeat(181) }), null);
 });
 
+test('planner fingerprint includes verified Voyager skill memory', () => {
+  const { fingerprint } = require('./bedrock-nemotron-strategic-planner.cjs');
+  const before = fingerprint({ ...observation, skillMemory: {
+    learnedTasks: ['safe_exploration'], learnedTaskCount: 1, totalServerVerifiedSteps: 3,
+    recentRuns: [{ taskId: 'safe_exploration', outcome: 'verified', verifiedSteps: 3 }]
+  } });
+  const after = fingerprint({ ...observation, skillMemory: {
+    learnedTasks: ['safe_exploration', 'survival_patrol'], learnedTaskCount: 2,
+    totalServerVerifiedSteps: 6,
+    recentRuns: [{ taskId: 'survival_patrol', outcome: 'failed', verifiedSteps: 0 }]
+  } });
+  assert.notEqual(before, after);
+});
+
 test('planner is opt-in and rejects activation without a configured NVIDIA client', () => {
   const planner = new BedrockNemotronStrategicPlanner({
     client: new BedrockNemotronClient({ apiKey: null })
