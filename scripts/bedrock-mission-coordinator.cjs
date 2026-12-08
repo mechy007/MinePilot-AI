@@ -504,6 +504,11 @@ class BedrockMissionCoordinator {
       result = startLearningTask(world, options.taskId, { confirmed: true });
       context.owner = 'voyager';
       context.taskId = options.taskId;
+    } else if (missionId === 'odyssey_skill') {
+      result = startBedrockOdysseyDependencyWorkflow(world, options.taskId,
+        options.args && typeof options.args === 'object' ? options.args : {}, { confirmed: true });
+      context.owner = 'odyssey';
+      context.taskId = options.taskId;
     } else if (missionId === 'builder_shelter_walls') {
       result = this.builder.start(world, { confirmed: true, material: options.material ?? null });
       context.owner = 'builder';
@@ -558,9 +563,41 @@ class BedrockMissionCoordinator {
           verifiedSteps: activeTask.verifiedSteps ?? 0, serverVerified: false };
         return this.last;
       }
-      this.last = { ...this.last, status: 'paused',
-        reason: 'voyager_task_no_longer_active_verify_learning_outcome',
-        completedAt: this.clock(), serverVerified: false };
+      const engine = learningEngineFor(world);
+      const completed = [...(engine?.recentRuns ?? [])].reverse().find(run =>
+        run?.taskId === context.taskId && Number.isFinite(run.at) && run.at >= context.startedAt);
+      const verified = completed?.outcome === 'verified';
+      this.last = { ...this.last,
+        status: verified ? 'completed' : completed?.outcome === 'failed' ? 'failed' : 'paused',
+        reason: String(completed?.reason ?? 'voyager_task_no_longer_active_verify_learning_outcome').slice(0, 120),
+        completedAt: this.clock(),
+        verifiedSteps: Number.isInteger(completed?.verifiedSteps) ? completed.verifiedSteps : 0,
+        serverVerified: verified };
+      this.active = null;
+      return this.last;
+    }
+    if (context.owner === 'odyssey') {
+      const workflow = snapshotBedrockOdysseyDependencyWorkflow(world) ?? {};
+      if (workflow.status === 'running') {
+        this.last = { ...this.last, status: 'active',
+          reason: workflow.reason ?? 'odyssey_dependency_workflow_running',
+          verifiedSteps: Math.max(0, Math.min(100000, workflow.dependenciesCompleted ?? 0)),
+          serverVerified: false,
+          odyssey: { status: workflow.status, phase: workflow.phase,
+            stepIndex: workflow.stepIndex, totalSteps: workflow.steps?.length ?? 0 } };
+        return this.last;
+      }
+      const verified = workflow.status === 'completed' &&
+        ['goal_and_all_dependency_postconditions_verified', 'authoritative_postcondition_already_met']
+          .includes(workflow.reason);
+      this.last = { ...this.last,
+        status: verified ? 'completed' :
+          ['failed', 'interrupted', 'cancelled'].includes(workflow.status) ? 'failed' : 'paused',
+        reason: String(workflow.reason ?? 'odyssey_workflow_ended_without_verified_terminal_state').slice(0, 120),
+        completedAt: this.clock(), serverVerified: verified,
+        verifiedSteps: Number.isInteger(workflow.dependenciesCompleted) ? workflow.dependenciesCompleted : 0,
+        odyssey: { status: workflow.status ?? 'unknown', phase: workflow.phase ?? 'unknown',
+          stepIndex: workflow.stepIndex ?? 0, totalSteps: workflow.steps?.length ?? 0 } };
       this.active = null;
       return this.last;
     }
@@ -573,6 +610,7 @@ class BedrockMissionCoordinator {
     if (context.owner === 'builder') this.builder.stop(world, reason);
     else if (context.owner === 'gameplay_agent') world.gameplayAgent?.stop?.(reason);
     else if (context.owner === 'voyager') stopLearningTask(world, reason);
+    else if (context.owner === 'odyssey') cancelBedrockOdysseyDependencyWorkflow(world, reason);
     this.active = null;
     this.last = { ...this.last, status: 'paused', reason, stoppedAt: this.clock(), serverVerified: false };
     return { status: 'ok', reason: 'mission_stopped', missionId: context.missionId };
