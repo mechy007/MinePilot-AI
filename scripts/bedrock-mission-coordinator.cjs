@@ -546,7 +546,10 @@ class BedrockMissionCoordinator {
       missionId, owner: context.owner, executor: preflight.executor,
       acceptedAt: context.startedAt, serverVerified: false, verifiedSteps: 0,
       detail: result };
-    return { status: 'accepted', reason: 'mission_started_waiting_for_server_verified_progress',
+    const startStatus = context.owner === 'odyssey' && result.status === 'running'
+      ? 'running' : 'accepted';
+    return { ...result, status: startStatus, accepted: true,
+      reason: result.reason ?? 'mission_started_waiting_for_server_verified_progress',
       missionId, executor: preflight.executor, serverVerified: false, detail: result };
   }
 
