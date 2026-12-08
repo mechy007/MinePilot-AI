@@ -338,7 +338,7 @@ public final class DashboardActivity extends Activity {
                         NvidiaApiKeyStore.save(this, input.getText().toString());
                         input.setText("");
                         show("Settings");
-                        showStatus("NVIDIA API key encrypted and saved on this device.");
+                        showStatus("NVIDIA API key encrypted and saved. Rejoin the Bedrock world to pass the updated key to its runtime.");
                     } catch (Exception failure) {
                         input.setText("");
                         showStatus("The NVIDIA key could not be stored securely. Check its length and device Keystore.");
@@ -509,6 +509,10 @@ public final class DashboardActivity extends Activity {
                             .setMessage("Nemotron strategic decisions will stop working until a key is saved again.")
                             .setNegativeButton("Cancel", null)
                             .setPositiveButton("Remove", (dialog, which) -> {
+                                if (nemotronEnabled) {
+                                    showStatus("Disable Nemotron in the world first, then remove the key. The active session keeps its in-memory key until it disconnects.");
+                                    return;
+                                }
                                 NvidiaApiKeyStore.forget(this);
                                 show("Settings");
                             }).show());
