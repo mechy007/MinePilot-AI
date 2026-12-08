@@ -1832,7 +1832,8 @@ public final class DashboardActivity extends Activity {
                 missionStopButton.setEnabled(missionActive);
             }
             boolean idleForMission = playing && !missionActive && !current.getBoolean("agent_active", false)
-                    && !current.getBoolean("learning_active", false) && !learningAutopilotEnabled;
+                    && !current.getBoolean("learning_active", false)
+                    && !current.getBoolean("learning_autopilot_enabled", false);
             if (missionGuardianButton != null) missionGuardianButton.setEnabled(idleForMission);
             if (missionSurvivalButton != null) missionSurvivalButton.setEnabled(idleForMission);
             if (missionExploreButton != null) missionExploreButton.setEnabled(idleForMission);
