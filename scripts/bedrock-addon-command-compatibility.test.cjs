@@ -142,6 +142,11 @@ test('maps inventory consumption, equipment, containers and single-block placeme
   assert.equal(transfer.special, 'transfer_items');
   assert.equal(place.special, 'place_block');
   assert.equal(place.executable, true);
+  const invalidFace = resolveAddonCommand('AI Player+ v3', 'place_block', {
+    supportPosition: { x: 0, y: 63, z: 0 }, face: 6
+  }, { ...manifest, skills: [{ name: 'block_placement', state: 'experimental', reason: 'held_block_verified' }] });
+  assert.equal(invalidFace.status, 'blocked');
+  assert.equal(invalidFace.reason, 'valid_bedrock_block_face_required');
 });
 
 test('rejects malformed inventory addresses and unsupported generic gathering commands', () => {
