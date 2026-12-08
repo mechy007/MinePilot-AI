@@ -203,14 +203,14 @@ public final class WorldSessionProvider extends ContentProvider {
                     result.putBoolean("mission_active", activeMission != null);
                     JSONObject selected = activeMission != null ? activeMission : lastMission;
                     if (activeMission != null) {
-                        String id = activeMission.optString("missionId", "");
+                        String missionIdValue = activeMission.optString("missionId", "");
                         String owner = activeMission.optString("owner", "");
-                        if (id.matches("[a-z_]{1,40}")) result.putString("mission_id", id);
+                        if (missionIdValue.matches("[a-z_]{1,40}")) result.putString("mission_id", missionIdValue);
                         if (owner.matches("[a-z_]{1,32}")) result.putString("mission_owner", owner);
                     } else if (lastMission != null) {
-                        String id = lastMission.optString("missionId", "");
+                        String missionIdValue = lastMission.optString("missionId", "");
                         String owner = lastMission.optString("owner", "");
-                        if (id.matches("[a-z_]{1,40}")) result.putString("mission_id", id);
+                        if (missionIdValue.matches("[a-z_]{1,40}")) result.putString("mission_id", missionIdValue);
                         if (owner.matches("[a-z_]{1,32}")) result.putString("mission_owner", owner);
                     }
                     if (lastMission != null) {
@@ -226,11 +226,11 @@ public final class WorldSessionProvider extends ContentProvider {
                     if (previewMission != null) {
                         String state = previewMission.optString("status", "");
                         String reason = previewMission.optString("reason", "");
-                        String id = previewMission.optString("missionId", "");
+                        String previewMissionIdValue = previewMission.optString("missionId", "");
                         if (state.matches("[a-z_]{1,24}")) result.putString("mission_preview_status", state);
                         if (reason.matches("[a-zA-Z0-9_:.-]{1,96}"))
                             result.putString("mission_preview_reason", reason);
-                        if (id.matches("[a-z_]{1,40}")) result.putString("mission_preview_id", id);
+                        if (previewMissionIdValue.matches("[a-z_]{1,40}")) result.putString("mission_preview_id", previewMissionIdValue);
                         String description = previewMission.optString("description", "");
                         if (description.length() <= 180 &&
                                 description.matches("[a-zA-Z0-9 _·×,.-]{0,180}"))
@@ -855,20 +855,20 @@ public final class WorldSessionProvider extends ContentProvider {
                     JSONObject layers = worldAwareness.optJSONObject("layers");
                     if (layers != null) {
                         for (String layerName : new String[]{"primary", "secondary", "tertiary"}) {
-                            JSONObject layer = layers.optJSONObject(layerName);
-                            if (layer == null) continue;
-                            String status = layer.optString("status", "");
-                            if (status.matches("[a-z_]{1,24}"))
-                                result.putString("perception_" + layerName + "_status", status);
+                            JSONObject awarenessLayerJson = layers.optJSONObject(layerName);
+                            if (awarenessLayerJson == null) continue;
+                            String layerStatus = awarenessLayerJson.optString("status", "");
+                            if (layerStatus.matches("[a-z_]{1,24}"))
+                                result.putString("perception_" + layerName + "_status", layerStatus);
                             for (String measure : new String[]{"walkable", "blocked", "hazard", "unknown", "hostiles", "players"}) {
                                 result.putInt("perception_" + layerName + "_" + measure,
-                                        Math.max(0, Math.min(4096, layer.optInt(measure, 0))));
+                                        Math.max(0, Math.min(4096, awarenessLayerJson.optInt(measure, 0))));
                             }
-                            if (layer.has("radius"))
+                            if (awarenessLayerJson.has("radius"))
                                 result.putInt("perception_" + layerName + "_radius",
-                                        Math.max(0, Math.min(64, layer.optInt("radius", 0))));
-                            if (layer.has("coverage")) {
-                                double coverage = layer.optDouble("coverage", 0);
+                                        Math.max(0, Math.min(64, awarenessLayerJson.optInt("radius", 0))));
+                            if (awarenessLayerJson.has("coverage")) {
+                                double coverage = awarenessLayerJson.optDouble("coverage", 0);
                                 result.putFloat("perception_" + layerName + "_coverage",
                                         (float) Math.max(0, Math.min(1, coverage)));
                             }
