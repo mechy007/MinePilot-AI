@@ -2239,7 +2239,8 @@ class BedrockGameplayBridge {
           const execution = this.missionCoordinator?.start?.(this, 'odyssey_skill', {
             confirmed: raw.confirmed === true, taskId: raw.skillId, args
           }) ?? { status: 'rejected', reason: 'mission_coordinator_unavailable' };
-          const executable = execution.status === 'accepted' || execution.status === 'completed';
+          const executable = execution.accepted === true ||
+            execution.status === 'accepted' || execution.status === 'running' || execution.status === 'completed';
           return { ...execution, executable, dispatchAllowed: executable };
         }
         const skillId = raw.skillId.slice('odyssey_'.length);
