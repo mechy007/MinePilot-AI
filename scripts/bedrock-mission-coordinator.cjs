@@ -5,7 +5,7 @@ const { startLearningTask, stopLearningTask, gameplaySkillManifest } = require('
 
 const MAX_OBSERVATION_AGE_MS = 10000;
 const MAX_PLACEMENT_REACH = 4.75;
-const WALL_STEPS = 15;
+const WALL_STEPS = 14;
 const VALID_MISSIONS = new Set([
   'guardian_escort', 'survival_patrol', 'safe_exploration',
   'return_home', 'retrieve_selected_drop', 'voyager_skill', 'builder_shelter_walls'
@@ -151,9 +151,9 @@ class BedrockVerifiedBlueprintBuilder {
       const bottom = offsets
         .map(([dx, dz]) => ({ x: centerX + dx, y: feetY + 1, z: centerZ + dz }))
         .filter(position => !(position.x === doorway.x && position.z === doorway.z));
-      const top = offsets.map(([dx, dz]) => ({
-        x: centerX + dx, y: feetY + 2, z: centerZ + dz
-      }));
+      const top = offsets
+        .map(([dx, dz]) => ({ x: centerX + dx, y: feetY + 2, z: centerZ + dz }))
+        .filter(position => !(position.x === doorway.x && position.z === doorway.z));
       const targets = [...bottom, ...top];
       let reason = null;
       for (const target of targets) {
@@ -220,7 +220,7 @@ class BedrockVerifiedBlueprintBuilder {
       reason: 'fresh_terrain_inventory_and_survival_placement_preflight_passed',
       executable: true,
       blueprint: 'shelter_perimeter_walls_3x3_two_high',
-      description: '15 full blocks · 3×3 perimeter · two blocks high · one-block doorway · no roof',
+      description: '14 full blocks · 3×3 perimeter · two blocks high · two-block-high doorway · no roof',
       material: held.itemName,
       requiredBlocks: WALL_STEPS,
       availableBlocks: held.available,
@@ -264,7 +264,7 @@ class BedrockVerifiedBlueprintBuilder {
     if (!run || run.status !== 'running') return { status: 'rejected', reason: 'blueprint_not_running' };
     if (run.index >= run.plan.steps.length) {
       run.status = 'completed';
-      run.reason = 'all_15_blocks_server_verified';
+      run.reason = 'all_14_blocks_server_verified';
       run.completedAt = this.clock();
       this.last = this.snapshot();
       this.active = null;
@@ -322,7 +322,7 @@ class BedrockVerifiedBlueprintBuilder {
     run.pendingRequestId = null;
     if (run.index >= run.plan.steps.length) {
       run.status = 'completed';
-      run.reason = 'all_15_blocks_server_verified';
+      run.reason = 'all_14_blocks_server_verified';
       run.completedAt = this.clock();
       this.active = null;
       this.last = this.snapshotRun(run);
