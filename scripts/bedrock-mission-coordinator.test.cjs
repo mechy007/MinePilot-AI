@@ -195,7 +195,7 @@ test('Builder advances one block at a time after authoritative block and invento
   const builder = new BedrockVerifiedBlueprintBuilder({ clock: world.clock });
   assert.equal(builder.start(world, { confirmed: true }).status, 'accepted');
   let verified = 0;
-  while (builder.snapshot().active && verified < 15) {
+  while (builder.snapshot().active && verified < 14) {
     const pending = world.survivalPlacement.pending;
     assert.ok(pending, 'one placement must be awaiting server acknowledgement');
     world.survivalPlacement.pending = null;
@@ -245,6 +245,95 @@ test('Builder refuses to build in creative mode or before server movement author
   world.playerGameMode = 'survival';
   world.movement.capability = () => 'waiting';
   assert.equal(builder.plan(world).reason, 'physics_movement_capability_not_ready');
+});
+
+test('ODYSSEY mission accepts running dependency workflows and reports only verified terminal completion', () => {
+  const world = makeWorld();
+  let workflow = { status: 'running', phase: 'executing_dependency', reason: 'running_dependency_step:mine_wood_log',
+    stepIndex: 1, steps: [{}, {}], dependenciesCompleted: 1, verified: false };
+  let cancelled = null;
+  const coordinator = new BedrockMissionCoordinator({
+    clock: world.clock,
+    odyssey: {
+      plan: () => ({ status: 'ready', canStart: true, strategy: 'dependency_graph', reason: 'dependency_plan_ready' }),
+      start: () => ({ status: 'running', accepted: true, reason: 'dependency_workflow_started' }),
+      snapshot: () => workflow,
+      cancel: (_world, reason) => { cancelled = reason; workflow = { ...workflow, status: 'cancelled', reason }; return true; }
+    }
+  });
+  const started = coordinator.start(world, 'odyssey_skill', {
+    confirmed: true, taskId: 'craft_wooden_pickaxe', args: {}
+  });
+  assert.equal(started.status, 'accepted');
+  assert.equal(coordinator.snapshot().active.owner, 'odyssey');
+
+  const active = coordinator.tick(world);
+  assert.equal(active.status, 'active');
+  assert.equal(active.serverVerified, false);
+  assert.equal(active.verifiedSteps, 1);
+
+  workflow = { status: 'completed', phase: 'completed',
+    reason: 'goal_and_all_dependency_postconditions_verified', dependenciesCompleted: 2, verified: true };
+  const finished = coordinator.tick(world);
+  assert.equal(finished.status, 'completed');
+  assert.equal(finished.serverVerified, true);
+  assert.equal(finished.verifiedSteps, 2);
+  assert.equal(coordinator.snapshot().active, null);
+});
+
+test('ODYSSEY mission cancellation delegates to the dependency engine without claiming completion', () => {
+  const world = makeWorld();
+  let cancelled = false;
+  const coordinator = new BedrockMissionCoordinator({
+    clock: world.clock,
+    odyssey: {
+      plan: () => ({ status: 'ready', canStart: true }),
+      start: () => ({ status: 'running', accepted: true }),
+      snapshot: () => ({ status: 'running', verified: false }),
+      cancel: () => { cancelled = true; return true; }
+    }
+  });
+  assert.equal(coordinator.start(world, 'odyssey_skill', {
+    confirmed: true, taskId: 'craft_wooden_pickaxe'
+  }).status, 'accepted');
+  coordinator.stop(world, 'user_cancelled');
+  assert.equal(cancelled, true);
+  assert.equal(coordinator.snapshot().last.status, 'paused');
+  assert.equal(coordinator.snapshot().last.serverVerified, false);
+});
+
+test('ODYSSEY already-satisfied goal is immediately accepted only with authoritative verification', () => {
+  const world = makeWorld();
+  const coordinator = new BedrockMissionCoordinator({
+    clock: world.clock,
+    odyssey: {
+      plan: () => ({ status: 'ready', canStart: true }),
+      start: () => ({ status: 'completed', verified: true,
+        reason: 'root_goal_already_satisfied_by_authoritative_state' }),
+      snapshot: () => ({ status: 'completed', verified: true }),
+      cancel: () => false
+    }
+  });
+  const result = coordinator.start(world, 'odyssey_skill', {
+    confirmed: true, taskId: 'craft_wooden_pickaxe'
+  });
+  assert.equal(result.status, 'accepted');
+  assert.equal(result.completed, true);
+  assert.equal(result.serverVerified, true);
+  assert.equal(coordinator.snapshot().active, null);
+});
+
+test('shared action envelope can veto a Bedrock mission even when local checks pass', () => {
+  const world = makeWorld({
+    runtimeExtensions: {
+      envelope: { evaluate: () => ({ allowed: false, reason: 'server_capability_not_negotiated' }) }
+    }
+  });
+  const coordinator = new BedrockMissionCoordinator({ clock: world.clock });
+  const result = coordinator.start(world, 'safe_exploration', { confirmed: true });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'server_capability_not_negotiated');
+  assert.equal(world.gameplayAgent.active, false);
 });
 
 test('Stopping the mission cancels only its owner and never claims server completion', () => {
