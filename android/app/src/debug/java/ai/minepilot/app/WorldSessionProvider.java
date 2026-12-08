@@ -194,6 +194,34 @@ public final class WorldSessionProvider extends ContentProvider {
                         result.putStringArray("container_open_descriptions", descriptions.toArray(new String[0]));
                     }
                 }
+                JSONObject mission = gameplay.optJSONObject("mission");
+                if (mission != null) {
+                    JSONObject activeMission = mission.optJSONObject("active");
+                    JSONObject lastMission = mission.optJSONObject("last");
+                    JSONObject builder = mission.optJSONObject("builder");
+                    result.putBoolean("mission_active", activeMission != null);
+                    JSONObject selected = activeMission != null ? activeMission : lastMission;
+                    if (selected != null) {
+                        for (String key : new String[]{"missionId", "owner", "status", "reason"}) {
+                            String value = selected.optString(key, "");
+                            if (value.matches("[a-zA-Z0-9_:.-]{1,96}"))
+                                result.putString("mission_" + key, value);
+                        }
+                        result.putBoolean("mission_server_verified", selected.optBoolean("serverVerified", false));
+                        result.putInt("mission_verified_steps", Math.max(0, Math.min(100000,
+                                selected.optInt("verifiedSteps", 0))));
+                    }
+                    if (builder != null) {
+                        String state = builder.optString("status", "");
+                        String reason = builder.optString("reason", "");
+                        if (state.matches("[a-z_]{1,24}")) result.putString("mission_builder_status", state);
+                        if (reason.matches("[a-zA-Z0-9_:.-]{1,96}")) result.putString("mission_builder_reason", reason);
+                        result.putInt("mission_builder_completed", Math.max(0, Math.min(15,
+                                builder.optInt("completedBlocks", 0))));
+                        result.putInt("mission_builder_total", Math.max(0, Math.min(15,
+                                builder.optInt("totalBlocks", 0))));
+                    }
+                }
                 JSONObject nemotron = gameplay.optJSONObject("nemotron");
                 if (nemotron != null) {
                     result.putBoolean("nemotron_enabled", nemotron.optBoolean("enabled", false));
@@ -1015,7 +1043,8 @@ public final class WorldSessionProvider extends ContentProvider {
                 !"plan_craft_planks".equals(action) && !"plan_workflow".equals(action) &&
                 !"review_checkpoint".equals(action) && !"advisor_mode".equals(action) &&
                 !"advisor_review".equals(action) && !"nemotron_mode".equals(action) &&
-                !"nemotron_review".equals(action) &&
+                !"nemotron_review".equals(action) && !"mission_preview".equals(action) &&
+                !"mission_start".equals(action) && !"mission_stop".equals(action) &&
                 !"stop_movement".equals(action) && !"manual_move".equals(action) &&
                 !"manual_stop".equals(action) && !"immediate_respawn".equals(action) &&
                 !"verified_step".equals(action) &&
@@ -1031,6 +1060,7 @@ public final class WorldSessionProvider extends ContentProvider {
                 "agent_start".equals(action) || "learning_start".equals(action) || "native_skill_start".equals(action) ||
                 "learning_propose".equals(action) || "learning_autopilot_start".equals(action) ||
                 "nemotron_mode".equals(action) || "nemotron_review".equals(action) ||
+                "mission_start".equals(action) ||
                 "odyssey_observe".equals(action) || "odyssey_execute".equals(action) || "experimental_break".equals(action)) && !confirmed) return;
         String requestId = UUID.randomUUID().toString();
         Path inbox = directory.resolve("gameplay-command.json");
@@ -1048,6 +1078,29 @@ public final class WorldSessionProvider extends ContentProvider {
             }
             if ("nemotron_mode".equals(action)) {
                 command.put("confirmed", true).put("enabled", extras.getBoolean("enabled", false));
+            }
+            if ("mission_preview".equals(action) || "mission_start".equals(action)) {
+                String missionId = extras.getString("mission_id", "");
+                if (!java.util.Arrays.asList("guardian_escort", "survival_patrol", "safe_exploration",
+                        "return_home", "retrieve_selected_drop", "voyager_skill", "builder_shelter_walls")
+                        .contains(missionId)) return;
+                command.put("missionId", missionId);
+                if ("guardian_escort".equals(missionId)) {
+                    String name = extras.getString("player_name", "").trim();
+                    if (!name.matches("[a-zA-Z0-9_ #.\\-]{1,32}")) return;
+                    command.put("playerName", name);
+                }
+                if ("voyager_skill".equals(missionId)) {
+                    String taskId = extras.getString("task_id", "");
+                    if (!taskId.matches("[a-z][a-z0-9_]{2,47}")) return;
+                    command.put("taskId", taskId);
+                }
+                String material = extras.getString("material", "").trim();
+                if (!material.isEmpty()) {
+                    if (!material.matches("minecraft:[a-z0-9_./-]{1,80}")) return;
+                    command.put("material", material);
+                }
+                if ("mission_start".equals(action)) command.put("confirmed", true);
             }
             if ("learning_start".equals(action)) {
                 String taskId = extras.getString("task_id", "");
