@@ -1884,6 +1884,39 @@ class BedrockGameplayBridge {
     const movementSystem = this.movement?.snapshot?.() ?? null;
     const terrainCheck = this.checkTerrainReadiness();
     const odysseyWorkflow = snapshotBedrockOdysseyDependencyWorkflow(this);
+    const awareness = this.runtimeExtensions?.snapshot?.()?.worldAwareness ?? {};
+    const awarenessLayer = id => {
+      const layer = awareness.layers?.[id] ?? {};
+      const counts = layer.entities ?? {};
+      return {
+        status: String(layer.status ?? 'unknown').slice(0, 16),
+        radius: Number.isFinite(layer.radius) ? Math.max(0, Math.min(64, layer.radius)) : null,
+        coverage: Number.isFinite(layer.coverage) ? Math.max(0, Math.min(1, layer.coverage)) : null,
+        walkable: Number.isFinite(layer.walkable) ? Math.max(0, Math.min(4096, layer.walkable)) : null,
+        blocked: Number.isFinite(layer.blocked) ? Math.max(0, Math.min(4096, layer.blocked)) : null,
+        hazard: Number.isFinite(layer.hazard) ? Math.max(0, Math.min(4096, layer.hazard)) : null,
+        unknown: Number.isFinite(layer.unknown) ? Math.max(0, Math.min(4096, layer.unknown)) : null,
+        hostiles: Number.isFinite(counts.hostiles) ? Math.max(0, Math.min(32, counts.hostiles)) : 0,
+        players: Number.isFinite(counts.players) ? Math.max(0, Math.min(32, counts.players)) : 0
+      };
+    };
+    const worldAwareness = {
+      status: String(awareness.status ?? 'unavailable').slice(0, 16),
+      fresh: awareness.freshness?.fresh === true,
+      ageMs: Number.isFinite(awareness.freshness?.ageMs)
+        ? Math.max(0, Math.min(600000, awareness.freshness.ageMs)) : null,
+      counts: {
+        players: Number.isFinite(awareness.counts?.players) ? Math.max(0, Math.min(32, awareness.counts.players)) : 0,
+        hostiles: Number.isFinite(awareness.counts?.hostiles) ? Math.max(0, Math.min(32, awareness.counts.hostiles)) : 0,
+        passive: Number.isFinite(awareness.counts?.passive) ? Math.max(0, Math.min(32, awareness.counts.passive)) : 0,
+        drops: Number.isFinite(awareness.counts?.drops) ? Math.max(0, Math.min(32, awareness.counts.drops)) : 0
+      },
+      layers: {
+        primary: awarenessLayer('primary'),
+        secondary: awarenessLayer('secondary'),
+        tertiary: awarenessLayer('tertiary')
+      }
+    };
     return {
       actionTiming: this.actionTimeManager.snapshot(),
       commandTelemetry: { ...this.commandTelemetry, byAction: { ...this.commandTelemetry.byAction },
@@ -1926,6 +1959,7 @@ class BedrockGameplayBridge {
       // A chunk header does NOT prove decoded, navigable block/voxel data.
       blocksDecoded: (this.terrain?.snapshot().decodedSections ?? 0)>0,
       ...(this.terrain ? { terrain: this.terrain.snapshot() } : {}),
+      perception: { worldAwareness },
       ...(terrainCheck ? { terrainCheck } : {}),
       craftingRecipes: this.recipeCatalog?.snapshot?.(64) ?? null,
       craftingTableSetup: this.craftingTableSetupSnapshot(),
