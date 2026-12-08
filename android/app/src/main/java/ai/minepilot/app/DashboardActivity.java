@@ -1786,6 +1786,59 @@ public final class DashboardActivity extends Activity {
                 nemotronReviewButton.setEnabled(playing && nemotronEnabled && !current.getBoolean("nemotron_in_flight", false));
             }
         }
+        if (missionStatusText != null) {
+            boolean missionActive = playing && current.getBoolean("mission_active", false);
+            String missionId = current.getString("mission_id", "none");
+            String missionState = current.getString("mission_status", missionActive ? "active" : "idle");
+            String missionReason = current.getString("mission_reason", "no_active_mission");
+            String owner = current.getString("mission_owner", "none");
+            String builderState = current.getString("mission_builder_status", "idle");
+            int builderCompleted = current.getInt("mission_builder_completed", 0);
+            int builderTotal = current.getInt("mission_builder_total", 14);
+            String previewId = current.getString("mission_preview_id", "");
+            String previewState = current.getString("mission_preview_status", "");
+            String previewReason = current.getString("mission_preview_reason", "");
+            StringBuilder status = new StringBuilder();
+            status.append(missionActive ? "MISSION ACTIVE · " : "MISSION · ")
+                    .append(missionId.replace('_', ' '))
+                    .append("\nState: ").append(missionState.replace('_', ' '))
+                    .append(" · Owner: ").append(owner.replace('_', ' '))
+                    .append("\nVerified steps: ").append(current.getInt("mission_verified_steps", 0))
+                    .append(" · Server complete: ").append(current.getBoolean("mission_server_verified", false) ? "yes" : "not yet");
+            if (!missionReason.isEmpty()) status.append("\nResult: ").append(missionReason.replace('_', ' '));
+            if ("builder_shelter_walls".equals(missionId) || !"idle".equals(builderState)) {
+                status.append("\nBuilder: ").append(builderState.replace('_', ' '))
+                        .append(" · ").append(builderCompleted).append(" / ")
+                        .append(builderTotal > 0 ? builderTotal : 14).append(" blocks server-confirmed");
+                String builderReason = current.getString("mission_builder_reason", "");
+                if (!builderReason.isEmpty()) status.append("\nBuilder detail: ").append(builderReason.replace('_', ' '));
+            }
+            if (!previewId.isEmpty()) {
+                status.append("\nLatest preview: ").append(previewId.replace('_', ' '))
+                        .append(" · ").append(previewState.replace('_', ' '));
+                if (!previewReason.isEmpty()) status.append("\nPreview gate: ").append(previewReason.replace('_', ' '));
+                String description = current.getString("mission_preview_description", "");
+                if (!description.isEmpty()) status.append("\n").append(description);
+            }
+            if (!playing) status.append("\nJoin a world to unlock mission controls.");
+            missionStatusText.setText(status.toString());
+            if (missionGuardianButton != null) missionGuardianButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+            if (missionSurvivalButton != null) missionSurvivalButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+            if (missionExploreButton != null) missionExploreButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+            if (missionBuilderPreviewButton != null) missionBuilderPreviewButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+            if (missionBuilderStartButton != null) missionBuilderStartButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+            if (missionStopButton != null) {
+                missionStopButton.setVisibility(missionActive ? View.VISIBLE : View.GONE);
+                missionStopButton.setEnabled(missionActive);
+            }
+            boolean idleForMission = playing && !missionActive && !current.getBoolean("agent_active", false)
+                    && !current.getBoolean("learning_active", false) && !learningAutopilotEnabled;
+            if (missionGuardianButton != null) missionGuardianButton.setEnabled(idleForMission);
+            if (missionSurvivalButton != null) missionSurvivalButton.setEnabled(idleForMission);
+            if (missionExploreButton != null) missionExploreButton.setEnabled(idleForMission);
+            if (missionBuilderPreviewButton != null) missionBuilderPreviewButton.setEnabled(idleForMission);
+            if (missionBuilderStartButton != null) missionBuilderStartButton.setEnabled(idleForMission);
+        }
         if (gameplayAgentState != null) {
             boolean active = playing && current.getBoolean("agent_active", false);
             String phaseName=current.getString("agent_phase", "idle").replace('_',' ');
