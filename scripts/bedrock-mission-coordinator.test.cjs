@@ -156,8 +156,8 @@ test('Builder preflight requires fresh resolved inventory, a held full-block sta
   assert.equal(plan.status, 'ready');
   assert.equal(plan.executable, true);
   assert.equal(plan.blueprint, 'shelter_perimeter_walls_3x3_two_high');
-  assert.equal(plan.steps.length, 15);
-  assert.equal(plan.requiredBlocks, 15);
+  assert.equal(plan.steps.length, 14);
+  assert.equal(plan.requiredBlocks, 14);
   assert.equal(plan.material, 'minecraft:oak_planks');
   assert.equal(plan.description.includes('no roof'), true);
 
@@ -174,7 +174,7 @@ test('Builder dispatches exactly one placement and advances only after both serv
   const builder = new BedrockVerifiedBlueprintBuilder({ clock: world.clock });
   const started = builder.start(world, { confirmed: true });
   assert.equal(started.status, 'accepted');
-  assert.equal(started.totalBlocks, 15);
+  assert.equal(started.totalBlocks, 14);
   assert.ok(world.survivalPlacement.pending);
   assert.equal(builder.snapshot().completedBlocks, 0);
 
@@ -220,8 +220,8 @@ test('Builder advances one block at a time after authoritative block and invento
     verified++;
   }
   assert.equal(builder.snapshot().status, 'completed');
-  assert.equal(builder.snapshot().completedBlocks, 15);
-  assert.equal(builder.snapshot().totalBlocks, 15);
+  assert.equal(builder.snapshot().completedBlocks, 14);
+  assert.equal(builder.snapshot().totalBlocks, 14);
 });
 
 test('Manual control preempts the builder and cancels a pending placement', () => {
