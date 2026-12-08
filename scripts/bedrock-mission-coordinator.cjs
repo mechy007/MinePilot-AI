@@ -238,6 +238,7 @@ class BedrockVerifiedBlueprintBuilder {
     if (plan.status !== 'ready') return plan;
     this.active = {
       plan,
+      dimension: world.dimension,
       index: 0,
       pendingRequestId: null,
       completed: [],
@@ -297,7 +298,7 @@ class BedrockVerifiedBlueprintBuilder {
   tick(world) {
     const run = this.active;
     if (!run) return this.last;
-    if (world.closed || !world.spawned || world.dimension !== run.plan.center.dimension && false) {
+    if (world.closed || !world.spawned || world.dimension !== run.dimension) {
       return this.fail(world, 'world_or_dimension_changed');
     }
     if (world.manualInputState?.active === true ||
@@ -375,6 +376,7 @@ class BedrockMissionCoordinator {
     this.builder = options.builder ?? new BedrockVerifiedBlueprintBuilder({ clock: this.clock });
     this.active = null;
     this.last = { status: 'idle', reason: 'no_active_mission' };
+    this.lastPreview = null;
     this.generation = 0;
   }
 
@@ -391,11 +393,31 @@ class BedrockMissionCoordinator {
       return { status: 'blocked', reason: 'another_navigation_executor_is_active' };
     if (this.active) return { status: 'blocked', reason: 'another_mission_is_active' };
 
+    const envelope = world.runtimeExtensions?.envelope?.evaluate?.('execute_skill', {
+      confirmed: args.confirmed === true || args.previewOnly === true,
+      worldReady: world.spawned === true,
+      sessionClosed: world.closed === true,
+      freshPosition: world.positionUsable?.() === true,
+      freshObservation: world.lastServerPositionAt != null &&
+        this.clock() >= world.lastServerPositionAt &&
+        this.clock() - world.lastServerPositionAt <= MAX_OBSERVATION_AGE_MS,
+      safetyHold: world.gameplayWorld?.().safetyHold === true,
+      controllerBusy: false,
+      executorAvailable: missionId === 'builder_shelter_walls'
+        ? typeof world.survivalPlacement?.start === 'function'
+        : missionId === 'voyager_skill'
+          ? typeof startLearningTask === 'function'
+          : typeof world.gameplayAgent?.start === 'function',
+      capabilityAvailable: world.movement?.capability?.(world) === 'ready'
+    });
+    if (envelope && envelope.allowed !== true)
+      return { status: 'blocked', reason: envelope.reason ?? 'shared_action_envelope_blocked' };
+
     if (missionId === 'guardian_escort') {
       if (typeof args.playerName !== 'string' || !/^[a-zA-Z0-9_ #.-]{1,32}$/.test(args.playerName))
         return { status: 'rejected', reason: 'selected_player_name_required' };
-      const preview = world.layerTwo?.preview?.(world.gameplayWorld()) ?? {};
-      const visibleNames = Array.isArray(preview.visiblePlayerNames) ? preview.visiblePlayerNames : [];
+      const visibleNames = world.layerTwo?.knownPlayers?.(world.gameplayWorld()) ??
+        world.layerTwo?.snapshot?.(world.gameplayWorld())?.visiblePlayerNames ?? [];
       if (!visibleNames.includes(args.playerName)) return { status: 'blocked', reason: 'guardian_target_must_be_visible_in_current_world' };
       return { status: 'ready', executor: 'existing_bedrock_gameplay_agent',
         behavior: 'follow_selected_player_and_retreat_from_recognized_hostiles_no_combat' };
@@ -418,7 +440,6 @@ class BedrockMissionCoordinator {
       return { status: 'ready', executor: 'existing_bedrock-gameplay-agent', goal };
     }
     if (missionId === 'voyager_skill') {
-      const manifest = world.gameplaySkills?.learning ?? world.learning ?? null;
       const taskId = args.taskId;
       if (typeof taskId !== 'string' || !/^[a-z][a-z0-9_]{2,47}$/.test(taskId))
         return { status: 'rejected', reason: 'valid_voyager_task_id_required' };
@@ -434,8 +455,9 @@ class BedrockMissionCoordinator {
   }
 
   preview(world, missionId, args = {}) {
-    const result = this.preflight(world, missionId, args);
-    return { ...result, missionId, previewOnly: true, dispatchAllowed: false };
+    const result = this.preflight(world, missionId, { ...args, previewOnly: true });
+    this.lastPreview = { ...result, missionId, previewedAt: this.clock(), previewOnly: true, dispatchAllowed: false };
+    return this.lastPreview;
   }
 
   start(world, missionId, options = {}) {
@@ -538,6 +560,7 @@ class BedrockMissionCoordinator {
     return {
       active: this.active ? { ...this.active } : null,
       last: { ...this.last },
+      preview: this.lastPreview ? { ...this.lastPreview } : null,
       builder: this.builder.snapshot(),
       availableMissions: [...VALID_MISSIONS]
     };
@@ -548,6 +571,7 @@ class BedrockMissionCoordinator {
     this.builder.stop(world, reason);
     this.active = null;
     this.last = { status: 'idle', reason };
+    this.lastPreview = null;
     this.generation++;
   }
 }
