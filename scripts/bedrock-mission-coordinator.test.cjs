@@ -264,7 +264,7 @@ test('ODYSSEY mission accepts running dependency workflows and reports only veri
   const started = coordinator.start(world, 'odyssey_skill', {
     confirmed: true, taskId: 'craft_wooden_pickaxe', args: {}
   });
-  assert.equal(started.status, 'accepted');
+  assert.equal(started.status, 'running');
   assert.equal(coordinator.snapshot().active.owner, 'odyssey');
 
   const active = coordinator.tick(world);
@@ -295,7 +295,7 @@ test('ODYSSEY mission cancellation delegates to the dependency engine without cl
   });
   assert.equal(coordinator.start(world, 'odyssey_skill', {
     confirmed: true, taskId: 'craft_wooden_pickaxe'
-  }).status, 'accepted');
+  }).status, 'running');
   coordinator.stop(world, 'user_cancelled');
   assert.equal(cancelled, true);
   assert.equal(coordinator.snapshot().last.status, 'paused');
