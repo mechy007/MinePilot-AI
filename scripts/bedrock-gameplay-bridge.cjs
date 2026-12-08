@@ -1746,6 +1746,9 @@ class BedrockGameplayBridge {
         } else if (this.nemotronStartedAgent && this.gameplayAgent?.snapshot?.()?.active) {
           this.gameplayAgent.stop('nemotron_disabled_by_user');
         }
+        // Disabling Nemotron relinquishes every stale ownership token even
+        // when the current mission is a user-owned replacement.
+        this.nemotronStartedMission = null;
         this.nemotronStartedAgent = false;
       }
       if (result.enabled === true) this.intelligenceTick();
