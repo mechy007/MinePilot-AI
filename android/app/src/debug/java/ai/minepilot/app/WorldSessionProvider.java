@@ -198,24 +198,50 @@ public final class WorldSessionProvider extends ContentProvider {
                 if (mission != null) {
                     JSONObject activeMission = mission.optJSONObject("active");
                     JSONObject lastMission = mission.optJSONObject("last");
+                    JSONObject previewMission = mission.optJSONObject("preview");
                     JSONObject builder = mission.optJSONObject("builder");
                     result.putBoolean("mission_active", activeMission != null);
                     JSONObject selected = activeMission != null ? activeMission : lastMission;
-                    if (selected != null) {
-                        for (String key : new String[]{"missionId", "owner", "status", "reason"}) {
-                            String value = selected.optString(key, "");
-                            if (value.matches("[a-zA-Z0-9_:.-]{1,96}"))
-                                result.putString("mission_" + key, value);
-                        }
-                        result.putBoolean("mission_server_verified", selected.optBoolean("serverVerified", false));
+                    if (activeMission != null) {
+                        String id = activeMission.optString("missionId", "");
+                        String owner = activeMission.optString("owner", "");
+                        if (id.matches("[a-z_]{1,40}")) result.putString("mission_id", id);
+                        if (owner.matches("[a-z_]{1,32}")) result.putString("mission_owner", owner);
+                    } else if (lastMission != null) {
+                        String id = lastMission.optString("missionId", "");
+                        String owner = lastMission.optString("owner", "");
+                        if (id.matches("[a-z_]{1,40}")) result.putString("mission_id", id);
+                        if (owner.matches("[a-z_]{1,32}")) result.putString("mission_owner", owner);
+                    }
+                    if (lastMission != null) {
+                        String state = lastMission.optString("status", "");
+                        String reason = lastMission.optString("reason", "");
+                        if (state.matches("[a-z_]{1,24}")) result.putString("mission_status", state);
+                        if (reason.matches("[a-zA-Z0-9_:.-]{1,96}"))
+                            result.putString("mission_reason", reason);
+                        result.putBoolean("mission_server_verified", lastMission.optBoolean("serverVerified", false));
                         result.putInt("mission_verified_steps", Math.max(0, Math.min(100000,
-                                selected.optInt("verifiedSteps", 0))));
+                                lastMission.optInt("verifiedSteps", 0))));
+                    }
+                    if (previewMission != null) {
+                        String state = previewMission.optString("status", "");
+                        String reason = previewMission.optString("reason", "");
+                        String id = previewMission.optString("missionId", "");
+                        if (state.matches("[a-z_]{1,24}")) result.putString("mission_preview_status", state);
+                        if (reason.matches("[a-zA-Z0-9_:.-]{1,96}"))
+                            result.putString("mission_preview_reason", reason);
+                        if (id.matches("[a-z_]{1,40}")) result.putString("mission_preview_id", id);
+                        String description = previewMission.optString("description", "");
+                        if (description.length() <= 180 &&
+                                description.matches("[a-zA-Z0-9 _·×,.-]{0,180}"))
+                            result.putString("mission_preview_description", description);
                     }
                     if (builder != null) {
                         String state = builder.optString("status", "");
                         String reason = builder.optString("reason", "");
                         if (state.matches("[a-z_]{1,24}")) result.putString("mission_builder_status", state);
-                        if (reason.matches("[a-zA-Z0-9_:.-]{1,96}")) result.putString("mission_builder_reason", reason);
+                        if (reason.matches("[a-zA-Z0-9_:.-]{1,96}"))
+                            result.putString("mission_builder_reason", reason);
                         result.putInt("mission_builder_completed", Math.max(0, Math.min(15,
                                 builder.optInt("completedBlocks", 0))));
                         result.putInt("mission_builder_total", Math.max(0, Math.min(15,
