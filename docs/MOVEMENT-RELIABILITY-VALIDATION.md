@@ -27,6 +27,7 @@ The test suite now includes coverage for:
 5. Android-style command inbox dispatch through the gameplay bridge, including execution receipts and manual release.
 6. Missing-subchunk retry around predicted chunk coordinates with a five-second per-column cooldown.
 7. Bounded autonomy continuing only when local physics predicts progress in the absence of a server correction, and stopping when neither source reports progress.
+8. Android joystick terminal-touch policy: normal `ACTION_UP` and interrupted `ACTION_CANCEL` both end tracking with a neutral movement vector; inactive touches do not emit duplicate releases.
 
 ## Required Android acceptance test
 
