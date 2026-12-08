@@ -133,7 +133,7 @@ public final class XboxSignInService extends Service {
                                 nvidiaPipe = android.os.ParcelFileDescriptor.createPipe();
                                 sessionConfig.put("nvidiaKeyFd", nvidiaPipe[0].getFd());
                                 byte[] keyBytes = NvidiaApiKeyStore.read(this).getBytes(StandardCharsets.UTF_8);
-                                try (var output = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(nvidiaPipe[1])) {
+                                try (java.io.OutputStream output = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(nvidiaPipe[1])) {
                                     output.write(keyBytes);
                                     output.flush();
                                 } finally {
