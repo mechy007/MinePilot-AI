@@ -1531,7 +1531,7 @@ class BedrockGameplayBridge {
       hunger: Number.isFinite(life?.hunger) ? life.hunger : null,
       air: Number.isFinite(life?.air) ? life.air : null,
       hostileCount: entities.filter(entity => entity?.hostile === true).length,
-      nearbyDropCount: Number.isInteger(resourceState.observedDrops) ? resourceState.observedDrops : 0,
+      nearbyDropCount: Array.isArray(resourceState.nearbyItemNames) ? resourceState.nearbyItemNames.length : 0,
       perception: {
         state: String(life?.state ?? 'unknown').slice(0, 32),
         reason: String(life?.reason ?? 'observation_unavailable').slice(0, 64),
