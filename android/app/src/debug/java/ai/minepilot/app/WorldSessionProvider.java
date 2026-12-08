@@ -194,6 +194,29 @@ public final class WorldSessionProvider extends ContentProvider {
                         result.putStringArray("container_open_descriptions", descriptions.toArray(new String[0]));
                     }
                 }
+                JSONObject nemotron = gameplay.optJSONObject("nemotron");
+                if (nemotron != null) {
+                    result.putBoolean("nemotron_enabled", nemotron.optBoolean("enabled", false));
+                    result.putBoolean("nemotron_configured", nemotron.optBoolean("configured", false));
+                    result.putInt("nemotron_calls_hour", Math.max(0, Math.min(60, nemotron.optInt("callsLastHour", 0))));
+                    for (String key : new String[]{"state", "reason", "provider", "lastError"}) {
+                        String value = nemotron.optString(key, "");
+                        if (value.matches("[a-zA-Z0-9_:.-]{1,120}"))
+                            result.putString("nemotron_" + key, value);
+                    }
+                    JSONObject decision = nemotron.optJSONObject("lastDecision");
+                    if (decision != null) {
+                        String intent = decision.optString("intent", "");
+                        if (intent.matches("[a-z_]{1,32}")) result.putString("nemotron_intent", intent);
+                    }
+                    JSONObject execution = nemotron.optJSONObject("lastExecution");
+                    if (execution != null) {
+                        String state = execution.optString("status", "");
+                        String reason = execution.optString("reason", "");
+                        if (state.matches("[a-z_]{1,32}")) result.putString("nemotron_execution", state);
+                        if (reason.matches("[a-zA-Z0-9_:.-]{1,120}")) result.putString("nemotron_execution_reason", reason);
+                    }
+                }
                 JSONObject agent = gameplay.optJSONObject("gameplayAgent");
                 if (agent != null) {
                     result.putBoolean("agent_active", agent.optBoolean("active",false));
@@ -990,7 +1013,8 @@ public final class WorldSessionProvider extends ContentProvider {
                 !"plan_food".equals(action) && !"plan_shelter".equals(action) &&
                 !"plan_craft_planks".equals(action) && !"plan_workflow".equals(action) &&
                 !"review_checkpoint".equals(action) && !"advisor_mode".equals(action) &&
-                !"advisor_review".equals(action) &&
+                !"advisor_review".equals(action) && !"nemotron_mode".equals(action) &&
+                !"nemotron_review".equals(action) &&
                 !"stop_movement".equals(action) && !"manual_move".equals(action) &&
                 !"manual_stop".equals(action) && !"immediate_respawn".equals(action) &&
                 !"verified_step".equals(action) &&
@@ -1005,6 +1029,7 @@ public final class WorldSessionProvider extends ContentProvider {
                 "autonomy_follow".equals(action) || "follow_player".equals(action) ||
                 "agent_start".equals(action) || "learning_start".equals(action) || "native_skill_start".equals(action) ||
                 "learning_propose".equals(action) || "learning_autopilot_start".equals(action) ||
+                "nemotron_mode".equals(action) || "nemotron_review".equals(action) ||
                 "odyssey_observe".equals(action) || "odyssey_execute".equals(action) || "experimental_break".equals(action)) && !confirmed) return;
         String requestId = UUID.randomUUID().toString();
         Path inbox = directory.resolve("gameplay-command.json");
@@ -1019,6 +1044,9 @@ public final class WorldSessionProvider extends ContentProvider {
                 String name = extras.getString("player_name", "");
                 if (!name.matches("[a-zA-Z0-9_ #.\\-]{1,32}")) return;
                 command.put("playerName", name);
+            }
+            if ("nemotron_mode".equals(action)) {
+                command.put("confirmed", true).put("enabled", extras.getBoolean("enabled", false));
             }
             if ("learning_start".equals(action)) {
                 String taskId = extras.getString("task_id", "");
@@ -1300,7 +1328,7 @@ public final class WorldSessionProvider extends ContentProvider {
                 "follow_player".equals(action) || "agent_start".equals(action) ||
                 "learning_start".equals(action) || "learning_propose".equals(action) ||
                 "learning_autopilot_start".equals(action) || "odyssey_observe".equals(action) ||
-                "experimental_break".equals(action))
+                "experimental_break".equals(action) || "nemotron_review".equals(action))
                 command.put("confirmed", true);
             Files.write(temporary, command.toString().getBytes(StandardCharsets.UTF_8),
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
