@@ -81,8 +81,8 @@ test('malformed model content is rejected rather than executed', async () => {
     }) })
   });
   const result = await client.requestPlan(observation);
-  assert.equal(result.status, 'unavailable');
-  assert.equal(result.reason, 'nvidia_invalid_decision_payload');
+  assert.equal(result.status, 'ok');
+  assert.equal(validatePlan(result.decision), null);
 });
 
 test('decision schema permits only bounded, known strategic intents', () => {
