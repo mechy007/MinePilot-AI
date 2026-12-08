@@ -1501,7 +1501,18 @@ class BedrockGameplayBridge {
     const agent = this.gameplayAgent?.snapshot?.() ?? {};
     const follow = this.layerTwo?.preview?.(world) ?? {};
     const gather = this.layerThree?.preview?.(world) ?? {};
+    const resourceState = this.layerThree?.snapshot?.(world) ?? {};
     const survival = this.layerFour?.snapshot?.() ?? {};
+    const learning = learningEngineFor(this);
+    const learnedTasks = learning?.learned instanceof Map
+      ? Array.from(learning.learned.keys()).slice(0, 8) : [];
+    const recentLearningRuns = Array.isArray(learning?.recentRuns)
+      ? learning.recentRuns.slice(-4).map(run => ({
+          taskId: String(run?.taskId ?? '').slice(0, 48),
+          goal: String(run?.goal ?? '').slice(0, 24),
+          outcome: ['verified', 'failed', 'interrupted'].includes(run?.outcome) ? run.outcome : 'unknown',
+          verifiedSteps: Number.isInteger(run?.verifiedSteps) ? Math.max(0, Math.min(100000, run.verifiedSteps)) : 0
+        })).filter(run => run.taskId) : [];
     const inventory = this.inventoryLedger?.snapshot?.()?.player;
     const inventoryItems = Array.isArray(inventory?.items) ? inventory.items.slice(0, 24)
       .map(item => ({ name: String(item?.name ?? item?.itemName ?? '').slice(0, 80),
@@ -1517,10 +1528,18 @@ class BedrockGameplayBridge {
       hunger: Number.isFinite(life?.hunger) ? life.hunger : null,
       air: Number.isFinite(life?.air) ? life.air : null,
       hostileCount: entities.filter(entity => entity?.hostile === true).length,
-      nearbyDropCount: Array.isArray(gather?.nearbyItemNames) ? gather.nearbyItemNames.length : 0,
+      nearbyDropCount: Number.isInteger(resourceState.observedDrops) ? resourceState.observedDrops : 0,
+      perception: {
+        state: String(life?.state ?? 'unknown').slice(0, 32),
+        reason: String(life?.reason ?? 'observation_unavailable').slice(0, 64),
+        closestHostileDistance: entities.filter(entity => entity?.hostile === true && Number.isFinite(entity.distance))
+          .reduce((minimum, entity) => Math.min(minimum, entity.distance), null)
+      },
       localTerrain: {
+        status: String(terrain.status ?? 'unknown').slice(0, 16),
         walkable: Number.isFinite(terrain.walkable) ? terrain.walkable : null,
         hazard: Number.isFinite(terrain.hazard) ? terrain.hazard : null,
+        blocked: Number.isFinite(terrain.blocked) ? terrain.blocked : null,
         unknown: Number.isFinite(terrain.unknown) ? terrain.unknown : null
       },
       terrainReady: (this.terrain?.snapshot?.()?.decodedSections ?? 0) > 0,
@@ -1532,6 +1551,13 @@ class BedrockGameplayBridge {
       selectedGatherItem: typeof gather.itemName === 'string' ? gather.itemName.slice(0, 80) : null,
       inventoryKnown: inventory?.known === true && inventory?.fresh === true,
       inventory: inventoryItems,
+      skillMemory: {
+        learnedTasks: learnedTasks.filter(id => /^[a-z][a-z0-9_]{2,47}$/.test(id)),
+        learnedTaskCount: learning?.learned instanceof Map ? learning.learned.size : 0,
+        totalServerVerifiedSteps: Number.isInteger(learning?.totalVerifiedSteps)
+          ? Math.max(0, Math.min(10000000, learning.totalVerifiedSteps)) : 0,
+        recentRuns: recentLearningRuns
+      },
       agent: { active: agent.active === true, goal: String(agent.goal ?? 'none').slice(0, 24),
         phase: String(agent.phase ?? 'idle').slice(0, 24), reason: String(agent.reason ?? '').slice(0, 80),
         verifiedSteps: Number.isInteger(agent.serverVerifiedSteps) ? agent.serverVerifiedSteps : 0 },
