@@ -89,6 +89,10 @@ public final class DashboardActivity extends Activity {
     private Button gameplayAgentStart;
     private Button gameplayAgentStop;
     private TextView gameplayAgentState;
+    private TextView nemotronStatusText;
+    private Button nemotronModeButton;
+    private Button nemotronReviewButton;
+    private boolean nemotronEnabled;
     private TextView learningState;
     private Button learningStart;
     private Button learningStop;
@@ -315,6 +319,33 @@ public final class DashboardActivity extends Activity {
         showSignInReturnStatus(intent);
     }
 
+    private void showNemotronApiKeyDialog() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setTextColor(INK);
+        input.setHintTextColor(MUTED);
+        input.setHint("NVIDIA API key");
+        input.setAutofillHints((String[]) null);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Configure NVIDIA Nemotron")
+                .setMessage("Paste the NVIDIA Build API key. MinePilot stores it encrypted using Android Keystore and streams it only to the local Bedrock runtime. It is never placed in device-session.json or logged. NVIDIA trial services may record prompts and outputs; do not send private or confidential data.")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save securely", (dialog, which) -> {
+                    try {
+                        NvidiaApiKeyStore.save(this, input.getText().toString());
+                        input.setText("");
+                        show("Settings");
+                        showStatus("NVIDIA API key encrypted and saved on this device.");
+                    } catch (Exception failure) {
+                        input.setText("");
+                        showStatus("The NVIDIA key could not be stored securely. Check its length and device Keystore.");
+                    }
+                }).show();
+    }
+
     private void showSignInReturnStatus(Intent intent) {
         if (intent == null || !intent.hasExtra("sign_in_saved")) return;
         String result = intent.getStringExtra("sign_in_message");
@@ -467,6 +498,22 @@ public final class DashboardActivity extends Activity {
                 } else {
                     primaryButton("Sign in with Microsoft", () -> openBotFlow(null, false));
                 }
+                section("NVIDIA Nemotron · Strategic AI");
+                label(NvidiaApiKeyStore.configured(this)
+                        ? "NVIDIA API key saved with Android Keystore encryption. It is passed to the Bedrock runtime through a private pipe."
+                        : "No NVIDIA API key saved. Get an API key from NVIDIA Build, then save it here.", 13);
+                button("Save or replace NVIDIA API key", this::showNemotronApiKeyDialog);
+                if (NvidiaApiKeyStore.configured(this)) {
+                    button("Remove NVIDIA API key", () -> new android.app.AlertDialog.Builder(this)
+                            .setTitle("Remove NVIDIA API key?")
+                            .setMessage("Nemotron strategic decisions will stop working until a key is saved again.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Remove", (dialog, which) -> {
+                                NvidiaApiKeyStore.forget(this);
+                                show("Settings");
+                            }).show());
+                }
+                label("The NVIDIA-hosted free prototype endpoint is subject to NVIDIA trial terms, availability and quotas. Do not send personal, private or confidential data.", 12);
                 section("Support");
                 button("Connection diagnostics", () -> show("Diagnostics"));
                 break;
@@ -603,6 +650,19 @@ public final class DashboardActivity extends Activity {
         gameplayAgentState = text("Gameplay agent inactive", 12, MUTED, false);
         gameplayAgentState.setPadding(0, dp(7), 0, dp(1));
         intelligencePanel.addView(gameplayAgentState);
+        nemotronStatusText = text(NvidiaApiKeyStore.configured(this)
+                ? "Nemotron · configured but disabled"
+                : "Nemotron · API key not configured", 12, MUTED, false);
+        nemotronStatusText.setPadding(0, dp(10), 0, dp(3));
+        intelligencePanel.addView(nemotronStatusText);
+        nemotronModeButton = actionButton("Enable NVIDIA Nemotron strategic mode", false,
+                () -> requestNemotronMode(!nemotronEnabled));
+        nemotronModeButton.setVisibility(View.GONE);
+        intelligencePanel.addView(nemotronModeButton, panelLayout(6));
+        nemotronReviewButton = actionButton("Request one Nemotron strategic review", false,
+                () -> requestGameplay("nemotron_review", true));
+        nemotronReviewButton.setVisibility(View.GONE);
+        intelligencePanel.addView(nemotronReviewButton, panelLayout(2));
         body.addView(intelligencePanel, panelLayout(10));
 
         LinearLayout learningPanel = card();
@@ -1654,6 +1714,35 @@ public final class DashboardActivity extends Activity {
         if (healthMonitor != null) healthMonitor.update(current, worldRuntimeAvailable);
         if (lifeAnalytics != null) lifeAnalytics.update(current);
         if (firstPersonView != null) firstPersonView.update(current);
+        if (nemotronStatusText != null) {
+            nemotronEnabled = current.getBoolean("nemotron_enabled", false);
+            boolean configured = current.getBoolean("nemotron_configured", false);
+            String providerState = current.getString("nemotron_provider", "unconfigured");
+            String state = current.getString("nemotron_state", "unconfigured");
+            String reason = current.getString("nemotron_reason", "nvidia_key_not_configured");
+            String intent = current.getString("nemotron_intent", "none");
+            String execution = current.getString("nemotron_execution", "");
+            nemotronStatusText.setText("NVIDIA Nemotron · " + (nemotronEnabled ? "enabled" : "disabled")
+                    + " · " + state.replace('_', ' ')
+                    + "\nProvider: " + providerState.replace('_', ' ')
+                    + " · Requests this hour: " + current.getInt("nemotron_calls_hour") + "/12"
+                    + "\nLast intent: " + intent.replace('_', ' ')
+                    + (execution.isEmpty() ? "" : " · Executor: " + execution.replace('_', ' '))
+                    + "\nStatus: " + reason.replace('_', ' ')
+                    + (current.getString("nemotron_execution_reason", "").isEmpty() ? ""
+                        : "\nExecution note: " + current.getString("nemotron_execution_reason").replace('_', ' ')));
+            if (nemotronModeButton != null) {
+                nemotronModeButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+                nemotronModeButton.setEnabled(playing && configured);
+                nemotronModeButton.setText(configured
+                        ? (nemotronEnabled ? "Disable NVIDIA Nemotron strategic mode" : "Enable NVIDIA Nemotron strategic mode")
+                        : "Configure NVIDIA API key in Settings");
+            }
+            if (nemotronReviewButton != null) {
+                nemotronReviewButton.setVisibility(playing && nemotronEnabled ? View.VISIBLE : View.GONE);
+                nemotronReviewButton.setEnabled(playing && nemotronEnabled && !current.getBoolean("nemotron_in_flight", false));
+            }
+        }
         if (gameplayAgentState != null) {
             boolean active = playing && current.getBoolean("agent_active", false);
             String phaseName=current.getString("agent_phase", "idle").replace('_',' ');
@@ -2195,6 +2284,35 @@ public final class DashboardActivity extends Activity {
                     requestGameplay("plan_craft_planks", false, null,
                             material.getText().toString().trim(), count);
                 }).show();
+    }
+
+    private void requestNemotronMode(boolean enabled) {
+        String session = worldSessionId;
+        if (session.isEmpty()) {
+            showStatus("Join a friend-hosted Bedrock world before enabling Nemotron.");
+            return;
+        }
+        if (enabled && !NvidiaApiKeyStore.configured(this)) {
+            show("Settings");
+            showStatus("Save an NVIDIA API key before enabling Nemotron.");
+            return;
+        }
+        Bundle extras = new Bundle();
+        extras.putString("action", "nemotron_mode");
+        extras.putBoolean("confirmed", true);
+        extras.putBoolean("enabled", enabled);
+        int generation = worldViewGeneration;
+        worldReader.execute(() -> {
+            Bundle receipt = worldRequest("gameplay", session, extras);
+            boolean accepted = receipt != null && receipt.getBoolean("accepted", false);
+            runOnUiThread(() -> {
+                if (generation != worldViewGeneration || !dashboardVisible) return;
+                showStatus(accepted
+                        ? (enabled ? "Nemotron enable request queued. Provider readiness and strategic decisions will appear in the AI panel."
+                            : "Nemotron disable request queued. Any Nemotron-owned bounded task will be stopped safely.")
+                        : "Nemotron mode request could not be queued for this session.");
+            });
+        });
     }
 
     private void requestGameplay(String action, boolean confirmed) {
