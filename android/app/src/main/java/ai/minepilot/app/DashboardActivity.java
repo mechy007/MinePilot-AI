@@ -1773,7 +1773,19 @@ public final class DashboardActivity extends Activity {
                     + (execution.isEmpty() ? "" : " · Executor: " + execution.replace('_', ' '))
                     + "\nStatus: " + reason.replace('_', ' ')
                     + (current.getString("nemotron_execution_reason", "").isEmpty() ? ""
-                        : "\nExecution note: " + current.getString("nemotron_execution_reason").replace('_', ' ')));
+                        : "\nExecution note: " + current.getString("nemotron_execution_reason").replace('_', ' '))
+                    + "\nWorld awareness: " + current.getString("perception_awareness_status", "unavailable").replace('_', ' ')
+                    + " · " + (current.getBoolean("perception_awareness_fresh", false) ? "fresh" : "stale/unavailable")
+                    + "\nPrimary: " + current.getString("perception_primary_status", "unknown").replace('_', ' ')
+                    + " (" + current.getInt("perception_primary_hazard") + " hazards, "
+                    + current.getInt("perception_primary_unknown") + " unknown)"
+                    + "\nSecondary: " + current.getString("perception_secondary_status", "unknown").replace('_', ' ')
+                    + " · Tertiary: " + current.getString("perception_tertiary_status", "unknown").replace('_', ' ')
+                    + "\nEntities: " + current.getInt("perception_players") + " players · "
+                    + current.getInt("perception_hostiles") + " hostiles · "
+                    + current.getInt("perception_drops") + " drops"
+                    + "\nVoxel route: " + current.getString("terrain_route_status", "not planned").replace('_', ' ')
+                    + " · " + current.getInt("terrain_route_length") + " waypoints");
             if (nemotronModeButton != null) {
                 nemotronModeButton.setVisibility(playing ? View.VISIBLE : View.GONE);
                 nemotronModeButton.setEnabled(playing && configured);
