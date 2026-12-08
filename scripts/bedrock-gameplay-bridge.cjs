@@ -1497,6 +1497,9 @@ class BedrockGameplayBridge {
       z: Math.floor(this.position.z / 8) * 8
     } : null;
     const entities = Array.isArray(life?.nearbyEntities) ? life.nearbyEntities : [];
+    const nearestHostile = entities.filter(entity => entity?.hostile === true &&
+      Number.isFinite(entity.distance) && entity.distance >= 0)
+      .reduce((minimum, entity) => minimum === null ? entity.distance : Math.min(minimum, entity.distance), null);
     const terrain = life?.localTerrain ?? {};
     const agent = this.gameplayAgent?.snapshot?.() ?? {};
     const follow = this.layerTwo?.preview?.(world) ?? {};
@@ -1532,8 +1535,7 @@ class BedrockGameplayBridge {
       perception: {
         state: String(life?.state ?? 'unknown').slice(0, 32),
         reason: String(life?.reason ?? 'observation_unavailable').slice(0, 64),
-        closestHostileDistance: entities.filter(entity => entity?.hostile === true && Number.isFinite(entity.distance))
-          .reduce((minimum, entity) => Math.min(minimum, entity.distance), null)
+        closestHostileDistance: nearestHostile
       },
       localTerrain: {
         status: String(terrain.status ?? 'unknown').slice(0, 16),
