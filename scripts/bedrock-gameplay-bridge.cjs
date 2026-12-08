@@ -1543,7 +1543,8 @@ class BedrockGameplayBridge {
     if (this.closed || !this.spawned) return blocked('world_not_ready');
     if (!this.nemotronPlanner?.snapshot?.().enabled) return blocked('nemotron_disabled');
     const movement = this.movement?.snapshot?.() ?? {};
-    if (movement.manualOverrideActive === true) return blocked('manual_control_has_priority');
+    if (this.manualInputState.active === true || movement.manualOverrideActive === true)
+      return blocked('manual_control_has_priority');
     if (this.gameplayWorld().safetyHold || this.respawnRecovery.state !== 'alive')
       return blocked('bedrock_safety_gate_active');
     if (!plan || typeof plan.intent !== 'string') return blocked('invalid_strategic_plan');
