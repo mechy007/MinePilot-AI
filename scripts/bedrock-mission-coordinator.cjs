@@ -399,8 +399,16 @@ class BedrockMissionCoordinator {
     if (world.manualInputState?.active === true ||
         world.movement?.snapshot?.()?.manualOverrideActive === true) return { status: 'blocked', reason: 'manual_control_has_priority' };
     if (world.gameplayWorld?.().safetyHold) return { status: 'blocked', reason: 'survival_safety_hold' };
-    if (world.positionUsable?.() !== true) return { status: 'blocked', reason: 'fresh_server_position_required' };
-    if (world.movement?.capability?.(world) !== 'ready') return { status: 'blocked', reason: 'verified_physics_movement_unavailable' };
+    const movementRequired = [
+      'guardian_escort', 'survival_patrol', 'safe_exploration',
+      'return_home', 'retrieve_selected_drop', 'builder_shelter_walls'
+    ].includes(missionId);
+    const freshPosition = world.positionUsable?.() === true;
+    const movementReady = world.movement?.capability?.(world) === 'ready';
+    if (movementRequired && !freshPosition)
+      return { status: 'blocked', reason: 'fresh_server_position_required' };
+    if (movementRequired && !movementReady)
+      return { status: 'blocked', reason: 'verified_physics_movement_unavailable' };
     if (world.gameplayAgent?.snapshot?.()?.active || world.autonomy?.snapshot?.()?.active)
       return { status: 'blocked', reason: 'another_navigation_executor_is_active' };
     if (world.blockBreaker?.snapshot?.()?.active || world.pendingCraft || world.pendingResourceGather ||
@@ -413,10 +421,13 @@ class BedrockMissionCoordinator {
       confirmed: args.confirmed === true || args.previewOnly === true,
       worldReady: world.spawned === true,
       sessionClosed: world.closed === true,
-      freshPosition: world.positionUsable?.() === true,
-      freshObservation: world.lastServerPositionAt != null &&
+      freshPosition: !movementRequired || freshPosition,
+      // Voyager and ODYSSEY executors perform their own exact per-action
+      // observation/inventory/recipe preflights. Only movement missions need
+      // the shared bridge position-age gate here.
+      freshObservation: !movementRequired || (world.lastServerPositionAt != null &&
         this.clock() >= world.lastServerPositionAt &&
-        this.clock() - world.lastServerPositionAt <= MAX_OBSERVATION_AGE_MS,
+        this.clock() - world.lastServerPositionAt <= MAX_OBSERVATION_AGE_MS),
       safetyHold: world.gameplayWorld?.().safetyHold === true,
       controllerBusy: false,
       executorAvailable: missionId === 'builder_shelter_walls'
@@ -426,7 +437,7 @@ class BedrockMissionCoordinator {
           : missionId === 'odyssey_skill'
             ? typeof this.odyssey?.start === 'function'
             : typeof world.gameplayAgent?.start === 'function',
-      capabilityAvailable: world.movement?.capability?.(world) === 'ready'
+      capabilityAvailable: !movementRequired || movementReady
     });
     if (envelope && envelope.allowed !== true)
       return { status: 'blocked', reason: envelope.reason ?? 'shared_action_envelope_blocked' };
