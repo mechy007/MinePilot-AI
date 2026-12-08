@@ -97,9 +97,8 @@ class BedrockNemotronClient {
         { role: 'user', content: JSON.stringify({ world: observation }) }
       ],
       temperature: 0.15,
-      top_p: 0.9,
       max_tokens: 256,
-      reasoning_effort: 'low',
+      reasoning_effort: 'none',
       stream: false
     };
 
