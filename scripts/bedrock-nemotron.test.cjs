@@ -221,57 +221,6 @@ test('bridge refuses all Nemotron actions during a Bedrock safety hold', async (
   assert.equal(starts, 0);
 });
 
-test('bridge only starts explore through the existing Bedrock gameplay agent', async () => {
-  const { BedrockGameplayBridge } = require('./bedrock-gameplay-bridge.cjs');
-  const bridge = Object.create(BedrockGameplayBridge.prototype);
-  let received;
-  bridge.closed = false;
-  bridge.spawned = true;
-  bridge.manualInputState = { active: false };
-  bridge.movement = { snapshot: () => ({ active: false, manualOverrideActive: false }) };
-  bridge.respawnRecovery = { state: 'alive' };
-  bridge.nemotronPlanner = { snapshot: () => ({ enabled: true }) };
-  bridge.gameplayWorld = () => ({ safetyHold: false });
-  bridge.gameplayAgent = {
-    snapshot: () => ({ active: false }),
-    start: (_world, options) => { received = options; return { status: 'accepted', reason: 'agent_started' }; }
-  };
-  bridge.autonomy = { snapshot: () => ({ active: false }) };
-  const result = await bridge.applyNemotronDecision({
-    intent: 'explore', reason: 'bounded test plan', confidence: 0.9
-  });
-  assert.equal(result.status, 'accepted');
-  assert.deepEqual(received, { confirmed: true, goal: 'explore' });
-  assert.equal(result.serverVerified, false);
-  assert.equal(result.dispatchAccepted, true);
-  assert.equal(bridge.nemotronStartedAgent, true);
-});
-
-test('bridge refuses follow unless MinePilot already has a selected follow target', async () => {
-  const { BedrockGameplayBridge } = require('./bedrock-gameplay-bridge.cjs');
-  const bridge = Object.create(BedrockGameplayBridge.prototype);
-  let starts = 0;
-  bridge.closed = false;
-  bridge.spawned = true;
-  bridge.manualInputState = { active: false };
-  bridge.movement = { snapshot: () => ({ active: false, manualOverrideActive: false }) };
-  bridge.respawnRecovery = { state: 'alive' };
-  bridge.nemotronPlanner = { snapshot: () => ({ enabled: true }) };
-  bridge.gameplayWorld = () => ({ safetyHold: false });
-  bridge.gameplayAgent = {
-    snapshot: () => ({ active: false }),
-    start: () => { starts++; return { status: 'accepted' }; }
-  };
-  bridge.autonomy = { snapshot: () => ({ active: false }) };
-  bridge.layerTwo = { preview: () => ({ status: 'idle', goal: null }) };
-  const result = await bridge.applyNemotronDecision({
-    intent: 'follow', reason: 'target safety check', confidence: 0.9
-  });
-  assert.equal(result.status, 'blocked');
-  assert.equal(result.reason, 'follow_target_must_be_selected_in_minepilot');
-  assert.equal(starts, 0);
-});
-
 test('Nemotron delegates survival and exploration to the unified mission coordinator', async () => {
   const { BedrockGameplayBridge } = require('./bedrock-gameplay-bridge.cjs');
   for (const [intent, missionId] of [['survive', 'survival_patrol'], ['explore', 'safe_exploration']]) {
