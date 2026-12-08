@@ -75,7 +75,7 @@ function playerInventoryAndHeldBlock(world, material = null) {
       !/^minecraft:[a-z0-9_./-]{1,80}$/.test(held.itemName) ||
       held.itemName.endsWith('_slab') || held.itemName.endsWith('_stairs') ||
       held.itemName.endsWith('_fence') || held.itemName.endsWith('_wall')) {
-    return { ok: false, reason: '15_server_verified_full_blocks_must_be_held_in_selected_hotbar_slot' };
+    return { ok: false, reason: '14_server_verified_full_blocks_must_be_held_in_selected_hotbar_slot' };
   }
   if (material && material !== held.itemName)
     return { ok: false, reason: 'selected_held_block_does_not_match_requested_material',
@@ -91,7 +91,7 @@ function playerInventoryAndHeldBlock(world, material = null) {
 
 /**
  * A deliberately small, bounded builder. It places one full-block 3x3
- * perimeter wall two blocks high, leaving a one-block doorway. Every block is
+ * perimeter wall two blocks high, leaving a two-block-high doorway. Every block is
  * sent through BedrockSurvivalPlacement and the next block is not attempted
  * until both a matching server block update and exact held-stack decrement
  * have been observed. It does not build a roof or claim to create a complete
@@ -380,6 +380,12 @@ class BedrockMissionCoordinator {
   constructor(options = {}) {
     this.clock = options.clock ?? Date.now;
     this.builder = options.builder ?? new BedrockVerifiedBlueprintBuilder({ clock: this.clock });
+    this.odyssey = options.odyssey ?? {
+      plan: planBedrockOdysseyDependencyWorkflow,
+      start: startBedrockOdysseyDependencyWorkflow,
+      cancel: cancelBedrockOdysseyDependencyWorkflow,
+      snapshot: snapshotBedrockOdysseyDependencyWorkflow
+    };
     this.active = null;
     this.last = { status: 'idle', reason: 'no_active_mission' };
     this.lastPreview = null;
@@ -418,7 +424,7 @@ class BedrockMissionCoordinator {
         : missionId === 'voyager_skill'
           ? typeof startLearningTask === 'function'
           : missionId === 'odyssey_skill'
-            ? typeof startBedrockOdysseyDependencyWorkflow === 'function'
+            ? typeof this.odyssey?.start === 'function'
             : typeof world.gameplayAgent?.start === 'function',
       capabilityAvailable: world.movement?.capability?.(world) === 'ready'
     });
@@ -464,7 +470,7 @@ class BedrockMissionCoordinator {
       if (typeof taskId !== 'string' || !/^[a-z][a-z0-9_]{2,47}$/.test(taskId))
         return { status: 'rejected', reason: 'valid_odyssey_skill_id_required' };
       const taskArgs = args.args && typeof args.args === 'object' && !Array.isArray(args.args) ? args.args : {};
-      const plan = planBedrockOdysseyDependencyWorkflow(world, taskId, taskArgs);
+      const plan = this.odyssey.plan(world, taskId, taskArgs);
       return plan.canStart === true
         ? { status: 'ready', executor: 'existing_bedrock_odyssey_dependency_engine', taskId, plan }
         : { status: 'blocked', reason: plan.reason ?? 'odyssey_dependency_preflight_failed', plan };
@@ -505,7 +511,7 @@ class BedrockMissionCoordinator {
       context.owner = 'voyager';
       context.taskId = options.taskId;
     } else if (missionId === 'odyssey_skill') {
-      result = startBedrockOdysseyDependencyWorkflow(world, options.taskId,
+      result = this.odyssey.start(world, options.taskId,
         options.args && typeof options.args === 'object' ? options.args : {}, { confirmed: true });
       context.owner = 'odyssey';
       context.taskId = options.taskId;
@@ -513,7 +519,17 @@ class BedrockMissionCoordinator {
       result = this.builder.start(world, { confirmed: true, material: options.material ?? null });
       context.owner = 'builder';
     }
-    if (result?.status !== 'accepted') return result ?? { status: 'rejected', reason: 'mission_executor_unavailable' };
+    const accepted = result?.accepted === true || ['accepted', 'running', 'completed'].includes(result?.status);
+    if (!accepted) return result ?? { status: 'rejected', reason: 'mission_executor_unavailable' };
+    if (context.owner === 'odyssey' && result?.status === 'completed') {
+      if (result.verified !== true)
+        return { status: 'rejected', reason: 'odyssey_terminal_state_not_server_verified' };
+      this.last = { status: 'completed', reason: result.reason ?? 'odyssey_postcondition_already_satisfied',
+        missionId, owner: context.owner, executor: preflight.executor,
+        completedAt: this.clock(), serverVerified: true, verifiedSteps: 0, detail: result };
+      return { status: 'accepted', reason: 'mission_already_satisfied_by_authoritative_state',
+        missionId, executor: preflight.executor, serverVerified: true, completed: true, detail: result };
+    }
     this.active = context;
     this.last = { status: 'active', reason: result.reason ?? 'mission_accepted',
       missionId, owner: context.owner, executor: preflight.executor,
@@ -577,7 +593,7 @@ class BedrockMissionCoordinator {
       return this.last;
     }
     if (context.owner === 'odyssey') {
-      const workflow = snapshotBedrockOdysseyDependencyWorkflow(world) ?? {};
+      const workflow = this.odyssey.snapshot(world) ?? {};
       if (workflow.status === 'running') {
         this.last = { ...this.last, status: 'active',
           reason: workflow.reason ?? 'odyssey_dependency_workflow_running',
@@ -587,9 +603,10 @@ class BedrockMissionCoordinator {
             stepIndex: workflow.stepIndex, totalSteps: workflow.steps?.length ?? 0 } };
         return this.last;
       }
-      const verified = workflow.status === 'completed' &&
-        ['goal_and_all_dependency_postconditions_verified', 'authoritative_postcondition_already_met']
-          .includes(workflow.reason);
+      const verified = workflow.status === 'completed' && (workflow.verified === true ||
+        ['goal_and_all_dependency_postconditions_verified', 'authoritative_postcondition_already_met',
+          'root_goal_already_satisfied_by_authoritative_state']
+          .includes(workflow.reason));
       this.last = { ...this.last,
         status: verified ? 'completed' :
           ['failed', 'interrupted', 'cancelled'].includes(workflow.status) ? 'failed' : 'paused',
@@ -610,7 +627,7 @@ class BedrockMissionCoordinator {
     if (context.owner === 'builder') this.builder.stop(world, reason);
     else if (context.owner === 'gameplay_agent') world.gameplayAgent?.stop?.(reason);
     else if (context.owner === 'voyager') stopLearningTask(world, reason);
-    else if (context.owner === 'odyssey') cancelBedrockOdysseyDependencyWorkflow(world, reason);
+    else if (context.owner === 'odyssey') this.odyssey.cancel(world, reason);
     this.active = null;
     this.last = { ...this.last, status: 'paused', reason, stoppedAt: this.clock(), serverVerified: false };
     return { status: 'ok', reason: 'mission_stopped', missionId: context.missionId };
