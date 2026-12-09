@@ -12,7 +12,7 @@ The visual channel is a local perception input for the existing Android Bedrock 
 4. The Node Bedrock bridge reads one atomically replaced observation file in its private session directory.
 5. VisualPerception validates schema, monotonic frame sequence, timestamps, bounds, detection limits and confidence values; associates detections across frames and expires stale tracks.
 6. Fresh server entities are correlated by entity class and, when available, camera bearing. A visual observation never invents an authoritative world coordinate.
-7. Fast visual safety policy runs locally from cached observations. It may request stopping autonomous movement for a fresh, high-confidence, large hostile detection. It cannot attack, place, mine, collect, teleport, or claim success.
+7. Fast visual safety policy runs locally from cached observations. It may request stopping autonomous movement for a fresh, high-confidence, large hostile detection or a large central/lower-screen terrain hazard (such as lava or fire). It cannot choose a direction, attack, place, mine, collect, teleport, or claim success.
 8. Nemotron receives only a bounded structured summary through the existing rate-limited strategic planner. Raw screenshots and pixels are never sent.
 
 ## Local model contract
