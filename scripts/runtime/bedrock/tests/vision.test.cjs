@@ -16,11 +16,13 @@ test('visual batches reject malformed, stale, reordered and oversized input', ()
   let now = 1000;
   const vision = new VisualPerception({ clock: () => now });
   assert.equal(vision.ingest({}).reason, 'unsupported_vision_schema');
-  assert.equal(vision.ingest(frame(1, [detection('zombie', 1, 0, 0, 1.2, 1)])).reason, 'invalid_vision_frame');
-  assert.equal(vision.ingest(frame(1, Array.from({length: 33}, () => detection('zombie', .9, 0, 0, .4, .5)))).reason, 'invalid_vision_frame');
-  assert.equal(vision.ingest(frame(1, [], -1500)).reason, 'stale_or_future_vision_frame');
-  assert.equal(vision.ingest(frame(1, [])).status, 'accepted');
-  assert.equal(vision.ingest(frame(1, [])).reason, 'duplicate_or_reordered_frame');
+  const sanitized = vision.ingest(frame(1, [detection('zombie', 1, 0, 0, 1.2, 1)]));
+  assert.equal(sanitized.status, 'accepted');
+  assert.equal(sanitized.snapshot.detections.length, 0);
+  assert.equal(vision.ingest(frame(2, Array.from({length: 33}, () => detection('zombie', .9, 0, 0, .4, .5)))).reason, 'invalid_vision_frame');
+  assert.equal(vision.ingest(frame(2, [], -1500)).reason, 'stale_or_future_vision_frame');
+  assert.equal(vision.ingest(frame(2, [])).status, 'accepted');
+  assert.equal(vision.ingest(frame(2, [])).reason, 'duplicate_or_reordered_frame');
   now = 3501;
   assert.equal(vision.snapshot().status, 'stale');
 });
