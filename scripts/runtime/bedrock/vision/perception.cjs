@@ -3,7 +3,9 @@
 const HOSTILE = new Set([
   'creeper','zombie','husk','drowned','skeleton','stray','bogged','wither_skeleton',
   'spider','cave_spider','witch','pillager','vindicator','ravager','phantom',
-  'slime','magma_cube','blaze','ghast','piglin_brute','warden'
+  'slime','magma_cube','blaze','ghast','piglin_brute','warden','elder_guardian',
+  'guardian','enderman','silverfish','endermite','vex','evoker','hoglin','zoglin',
+  'breeze','creaking','shulker','wither','ender_dragon'
 ]);
 const LABEL_ALIASES = Object.freeze({
   'cave spider':'cave_spider','wither skeleton':'wither_skeleton','iron golem':'iron_golem',
