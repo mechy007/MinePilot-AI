@@ -82,6 +82,9 @@ class BedrockGameplayBridge {
     this.commandPath = options.commandPath ?? null;
     this.receiptPath = options.receiptPath ?? null;
     this.manualInputPath = options.manualInputPath ?? null;
+    this.visualObservationPath = options.visualObservationPath ?? null;
+    this.lastVisualSequence = 0;
+    this.lastVisualDecision = { action: 'none', reason: 'awaiting_visual_observation' };
     this.lastManualInputRequestId = null;
     this.lastManualInputFingerprint = null;
     this.pendingManualMovement = null;
@@ -1552,6 +1555,19 @@ class BedrockGameplayBridge {
     const age = this.lastServerPositionAt == null ? null : Math.max(0, this.clock() - this.lastServerPositionAt);
     return {
       game: 'Minecraft Bedrock', spawned: this.spawned === true,
+      visualPerception: {
+        status: String(runtimeSnapshot.visualPerception?.status ?? 'unavailable').slice(0, 24),
+        frameAgeMs: Number.isFinite(runtimeSnapshot.visualPerception?.frameAgeMs)
+          ? Math.max(0, Math.min(10000, runtimeSnapshot.visualPerception.frameAgeMs)) : null,
+        detections: Array.isArray(runtimeSnapshot.visualPerception?.detections)
+          ? runtimeSnapshot.visualPerception.detections.slice(0, 8).map(item => ({
+              label: String(item.label ?? 'unknown').slice(0, 48),
+              confidence: Number.isFinite(item.score) ? Math.max(0, Math.min(1, item.score)) : 0,
+              serverCorroborated: item.serverCorroborated === true,
+              distance: Number.isFinite(item.serverDistance) ? Math.max(0, Math.min(256, item.serverDistance)) : null
+            })) : [],
+        fastDecision: String(runtimeSnapshot.visualPerception?.lastDecision?.action ?? 'none').slice(0, 32)
+      },
       dimension: this.dimension, position,
       positionFresh: this.positionUsable() && age !== null && age <= 7000,
       positionAgeMs: age,
@@ -1992,7 +2008,7 @@ class BedrockGameplayBridge {
         lastSummary: this.packetTelemetry.lastSummary ? { ...this.packetTelemetry.lastSummary } : null,
         lastSentSummary: this.packetTelemetry.lastSentSummary ? { ...this.packetTelemetry.lastSentSummary } : null,
         lastError: this.packetTelemetry.lastError ? { ...this.packetTelemetry.lastError } : null },
-      state: this.closed ? 'closed' : this.spawned && this.self && this.position && this.receivedChunks.size
+      visualPerception: this.runtimeExtensions?.visualSnapshot?.() ?? { status: 'unavailable' },\n      visualDecision: { ...this.lastVisualDecision },\n      state: this.closed ? 'closed' : this.spawned && this.self && this.position && this.receivedChunks.size
         ? 'observing' : 'awaiting_world',
       position: this.position ? { ...this.position } : null,
       dimension: this.dimension,
@@ -3506,9 +3522,58 @@ class BedrockGameplayBridge {
     };
   }
 
-  poll() {
-    if (this.closed) return;
-    this.pollManualInput();
+  pollVisualObservation() {
+    if (this.closed || !this.visualObservationPath || !this.runtimeExtensions?.ingestVisualBatch) return null;
+    let raw;
+    try {
+      if (statSync(this.visualObservationPath).size > 24 * 1024) {
+        unlinkSync(this.visualObservationPath);
+        this.runtimeExtensions?.recordSystem?.('visual_observation_rejected', { reason: 'payload_too_large' });
+        return null;
+      }
+      raw = readFileSync(this.visualObservationPath, 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT') this.runtimeExtensions?.recordSystem?.('visual_observation_error', { reason: 'read_failed' });
+      return null;
+    }
+    let batch;
+    try { batch = JSON.parse(raw); } catch {
+      this.runtimeExtensions?.recordSystem?.('visual_observation_rejected', { reason: 'invalid_json' });
+      return null;
+    }
+    if (!Number.isSafeInteger(batch?.sequence) || batch.sequence <= this.lastVisualSequence) return null;
+    const serverEntities = this.runtimeExtensions?.world?.nearestEntities?.(this.position, {
+      dimension: this.dimension, radius: 64, limit: 32
+    }) ?? [];
+    let result;
+    try {
+      result = this.runtimeExtensions.ingestVisualBatch(batch, {
+        yaw: this.yaw, position: this.position, serverEntities
+      });
+    } catch {
+      this.runtimeExtensions?.recordSystem?.('visual_observation_error', { reason: 'ingest_failed' });
+      return null;
+    }
+    if (result?.status === 'accepted') {
+      this.lastVisualSequence = batch.sequence;
+      this.lastVisualDecision = result.decision ?? { action: 'none', reason: 'decision_unavailable' };
+      if (this.lastVisualDecision.action === 'stop_autonomous_motion') {
+        const movement = this.movement?.snapshot?.() ?? {};
+        if (movement.manualOverrideActive !== true) {
+          try { this.autonomy?.stop?.('visual_close_hostile_safety_hold'); } catch {}
+          try { this.gameplayAgent?.pauseForIntelligence?.('visual_close_hostile_safety_hold'); } catch {}
+          try { this.movement?.stop?.('visual_close_hostile_safety_hold', { silent: true }); } catch {}
+        }
+      }
+      return result;
+    }
+    this.runtimeExtensions?.recordSystem?.('visual_observation_rejected', {
+      reason: String(result?.reason ?? 'unknown').slice(0, 64)
+    });
+    return result ?? null;
+  }
+
+  poll() {\n    if (this.closed) return;\n    this.pollVisualObservation();\n    this.pollManualInput();
     this.expirePendingManualMovement();
     if (!this.commandPath || !this.receiptPath) return;
     let data;
@@ -3751,6 +3816,9 @@ class BedrockGameplayBridge {
     this.originalQueue = null;
     if (this.manualInputPath) {
       try { unlinkSync(this.manualInputPath); } catch {}
+    }
+    if (this.visualObservationPath) {
+      try { unlinkSync(this.visualObservationPath); } catch {}
     }
     this.movement?.releaseManual?.();
     if (this.manualActionLeaseToken) {
