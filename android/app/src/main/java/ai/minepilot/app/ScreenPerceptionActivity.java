@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.provider.OpenableColumns;
 import android.view.Gravity;
+import android.widget.FrameLayout;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -27,6 +28,7 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
     private static final int REQUEST_MODEL = 7404;
     private static final long MAX_MODEL_BYTES = 32L * 1024L * 1024L;
     private ImageView preview;
+    private ScreenDetectionOverlay detectionOverlay;
     private TextView state;
     private TextView metrics;
     private ScreenCaptureService service;
@@ -65,10 +67,14 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
         state.setText("No local Minecraft detector is installed.");
         state.setPadding(0, 12, 0, 8);
         root.addView(state);
+        FrameLayout previewFrame = new FrameLayout(this);
+        previewFrame.setBackgroundColor(0xff172839);
         preview = new ImageView(this);
-        preview.setBackgroundColor(0xff172839);
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        root.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1));
+        detectionOverlay = new ScreenDetectionOverlay(this);
+        previewFrame.addView(preview, new FrameLayout.LayoutParams(-1, -1));
+        previewFrame.addView(detectionOverlay, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(previewFrame, new LinearLayout.LayoutParams(-1, 0, 1));
         metrics = new TextView(this);
         metrics.setTextColor(0xffb6c5d6);
         metrics.setTextSize(12);
@@ -206,6 +212,7 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
         try { startService(new Intent(this, ScreenCaptureService.class).setAction(ScreenCaptureService.ACTION_STOP)); }
         catch (RuntimeException ignored) {}
         preview.setImageDrawable(null);
+        if (detectionOverlay != null) detectionOverlay.clear();
         state.setText("Capture stopped.");
     }
 
@@ -238,6 +245,14 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
 
     @Override public void onCaptureState(String text) {
         runOnUiThread(() -> { if (state != null) state.setText(text); });
+    }
+
+    @Override public void onDetections(String json) {
+        runOnUiThread(() -> {
+            if (detectionOverlay != null && !isFinishing() && !isDestroyed()) {
+                detectionOverlay.setObservation(json);
+            }
+        });
     }
 
     @Override protected void onDestroy() {
