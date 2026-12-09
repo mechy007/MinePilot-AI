@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="MinePilot AI" android:theme="@style/MinePilotTheme" android:usesCleartextTraffic="false">
@@ -11,6 +12,8 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".ScreenPerceptionActivity" android:exported="false"/>
+        <service android:name=".ScreenCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
         <provider android:name=".BotSessionProvider" android:authorities="${applicationId}.bot-session" android:exported="false"/>
     </application>
 </manifest>
