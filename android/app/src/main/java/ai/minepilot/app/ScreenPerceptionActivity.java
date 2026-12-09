@@ -1,6 +1,7 @@
 package ai.minepilot.app;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
