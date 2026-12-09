@@ -36,6 +36,7 @@ function createRuntimeExtensions(options={}) {
  const recorder=new RuntimeRecorder({clock}),events=new RuntimeEventBus({clock});
  const world=new WorldKnowledgeStore({clock,...(options.worldLimits??{})});
  const capabilities=new CapabilityRecoveryEngine({clock}),actionRecovery=new ActionRecoveryCoordinator({clock}),stuckRecovery=new StuckRecovery({clock}),perception=createWorldPerception(world,{clock});
+ const visual=createVisualIntelligence({clock});
  const taskExecution=new TaskExecutionCoordinator({runner:tasks,capabilities,adapter:options.taskAdapter});
  const plugins=new ReadOnlyPluginRegistry(options.pluginLimits);
  let lastCapabilityAssessment=null,lastStuckAssessment=null,lastCorrectionCount=0;
@@ -148,6 +149,7 @@ function createRuntimeExtensions(options={}) {
  }
  return {
   envelope,outcomes,obtain,safety,tasks,curriculum,recorder,inventory,capabilities,actionRecovery,stuckRecovery,perception,taskExecution,
+  visual,ingestVisualBatch:(batch,context)=>visual.ingest(batch,context),visualSnapshot:()=>visual.snapshot(),
   detectCompatibility,
   events,world,plugins,registryAdapter,protocol,navigationGoals,navigationCosts,
   observeMovementSample:(sample)=>stuckRecovery.observe(sample),
@@ -185,7 +187,7 @@ function createRuntimeExtensions(options={}) {
   }),
   close:(reason='session_closed')=>{
    if(closed)return;closed=true;tasks.cancel(reason);stuckRecovery.reset();capabilities.reset();actionRecovery.clear(reason);outcomes.clear();
-   plugins.close(reason);events.close();world.close();lastCapabilityAssessment=null;lastStuckAssessment=null;
+   plugins.close(reason);events.close();world.close();visual.close();lastCapabilityAssessment=null;lastStuckAssessment=null;
    lastWorldAwareness=null;lastWorldAwarenessAt=0;recorder.recordSystem('session_closed',{reason});
   }
  };
