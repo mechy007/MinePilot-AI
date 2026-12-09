@@ -162,3 +162,20 @@ test('returns the terrain producer timestamp instead of reconstructing it from a
   assert.equal(result.observedAt, 9000);
   assert.equal(clockReads, 1, 'the executor must not sample a second clock to reconstruct the timestamp');
 });
+
+test('terrain adapter exceptions fail closed without crashing the Bedrock observation dispatcher', () => {
+  const throwingSnapshot = bridge({ terrain: { snapshot() { throw new Error('snapshot unavailable'); } } });
+  assert.deepEqual(executeBedrockObservation(throwingSnapshot, 'checkBlocksAround'),
+    { status: 'rejected', reason: 'terrain_observation_unavailable', executable: false });
+
+  const base = bridge().terrain;
+  const throwingBlockObservation = bridge({ terrain: {
+    ...base,
+    blockObservation() { throw new Error('block cache unavailable'); },
+    blockId: () => 7
+  } });
+  const result = executeBedrockObservation(throwingBlockObservation, 'checkBlockAbove',
+    { position: { x: 0, y: 63, z: 0 } });
+  assert.deepEqual(result,
+    { status: 'rejected', reason: 'terrain_observation_unavailable', executable: false });
+});
