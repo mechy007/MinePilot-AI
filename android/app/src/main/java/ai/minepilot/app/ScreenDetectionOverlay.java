@@ -5,6 +5,8 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.util.AttributeSet;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +32,8 @@ final class ScreenDetectionOverlay extends View {
     private final List<DetectionBox> detections = new ArrayList<>();
     private int imageWidth = 1;
     private int imageHeight = 1;
+    private final Handler expiryHandler = new Handler(Looper.getMainLooper());
+    private final Runnable expiry = this::clear;
 
     ScreenDetectionOverlay(Context context) { super(context); init(); }
     ScreenDetectionOverlay(Context context, AttributeSet attrs) { super(context, attrs); init(); }
@@ -75,6 +79,8 @@ final class ScreenDetectionOverlay extends View {
                 imageWidth = width;
                 imageHeight = height;
             }
+            expiryHandler.removeCallbacks(expiry);
+            expiryHandler.postDelayed(expiry, 1200L);
             postInvalidate();
         } catch (Exception ignored) {
             clear();
@@ -82,6 +88,7 @@ final class ScreenDetectionOverlay extends View {
     }
 
     void clear() {
+        expiryHandler.removeCallbacks(expiry);
         synchronized (detections) { detections.clear(); }
         postInvalidate();
     }
