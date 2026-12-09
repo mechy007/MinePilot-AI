@@ -6,6 +6,7 @@ const {CapabilityRecoveryEngine}=require('./recovery/engine.cjs');
 const {ActionRecoveryCoordinator}=require('./recovery/action-coordinator.cjs');
 const {StuckRecovery}=require('./navigation/stuck-recovery.cjs');
 const {createWorldPerception}=require('./world/perception.cjs');
+const {createVisualIntelligence}=require('./vision/index.cjs');
 const {TaskExecutionCoordinator}=require('./tasks/execution-coordinator.cjs');
 const {ActionEnvelope}=require('./actions/envelope.cjs');
 const {OutcomeVerifier}=require('./actions/outcomes.cjs');
@@ -171,7 +172,7 @@ function createRuntimeExtensions(options={}) {
    taskRunner:tasks.snapshot(),capabilities:capabilities.snapshot(),actionRecovery:actionRecovery.snapshot(),
    capabilityAssessment:lastCapabilityAssessment??capabilities.assess({}),
    stuckRecovery:{...stuckRecovery.snapshot(),lastAssessment:lastStuckAssessment},
-   worldAwareness:lastWorldAwareness,
+   worldAwareness:lastWorldAwareness,visualPerception:visual.snapshot(),
    taskExecution:{configured:!!options.taskAdapter,runner:tasks.snapshot()},
    compatibilityDetection:detectCompatibility({gameVersion:options.gameVersion,protocol:options.protocol}),outcomes:outcomes.snapshot().slice(-16),curriculum:curriculum.snapshot(),
    diagnostics:{retainedEvents:recorder.events.length,recent:recorder.snapshot(12),recentPackets:recorder.packetSnapshot?.(24)??[]},
