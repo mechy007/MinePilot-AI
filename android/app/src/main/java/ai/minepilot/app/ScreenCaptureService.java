@@ -54,7 +54,7 @@ public final class ScreenCaptureService extends Service {
  private Notification notification(){
   PendingIntent stop=PendingIntent.getService(this,7403,new Intent(this,ScreenCaptureService.class).setAction(ACTION_STOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
   Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,CHANNEL):new Notification.Builder(this);
-  return b.setSmallIcon(android.R.drawable.ic_menu_view).setContentTitle("MinePilot screen perception").setContentText("Local screen capture active").setOngoing(true).addAction(new Notification.Action.Builder(null,"Stop",stop).build()).build();
+  return b.setSmallIcon(android.R.drawable.ic_menu_view).setContentTitle("MinePilot screen perception").setContentText("Local screen capture active").setOngoing(true).addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,android.R.drawable.ic_media_pause),"Stop",stop).build()).build();
  }
  private void createChannel(){if(Build.VERSION.SDK_INT>=26)getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"MinePilot screen capture",NotificationManager.IMPORTANCE_LOW));}
  private void stopCapture(){if(stopping)return;stopping=true;if(reader!=null){reader.setOnImageAvailableListener(null,null);reader.close();reader=null;}if(display!=null){display.release();display=null;}if(projection!=null){try{projection.stop();}catch(RuntimeException ignored){}projection=null;}previousLuma=-1f;lastFrameAt=0;if(Build.VERSION.SDK_INT>=24)stopForeground(STOP_FOREGROUND_REMOVE);else stopForeground(true);stopping=false;}
