@@ -3544,9 +3544,18 @@ class BedrockGameplayBridge {
       return null;
     }
     if (!Number.isSafeInteger(batch?.sequence) || batch.sequence <= this.lastVisualSequence) return null;
-    const serverEntities = this.runtimeExtensions?.world?.nearestEntities?.(this.position, {
-      dimension: this.dimension, radius: 64, limit: 32
-    }) ?? [];
+    // Consume a sequence once even if the payload is rejected, so a malformed
+    // or unsupported observation cannot be reparsed on every control tick.
+    this.lastVisualSequence = batch.sequence;
+    let serverEntities = [];
+    try {
+      serverEntities = this.runtimeExtensions?.world?.nearestEntities?.(this.position, {
+        dimension: this.dimension, radius: 64, limit: 32
+      }) ?? [];
+    } catch {
+      // Packet-world lookup failure must not interrupt the gameplay bridge.
+      serverEntities = [];
+    }
     let result;
     try {
       result = this.runtimeExtensions.ingestVisualBatch(batch, {
@@ -3557,7 +3566,6 @@ class BedrockGameplayBridge {
       return null;
     }
     if (result?.status === 'accepted') {
-      this.lastVisualSequence = batch.sequence;
       this.lastVisualDecision = result.decision ?? { action: 'none', reason: 'decision_unavailable' };
       if (this.lastVisualDecision.action === 'stop_autonomous_motion') {
         const movement = this.movement?.snapshot?.() ?? {};
