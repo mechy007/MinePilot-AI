@@ -51,6 +51,7 @@ final class ScreenVisionProcessor implements AutoCloseable {
     private final AtomicLong sequence = new AtomicLong(System.currentTimeMillis() * 1000L);
     private final Map<Long, Long> wallClockByTimestamp = new HashMap<>();
     private final Map<Long, Bitmap> bitmapByTimestamp = new HashMap<>();
+    private final Map<Long, MPImage> imageByTimestamp = new HashMap<>();
     private volatile ObjectDetector detector;
     private volatile String state = "No local Minecraft vision model installed";
     private long pendingTimestamp;
@@ -127,6 +128,7 @@ final class ScreenVisionProcessor implements AutoCloseable {
             synchronized (wallClockByTimestamp) {
                 wallClockByTimestamp.put(timestamp, capturedAtMs);
                 bitmapByTimestamp.put(timestamp, owned);
+                imageByTimestamp.put(timestamp, image);
                 pendingTimestamp = timestamp;
             }
             detector.detectAsync(image, timestamp);
@@ -135,6 +137,7 @@ final class ScreenVisionProcessor implements AutoCloseable {
             synchronized (wallClockByTimestamp) {
                 wallClockByTimestamp.remove(timestamp);
                 bitmapByTimestamp.remove(timestamp);
+                imageByTimestamp.remove(timestamp);
             }
             if (image != null) try { image.close(); } catch (RuntimeException ignored) {}
             if (owned != null && !owned.isRecycled()) owned.recycle();
@@ -186,6 +189,7 @@ final class ScreenVisionProcessor implements AutoCloseable {
                 synchronized (wallClockByTimestamp) {
                     wallClockByTimestamp.remove(timestamp);
                     Bitmap completed = bitmapByTimestamp.remove(timestamp);
+                    imageByTimestamp.remove(timestamp);
                     if (completed != null && !completed.isRecycled()) completed.recycle();
                 }
                 try { inputImage.close(); } catch (RuntimeException ignored) {}
@@ -200,7 +204,9 @@ final class ScreenVisionProcessor implements AutoCloseable {
                 Long timestamp = pendingTimestamp;
                 wallClockByTimestamp.remove(timestamp);
                 Bitmap pending = bitmapByTimestamp.remove(timestamp);
+                MPImage pendingImage = imageByTimestamp.remove(timestamp);
                 if (pending != null && !pending.isRecycled()) pending.recycle();
+                if (pendingImage != null) try { pendingImage.close(); } catch (RuntimeException ignored) {}
             }
             inFlight.set(false);
             state = "Local detector inference error · frame dropped";
@@ -226,18 +232,28 @@ final class ScreenVisionProcessor implements AutoCloseable {
             for (Bitmap bitmap : bitmapByTimestamp.values()) {
                 if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
             }
+            for (MPImage image : imageByTimestamp.values()) {
+                if (image != null) try { image.close(); } catch (RuntimeException ignored) {}
+            }
+            imageByTimestamp.clear();
             bitmapByTimestamp.clear();
             wallClockByTimestamp.clear();
         }
         inFlight.set(false);
     }
 
+    private void closeWhenIdle(int attempts) {
+        if (inFlight.get() && attempts < 40) {
+            handler.postDelayed(() -> closeWhenIdle(attempts + 1), 50L);
+            return;
+        }
+        closeDetector();
+        thread.quitSafely();
+    }
+
     @Override public void close() {
         if (closed) return;
         closed = true;
-        handler.post(() -> {
-            closeDetector();
-            thread.quitSafely();
-        });
+        handler.post(() -> closeWhenIdle(0));
     }
 }
