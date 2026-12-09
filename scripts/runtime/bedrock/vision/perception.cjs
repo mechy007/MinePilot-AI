@@ -115,13 +115,15 @@ function fuseDetections(detections, serverEntities, camera = {}) {
       !claimed.has(String(entity.entityId ?? entity.id ?? '')) &&
       sameMob(detection.label, entity));
     let selected = null;
-    if (candidates.length === 1) selected = candidates[0];
-    else if (candidates.length > 1 && yaw !== null) {
+    // Never attach a screen detection to an entity merely because it is the
+    // only nearby candidate. Require a usable camera pose and a bearing match.
+    if (candidates.length > 0 && yaw !== null &&
+        finite(camera.position?.x) && finite(camera.position?.z)) {
       let bestScore = Infinity;
       for (const entity of candidates) {
-        const dx = entity.position.x - camera.position?.x;
-        const dz = entity.position.z - camera.position?.z;
-        if (!finite(dx) || !finite(dz) || Math.hypot(dx, dz) < 0.001) continue;
+        const dx = entity.position.x - camera.position.x;
+        const dz = entity.position.z - camera.position.z;
+        if (Math.hypot(dx, dz) < 0.001) continue;
         const bearing = Math.atan2(dx, dz) * 180 / Math.PI;
         const relative = wrappedDegrees(bearing - yaw);
         // Some Bedrock adapters expose yaw with the opposite handedness.
