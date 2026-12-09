@@ -79,6 +79,16 @@ test('fast visual decision only stops autonomous motion for fresh high-confidenc
   ]});
   assert.equal(decision.action, 'stop_autonomous_motion');
   assert.equal(decision.requiresServerVerificationForFollowup, true);
+  const lavaDecision = evaluateVisualSafety({ ...base, detections:[
+    {label:'lava',score:.98,box:{left:.3,top:.5,right:.7,bottom:.98}}
+  ]});
+  assert.equal(lavaDecision.action, 'stop_autonomous_motion');
+  assert.equal(lavaDecision.threat.kind, 'terrain_hazard');
+  const distantHostile = evaluateVisualSafety({ ...base, detections:[
+    {label:'creeper',score:.99,box:{left:.2,top:.1,right:.7,bottom:.9},
+     serverCorroborated:true,serverDistance:8}
+  ]});
+  assert.equal(distantHostile.action, 'none');
 });
 
 test('visual intelligence is session scoped and clears its detections', () => {
