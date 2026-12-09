@@ -37,4 +37,7 @@ android {
     }
 }
 
-dependencies {\n    implementation("com.google.mediapipe:tasks-vision:1.2.3")\n    testImplementation("junit:junit:4.13.2")\n}
+dependencies {
+    implementation("com.google.mediapipe:tasks-vision:1.2.3")
+    testImplementation("junit:junit:4.13.2")
+}
