@@ -55,7 +55,7 @@ final class ScreenVisionProcessor implements AutoCloseable {
     private volatile ObjectDetector detector;
     private volatile String state = "No local Minecraft vision model installed";
     private long pendingTimestamp;
-    private boolean closed;
+    private volatile boolean closed;
 
     ScreenVisionProcessor(Context context, Listener listener) {
         this.context = context.getApplicationContext();
