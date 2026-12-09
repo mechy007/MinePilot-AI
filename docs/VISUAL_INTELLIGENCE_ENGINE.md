@@ -38,6 +38,7 @@ The decision engine is synchronous and transport-independent. It evaluates fresh
 ## Performance and bounds
 
 - Screen capture remains capped at the current 2 FPS baseline until device benchmarks justify a change.
+- Android thermal monitoring reduces capture/inference submissions to 1 FPS at severe thermal status and 0.5 FPS at critical or worse; this never changes Bedrock control cadence.
 - The inference worker permits only one in-flight frame; newer frames are dropped while busy.
 - At most 32 detections per frame and 96 short-lived object tracks are retained.
 - Frame batches older than two seconds are rejected; safety decisions require a frame no older than 500 ms.
