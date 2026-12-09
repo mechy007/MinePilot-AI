@@ -216,7 +216,7 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
         try {
             image = source.acquireLatestImage();
             if (image == null) return;
-            if (capturePaused) return;
+            if (capturePaused || !sourceVisible) return;
             long now = SystemClock.elapsedRealtime();
             if (now - lastFrameAt < FRAME_INTERVAL_MS) return;
             long elapsed = lastFrameAt == 0 ? FRAME_INTERVAL_MS : now - lastFrameAt;
