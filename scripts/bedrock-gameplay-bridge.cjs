@@ -1564,7 +1564,19 @@ class BedrockGameplayBridge {
               label: String(item.label ?? 'unknown').slice(0, 48),
               confidence: Number.isFinite(item.score) ? Math.max(0, Math.min(1, item.score)) : 0,
               serverCorroborated: item.serverCorroborated === true,
-              distance: Number.isFinite(item.serverDistance) ? Math.max(0, Math.min(256, item.serverDistance)) : null
+              distance: Number.isFinite(item.serverDistance) ? Math.max(0, Math.min(256, item.serverDistance)) : null,
+              relativeScreenDegrees: Number.isFinite(item.relativeScreenDegrees)
+                ? Math.max(-90, Math.min(90, item.relativeScreenDegrees)) : null,
+              screenCenter: item.box && Number.isFinite(item.box.left) && Number.isFinite(item.box.right) &&
+                Number.isFinite(item.box.top) && Number.isFinite(item.box.bottom)
+                ? {
+                    x: Math.max(0, Math.min(1, (item.box.left + item.box.right) / 2)),
+                    y: Math.max(0, Math.min(1, (item.box.top + item.box.bottom) / 2))
+                  } : null,
+              worldPosition: item.serverCorroborated === true &&
+                Number.isFinite(item.worldPosition?.x) && Number.isFinite(item.worldPosition?.y) &&
+                Number.isFinite(item.worldPosition?.z)
+                ? { x: item.worldPosition.x, y: item.worldPosition.y, z: item.worldPosition.z } : null
             })) : [],
         fastDecision: String(runtimeSnapshot.visualPerception?.lastDecision?.action ?? 'none').slice(0, 32)
       },
