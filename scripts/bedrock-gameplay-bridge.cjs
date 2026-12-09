@@ -3585,6 +3585,7 @@ class BedrockGameplayBridge {
           // A visual threat is a hard autonomous safety stop, not a planner
           // suggestion. Stop every autonomous owner before releasing the
           // Bedrock input queue. Human joystick ownership is checked above.
+          try { this.missionCoordinator?.stop?.(this, 'visual_close_hostile_safety_hold'); } catch {}
           try { stopLocalAutopilot(this, 'visual_close_hostile_safety_hold'); } catch {}
           try { this.autonomy?.stop?.('visual_close_hostile_safety_hold'); } catch {}
           try { this.gameplayAgent?.stop?.('visual_close_hostile_safety_hold'); } catch {}
