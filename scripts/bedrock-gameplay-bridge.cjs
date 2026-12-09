@@ -3582,9 +3582,14 @@ class BedrockGameplayBridge {
       if (this.lastVisualDecision.action === 'stop_autonomous_motion') {
         const movement = this.movement?.snapshot?.() ?? {};
         if (movement.manualOverrideActive !== true && this.manualInputState?.active !== true) {
+          // A visual threat is a hard autonomous safety stop, not a planner
+          // suggestion. Stop every autonomous owner before releasing the
+          // Bedrock input queue. Human joystick ownership is checked above.
+          try { stopLocalAutopilot(this, 'visual_close_hostile_safety_hold'); } catch {}
           try { this.autonomy?.stop?.('visual_close_hostile_safety_hold'); } catch {}
-          try { this.gameplayAgent?.pauseForIntelligence?.('visual_close_hostile_safety_hold'); } catch {}
-          try { this.movement?.stop?.('visual_close_hostile_safety_hold', { silent: true }); } catch {}
+          try { this.gameplayAgent?.stop?.('visual_close_hostile_safety_hold'); } catch {}
+          try { this.addonNavigation?.emergencyStop?.(); } catch {}
+          try { this.movement?.stopPresence?.('visual_close_hostile_safety_hold'); } catch {}
         }
       }
       return result;
