@@ -3573,7 +3573,10 @@ class BedrockGameplayBridge {
     return result ?? null;
   }
 
-  poll() {\n    if (this.closed) return;\n    this.pollVisualObservation();\n    this.pollManualInput();
+  poll() {
+    if (this.closed) return;
+    this.pollVisualObservation();
+    this.pollManualInput();
     this.expirePendingManualMovement();
     if (!this.commandPath || !this.receiptPath) return;
     let data;
