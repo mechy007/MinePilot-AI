@@ -2008,7 +2008,9 @@ class BedrockGameplayBridge {
         lastSummary: this.packetTelemetry.lastSummary ? { ...this.packetTelemetry.lastSummary } : null,
         lastSentSummary: this.packetTelemetry.lastSentSummary ? { ...this.packetTelemetry.lastSentSummary } : null,
         lastError: this.packetTelemetry.lastError ? { ...this.packetTelemetry.lastError } : null },
-      visualPerception: this.runtimeExtensions?.visualSnapshot?.() ?? { status: 'unavailable' },\n      visualDecision: { ...this.lastVisualDecision },\n      state: this.closed ? 'closed' : this.spawned && this.self && this.position && this.receivedChunks.size
+      visualPerception: this.runtimeExtensions?.visualSnapshot?.() ?? { status: 'unavailable' },
+      visualDecision: { ...this.lastVisualDecision },
+      state: this.closed ? 'closed' : this.spawned && this.self && this.position && this.receivedChunks.size
         ? 'observing' : 'awaiting_world',
       position: this.position ? { ...this.position } : null,
       dimension: this.dimension,
