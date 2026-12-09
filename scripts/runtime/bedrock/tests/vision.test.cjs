@@ -41,6 +41,7 @@ test('visual detection can corroborate a fresh server entity without inventing c
   let now = 1000;
   const vision = new VisualPerception({ clock: () => now });
   const result = vision.ingest(frame(1, [detection('zombie', .96, .3, .1, .6, .9)]), {
+    yaw: 45, position: {x: 0,y:64,z:0},
     serverEntities: [{ entityId: '42', identifier: 'minecraft:zombie', position: {x: 4,y:64,z:4}, distance: 5, ageMs: 20 }]
   });
   const item = result.snapshot.detections[0];
@@ -49,6 +50,11 @@ test('visual detection can corroborate a fresh server entity without inventing c
   assert.deepEqual(item.worldPosition, {x:4,y:64,z:4});
   const visualOnly = vision.ingest(frame(2, [detection('creeper', .99, .3, .1, .7, .9)], now+1));
   assert.equal(visualOnly.snapshot.detections[0].worldPosition, undefined);
+  const noPose = new VisualPerception({ clock: () => now });
+  const uncorrelated = noPose.ingest(frame(1, [detection('zombie', .96, .3, .1, .6, .9)]), {
+    serverEntities: [{ entityId: '43', identifier: 'minecraft:zombie', position: {x: 4,y:64,z:4}, distance: 5, ageMs: 20 }]
+  });
+  assert.equal(uncorrelated.snapshot.detections[0].serverCorroborated, false);
 });
 
 test('fast visual decision only stops autonomous motion for fresh high-confidence close-looking threats', () => {
