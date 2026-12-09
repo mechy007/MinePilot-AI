@@ -85,7 +85,7 @@ function wrappedDegrees(value) {
   return angle;
 }
 function entityLabel(entity) {
-  const source = entity?.identifier ?? entity?.name ?? entity?.kind ?? '';
+  const source = entity?.identifier ?? entity?.entityType ?? entity?.name ?? entity?.kind ?? '';
   return normalizeLabel(source);
 }
 function sameMob(label, entity) {
