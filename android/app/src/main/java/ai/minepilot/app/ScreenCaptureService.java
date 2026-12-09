@@ -25,6 +25,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.view.WindowManager;
@@ -62,6 +63,9 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
     private boolean stopping;
     private boolean sourceVisible = true;
     private volatile boolean capturePaused;
+    private volatile int thermalStatus = -1;
+    private PowerManager powerManager;
+    private PowerManager.OnThermalStatusChangedListener thermalListener;
 
     public interface Listener {
         void onFrame(Bitmap bitmap, ScreenFrameAnalyzer.Result result);
@@ -80,6 +84,7 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
         worker = new Handler(thread.getLooper());
         visionProcessor = new ScreenVisionProcessor(this, this);
         createChannel();
+        registerThermalMonitor();
     }
 
     @Override public IBinder onBind(Intent intent) { return binder; }
@@ -219,7 +224,7 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
             if (image == null) return;
             if (capturePaused || !sourceVisible) return;
             long now = SystemClock.elapsedRealtime();
-            if (now - lastFrameAt < FRAME_INTERVAL_MS) return;
+            if (now - lastFrameAt < currentFrameIntervalMs()) return;
             long elapsed = lastFrameAt == 0 ? FRAME_INTERVAL_MS : now - lastFrameAt;
             lastFrameAt = now;
             int frameWidth = image.getWidth();
@@ -310,6 +315,30 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
                 .build();
     }
 
+    private void registerThermalMonitor() {
+        if (Build.VERSION.SDK_INT < 29) return;
+        try {
+            powerManager = (PowerManager) getSystemService(POWER_SERVICE);
+            if (powerManager == null) return;
+            thermalStatus = powerManager.getCurrentThermalStatus();
+            thermalListener = status -> {
+                thermalStatus = status;
+                worker.post(() -> notifyState("Screen capture active · thermal-aware frame rate " +
+                        currentFrameIntervalMs() + " ms · " + visionStatus()));
+            };
+            powerManager.addThermalStatusListener(getMainExecutor(), thermalListener);
+        } catch (RuntimeException ignored) {
+            thermalStatus = -1;
+        }
+    }
+
+    private long currentFrameIntervalMs() {
+        // Android thermal status: 4=SEVERE, 5=CRITICAL, 6=EMERGENCY, 7=SHUTDOWN.
+        if (thermalStatus >= 5) return 2000L;
+        if (thermalStatus >= 4) return 1000L;
+        return FRAME_INTERVAL_MS;
+    }
+
     private void createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager.class).createNotificationChannel(
@@ -343,6 +372,9 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
 
     @Override public void onDestroy() {
         stopCapture();
+        if (Build.VERSION.SDK_INT >= 29 && powerManager != null && thermalListener != null) {
+            try { powerManager.removeThermalStatusListener(thermalListener); } catch (RuntimeException ignored) {}
+        }
         if (visionProcessor != null) visionProcessor.close();
         if (thread != null) thread.quitSafely();
         super.onDestroy();
