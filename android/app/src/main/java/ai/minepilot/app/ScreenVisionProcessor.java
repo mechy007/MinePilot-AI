@@ -48,7 +48,7 @@ final class ScreenVisionProcessor implements AutoCloseable {
     private final Handler handler;
     private final AtomicBoolean inFlight = new AtomicBoolean(false);
     // Epoch-based sequence remains monotonic if Android restarts the capture service mid-session.
-    private final AtomicLong sequence = new AtomicLong(System.currentTimeMillis() * 1000L);
+    private final AtomicLong sequence = new AtomicLong(SystemClock.elapsedRealtime() * 1000L);
     private final Map<Long, Long> wallClockByTimestamp = new HashMap<>();
     private final Map<Long, Bitmap> bitmapByTimestamp = new HashMap<>();
     private final Map<Long, MPImage> imageByTimestamp = new HashMap<>();
