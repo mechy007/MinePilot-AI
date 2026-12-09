@@ -221,17 +221,24 @@ class VisualPerception {
   }
   snapshot() {
     const now = this.clock();
+    // Prune tracks on reads too, so an idle scene cannot retain stale objects.
+    for (const [id, track] of this.tracks) {
+      if (now < track.lastSeenAt || now - track.lastSeenAt > 1500) this.tracks.delete(id);
+    }
     if (!this.latest) return {
       status: this.closed ? 'closed' : 'awaiting_model_observations',
       modelReady: false, frameAgeMs: null, detections: [], tracks: 0,
       acceptedBatches: this.accepted, rejectedBatches: this.rejected
     };
-    const ageMs = now - this.latest.capturedAtMs;
-    if (ageMs < 0 || ageMs > this.maxBatchAgeMs) return {
-      status: 'stale', modelReady: true, frameAgeMs: ageMs,
+    const rawAgeMs = now - this.latest.capturedAtMs;
+    if (rawAgeMs < -MAX_FUTURE_SKEW_MS || rawAgeMs > this.maxBatchAgeMs) return {
+      status: 'stale', modelReady: true, frameAgeMs: rawAgeMs,
       detections: [], tracks: this.tracks.size,
       acceptedBatches: this.accepted, rejectedBatches: this.rejected
     };
+    // A small cross-process wall-clock skew is accepted at ingestion; clamp
+    // it to zero rather than making the just-accepted frame appear stale.
+    const ageMs = Math.max(0, rawAgeMs);
     return {
       status: 'observed', modelReady: true, frameAgeMs: ageMs,
       sequence: this.latest.sequence, width: this.latest.width, height: this.latest.height,
