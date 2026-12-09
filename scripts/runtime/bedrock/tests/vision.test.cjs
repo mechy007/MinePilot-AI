@@ -57,6 +57,12 @@ test('visual detection can corroborate a fresh server entity without inventing c
     serverEntities: [{ entityId: '43', identifier: 'minecraft:zombie', position: {x: 4,y:64,z:4}, distance: 5, ageMs: 20 }]
   });
   assert.equal(uncorrelated.snapshot.detections[0].serverCorroborated, false);
+  const typeOnly = new VisualPerception({ clock: () => now });
+  const typeMatch = typeOnly.ingest(frame(1, [detection('zombie', .96, .3, .1, .6, .9)]), {
+    yaw: 45, position: {x: 0,y:64,z:0},
+    serverEntities: [{ entityId: '44', entityType: 'minecraft:zombie', position: {x: 4,y:64,z:4}, distance: 5, ageMs: 20 }]
+  });
+  assert.equal(typeMatch.snapshot.detections[0].serverCorroborated, true);
 });
 
 test('fast visual decision only stops autonomous motion for fresh high-confidence close-looking threats', () => {
