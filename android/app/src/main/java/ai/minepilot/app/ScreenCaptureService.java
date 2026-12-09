@@ -1,62 +1,343 @@
 package ai.minepilot.app;
-import android.app.*;
-import android.content.*;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.ComponentName;
+import android.content.ContentResolver;
+import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.ServiceInfo;
-import android.graphics.*;
-import android.hardware.display.*;
-import android.media.*;
-import android.media.projection.*;
-import android.os.*;
+import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
+import android.os.Binder;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.view.WindowManager;
 import java.nio.ByteBuffer;
-/** In-memory throttled MediaProjection pipeline. No storage, network or AI API. */
-public final class ScreenCaptureService extends Service {
- public static final String ACTION_START="ai.minepilot.screen.START",ACTION_STOP="ai.minepilot.screen.STOP";
- static final String EXTRA_RESULT_CODE="projection_result_code",EXTRA_RESULT_DATA="projection_result_data";
- private static final String CHANNEL="minepilot_screen_capture";private static final int NOTIFICATION_ID=7402;private static final long FRAME_INTERVAL=500L;
- private final IBinder binder=new LocalBinder();private HandlerThread thread;private Handler worker;private MediaProjection projection;private VirtualDisplay display;private ImageReader reader;private Listener listener;
- private long lastFrameAt,frameCount;private int width,height;private float previousLuma=-1f;private boolean stopping;
- public interface Listener{void onFrame(Bitmap b,ScreenFrameAnalyzer.Result r);void onCaptureState(String s);}
- public final class LocalBinder extends Binder{public ScreenCaptureService getService(){return ScreenCaptureService.this;}}
- @Override public void onCreate(){super.onCreate();thread=new HandlerThread("minepilot-screen-frames");thread.start();worker=new Handler(thread.getLooper());createChannel();}
- @Override public IBinder onBind(Intent i){return binder;}
- public void setListener(Listener l){listener=l;if(l!=null)l.onCaptureState(projection==null?"Capture stopped. Grant Android screen-sharing permission to begin.":"Screen capture active · frames stay on device");}
- @Override public int onStartCommand(Intent i,int flags,int id){
-  if(i==null||ACTION_STOP.equals(i.getAction())){stopCapture();stopSelf();return START_NOT_STICKY;}
-  if(!ACTION_START.equals(i.getAction()))return START_NOT_STICKY;
-  Notification n=notification();if(Build.VERSION.SDK_INT>=29)startForeground(NOTIFICATION_ID,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);else startForeground(NOTIFICATION_ID,n);
-  int code=i.getIntExtra(EXTRA_RESULT_CODE,0);Intent data=i.getParcelableExtra(EXTRA_RESULT_DATA);
-  if(data==null||code==0){notifyState("Missing Android screen-capture consent.");stopSelf();return START_NOT_STICKY;}
-  try{MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);projection=m.getMediaProjection(code,data);if(projection==null)throw new IllegalStateException("MediaProjection unavailable");
-   projection.registerCallback(new MediaProjection.Callback(){@Override public void onStop(){worker.post(()->{stopCapture();notifyState("Android screen sharing ended.");stopSelf();});}},worker);
-   startDisplay();notifyState("Screen capture active · local-only · max 2 fps");
-  }catch(SecurityException|IllegalStateException e){notifyState("Screen capture failed safely: "+e.getClass().getSimpleName());stopCapture();stopSelf();}
-  return START_NOT_STICKY;
- }
- private void startDisplay(){
-  DisplayMetrics m=new DisplayMetrics();((WindowManager)getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(m);
-  float scale=Math.min(1f,960f/Math.max(m.widthPixels,m.heightPixels));width=Math.max(1,Math.round(m.widthPixels*scale));height=Math.max(1,Math.round(m.heightPixels*scale));
-  reader=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,2);reader.setOnImageAvailableListener(this::consume,worker);
-  display=projection.createVirtualDisplay("MinePilot-Minecraft-Screen",width,height,m.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader.getSurface(),null,worker);
-  if(display==null)throw new IllegalStateException("Virtual display unavailable");
- }
- private void consume(ImageReader src){
-  Image image=null;try{image=src.acquireLatestImage();if(image==null)return;long now=SystemClock.elapsedRealtime();if(now-lastFrameAt<FRAME_INTERVAL)return;
-   long elapsed=lastFrameAt==0?FRAME_INTERVAL:now-lastFrameAt;lastFrameAt=now;Image.Plane p=image.getPlanes()[0];ByteBuffer buf=p.getBuffer();int stride=p.getRowStride()/p.getPixelStride();
-   Bitmap padded=Bitmap.createBitmap(stride,height,Bitmap.Config.ARGB_8888);buf.rewind();padded.copyPixelsFromBuffer(buf);
-   Bitmap frame=stride==width?padded:Bitmap.createBitmap(padded,0,0,width,height);if(frame!=padded)padded.recycle();
-   ScreenFrameAnalyzer.Result r=ScreenFrameAnalyzer.analyze(frame,++frameCount,previousLuma,elapsed);previousLuma=r.rawMeanLuma;
-   Listener l=listener;if(l!=null)l.onFrame(frame,r);else frame.recycle();
-  }catch(RuntimeException e){notifyState("A screen frame was skipped safely.");}finally{if(image!=null)image.close();}
- }
- private void notifyState(String s){Listener l=listener;if(l!=null)l.onCaptureState(s);}
- private Notification notification(){
-  PendingIntent stop=PendingIntent.getService(this,7403,new Intent(this,ScreenCaptureService.class).setAction(ACTION_STOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-  Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,CHANNEL):new Notification.Builder(this);
-  return b.setSmallIcon(android.R.drawable.ic_menu_view).setContentTitle("MinePilot screen perception").setContentText("Local screen capture active").setOngoing(true).addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,android.R.drawable.ic_media_pause),"Stop",stop).build()).build();
- }
- private void createChannel(){if(Build.VERSION.SDK_INT>=26)getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"MinePilot screen capture",NotificationManager.IMPORTANCE_LOW));}
- private void stopCapture(){if(stopping)return;stopping=true;if(reader!=null){reader.setOnImageAvailableListener(null,null);reader.close();reader=null;}if(display!=null){display.release();display=null;}if(projection!=null){try{projection.stop();}catch(RuntimeException ignored){}projection=null;}previousLuma=-1f;lastFrameAt=0;if(Build.VERSION.SDK_INT>=24)stopForeground(STOP_FOREGROUND_REMOVE);else stopForeground(true);stopping=false;}
- @Override public void onDestroy(){stopCapture();if(thread!=null)thread.quitSafely();super.onDestroy();}
+
+/**
+ * User-consented, local-only screen capture. Pixels never leave this process;
+ * only bounded object-detection metadata may enter the existing private
+ * Bedrock friend-world session IPC.
+ */
+public final class ScreenCaptureService extends Service implements ScreenVisionProcessor.Listener {
+    public static final String ACTION_START = "ai.minepilot.screen.START";
+    public static final String ACTION_STOP = "ai.minepilot.screen.STOP";
+    static final String EXTRA_RESULT_CODE = "projection_result_code";
+    static final String EXTRA_RESULT_DATA = "projection_result_data";
+    private static final String CHANNEL = "minepilot_screen_capture";
+    private static final int NOTIFICATION_ID = 7402;
+    private static final long FRAME_INTERVAL_MS = 500L;
+    private static final int MAX_OBSERVATION_JSON = 20 * 1024;
+
+    private final IBinder binder = new LocalBinder();
+    private HandlerThread thread;
+    private Handler worker;
+    private MediaProjection projection;
+    private VirtualDisplay display;
+    private ImageReader reader;
+    private ScreenVisionProcessor visionProcessor;
+    private Listener listener;
+    private long lastFrameAt;
+    private long frameCount;
+    private int width;
+    private int height;
+    private int densityDpi;
+    private float previousLuma = -1f;
+    private boolean stopping;
+    private boolean sourceVisible = true;
+
+    public interface Listener {
+        void onFrame(Bitmap bitmap, ScreenFrameAnalyzer.Result result);
+        void onCaptureState(String state);
+    }
+
+    public final class LocalBinder extends Binder {
+        public ScreenCaptureService getService() { return ScreenCaptureService.this; }
+    }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        thread = new HandlerThread("minepilot-screen-frames");
+        thread.start();
+        worker = new Handler(thread.getLooper());
+        visionProcessor = new ScreenVisionProcessor(this, this);
+        createChannel();
+    }
+
+    @Override public IBinder onBind(Intent intent) { return binder; }
+
+    public void setListener(Listener value) {
+        listener = value;
+        if (value != null) value.onCaptureState(currentState());
+    }
+
+    public void reloadVisionModel() {
+        if (visionProcessor != null) visionProcessor.reloadModel();
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null || ACTION_STOP.equals(intent.getAction())) {
+            stopCapture();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!ACTION_START.equals(intent.getAction())) return START_NOT_STICKY;
+        if (projection != null || display != null) {
+            notifyState("Screen capture is already active. Stop it before starting a new consent session.");
+            return START_NOT_STICKY;
+        }
+        Notification notification = notification();
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+        int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
+        Intent resultData = getResultData(intent);
+        if (resultData == null || resultCode == 0) {
+            notifyState("Missing Android screen-capture consent.");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        try {
+            MediaProjectionManager manager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+            projection = manager.getMediaProjection(resultCode, resultData);
+            if (projection == null) throw new IllegalStateException("MediaProjection unavailable");
+            projection.registerCallback(new MediaProjection.Callback() {
+                @Override public void onStop() {
+                    worker.post(() -> {
+                        stopCapture();
+                        notifyState("Android screen sharing ended.");
+                        stopSelf();
+                    });
+                }
+
+                @Override public void onCapturedContentVisibilityChanged(boolean isVisible) {
+                    sourceVisible = isVisible;
+                    worker.post(() -> notifyState(isVisible
+                            ? "Minecraft capture source visible · " + visionStatus()
+                            : "Minecraft capture source not visible · waiting for it to return"));
+                }
+
+                @Override public void onCapturedContentResize(int capturedWidth, int capturedHeight) {
+                    worker.post(() -> resizeDisplay(capturedWidth, capturedHeight));
+                }
+            }, worker);
+            startDisplay();
+            notifyState("Screen capture active · local-only · max 2 fps · " + visionStatus());
+        } catch (SecurityException | IllegalStateException error) {
+            notifyState("Screen capture failed safely: " + error.getClass().getSimpleName());
+            stopCapture();
+            stopSelf();
+        }
+        return START_NOT_STICKY;
+    }
+
+    @SuppressWarnings("deprecation")
+    private Intent getResultData(Intent source) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return source.getParcelableExtra(EXTRA_RESULT_DATA, Intent.class);
+        }
+        return source.getParcelableExtra(EXTRA_RESULT_DATA);
+    }
+
+    private void startDisplay() {
+        DisplayMetrics metrics = new DisplayMetrics();
+        ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(metrics);
+        densityDpi = metrics.densityDpi;
+        configureDisplay(metrics.widthPixels, metrics.heightPixels);
+        reader = newReader(width, height);
+        display = projection.createVirtualDisplay(
+                "MinePilot-Minecraft-Screen", width, height, densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.getSurface(), null, worker);
+        if (display == null) throw new IllegalStateException("Virtual display unavailable");
+    }
+
+    private void configureDisplay(int sourceWidth, int sourceHeight) {
+        if (sourceWidth <= 0 || sourceHeight <= 0) return;
+        float scale = Math.min(1f, 960f / Math.max(sourceWidth, sourceHeight));
+        width = Math.max(1, Math.round(sourceWidth * scale));
+        height = Math.max(1, Math.round(sourceHeight * scale));
+    }
+
+    private ImageReader newReader(int w, int h) {
+        ImageReader next = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
+        next.setOnImageAvailableListener(this::consume, worker);
+        return next;
+    }
+
+    private void resizeDisplay(int sourceWidth, int sourceHeight) {
+        if (stopping || projection == null || display == null) return;
+        int oldWidth = width, oldHeight = height;
+        configureDisplay(sourceWidth, sourceHeight);
+        if (width == oldWidth && height == oldHeight) return;
+        ImageReader previous = reader;
+        ImageReader replacement = newReader(width, height);
+        try {
+            display.resize(width, height, densityDpi);
+            display.setSurface(replacement.getSurface());
+            reader = replacement;
+            if (previous != null) {
+                previous.setOnImageAvailableListener(null, null);
+                previous.close();
+            }
+            previousLuma = -1f;
+            notifyState("Capture surface resized · " + width + "×" + height + " · " + visionStatus());
+        } catch (RuntimeException error) {
+            replacement.setOnImageAvailableListener(null, null);
+            replacement.close();
+            notifyState("Capture resize failed safely.");
+        }
+    }
+
+    private void consume(ImageReader source) {
+        Image image = null;
+        Bitmap frame = null;
+        try {
+            image = source.acquireLatestImage();
+            if (image == null) return;
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastFrameAt < FRAME_INTERVAL_MS) return;
+            long elapsed = lastFrameAt == 0 ? FRAME_INTERVAL_MS : now - lastFrameAt;
+            lastFrameAt = now;
+            int frameWidth = image.getWidth();
+            int frameHeight = image.getHeight();
+            Image.Plane plane = image.getPlanes()[0];
+            ByteBuffer buffer = plane.getBuffer();
+            int rowPixels = plane.getRowStride() / plane.getPixelStride();
+            Bitmap padded = Bitmap.createBitmap(rowPixels, frameHeight, Bitmap.Config.ARGB_8888);
+            buffer.rewind();
+            padded.copyPixelsFromBuffer(buffer);
+            frame = rowPixels == frameWidth ? padded : Bitmap.createBitmap(padded, 0, 0, frameWidth, frameHeight);
+            if (frame != padded) padded.recycle();
+            ScreenFrameAnalyzer.Result metrics = ScreenFrameAnalyzer.analyze(
+                    frame, ++frameCount, previousLuma, elapsed);
+            previousLuma = metrics.rawMeanLuma;
+
+            // The detector takes its own bounded bitmap copy. The frame itself is
+            // never written to disk, passed to Node, or uploaded.
+            if (visionProcessor != null) {
+                visionProcessor.submitFrame(frame, System.currentTimeMillis());
+            }
+            Listener current = listener;
+            if (current != null) {
+                current.onFrame(frame, metrics);
+                frame = null; // listener owns this bitmap
+            }
+        } catch (RuntimeException error) {
+            notifyState("A screen frame was skipped safely.");
+        } finally {
+            if (frame != null && !frame.isRecycled()) frame.recycle();
+            if (image != null) image.close();
+        }
+    }
+
+    @Override public void onVisionBatch(String json) {
+        if (json == null || json.length() > MAX_OBSERVATION_JSON) return;
+        try {
+            ContentResolver resolver = getContentResolver();
+            Uri uri = Uri.parse("content://" + getPackageName() + ".world-session");
+            Bundle status = resolver.call(uri, "status", null, null);
+            String sessionId = status == null ? "" : status.getString("session_id", "");
+            if (sessionId.isEmpty() || !"spawned".equals(status.getString("phase"))) return;
+            Bundle extras = new Bundle();
+            extras.putString("observation_json", json);
+            Bundle accepted = resolver.call(uri, "vision", sessionId, extras);
+            if (accepted == null || !accepted.getBoolean("accepted", false)) {
+                notifyState("Visual detections ready · Bedrock session IPC unavailable");
+            }
+        } catch (RuntimeException ignored) {
+            // The visual pipeline must never interrupt the authenticated Bedrock session.
+        }
+    }
+
+    @Override public void onVisionState(String state) {
+        notifyState("Screen capture · " + state);
+    }
+
+    private String visionStatus() {
+        return visionProcessor == null ? "vision unavailable" : visionProcessor.status();
+    }
+
+    private String currentState() {
+        return projection == null ? "Capture stopped. " + visionStatus()
+                : "Screen capture active · " + visionStatus();
+    }
+
+    private void notifyState(String message) {
+        Listener current = listener;
+        if (current != null) current.onCaptureState(message);
+    }
+
+    private Notification notification() {
+        PendingIntent stop = PendingIntent.getService(
+                this, 7403,
+                new Intent(this, ScreenCaptureService.class).setAction(ACTION_STOP),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+        return builder.setSmallIcon(android.R.drawable.ic_menu_view)
+                .setContentTitle("MinePilot screen perception")
+                .setContentText("Local screen capture and vision")
+                .setOngoing(true)
+                .addAction(new Notification.Action.Builder(
+                        android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_pause),
+                        "Stop", stop).build())
+                .build();
+    }
+
+    private void createChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            getSystemService(NotificationManager.class).createNotificationChannel(
+                    new NotificationChannel(CHANNEL, "MinePilot screen capture", NotificationManager.IMPORTANCE_LOW));
+        }
+    }
+
+    private void stopCapture() {
+        if (stopping) return;
+        stopping = true;
+        if (reader != null) {
+            reader.setOnImageAvailableListener(null, null);
+            reader.close();
+            reader = null;
+        }
+        if (display != null) {
+            display.release();
+            display = null;
+        }
+        if (projection != null) {
+            try { projection.stop(); } catch (RuntimeException ignored) {}
+            projection = null;
+        }
+        previousLuma = -1f;
+        lastFrameAt = 0;
+        sourceVisible = true;
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE);
+        else stopForeground(true);
+        stopping = false;
+    }
+
+    @Override public void onDestroy() {
+        stopCapture();
+        if (visionProcessor != null) visionProcessor.close();
+        if (thread != null) thread.quitSafely();
+        super.onDestroy();
+    }
 }
