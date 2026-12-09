@@ -49,18 +49,18 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
     private final IBinder binder = new LocalBinder();
     private HandlerThread thread;
     private Handler worker;
-    private MediaProjection projection;
+    private volatile MediaProjection projection;
     private VirtualDisplay display;
     private ImageReader reader;
     private ScreenVisionProcessor visionProcessor;
-    private Listener listener;
+    private volatile Listener listener;
     private long lastFrameAt;
     private long frameCount;
     private int width;
     private int height;
     private int densityDpi;
     private float previousLuma = -1f;
-    private boolean stopping;
+    private volatile boolean stopping;
     private boolean sourceVisible = true;
     private volatile boolean capturePaused;
     private volatile int thermalStatus = -1;
@@ -260,7 +260,7 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
     }
 
     @Override public void onVisionBatch(String json) {
-        if (json == null || json.length() > MAX_OBSERVATION_JSON) return;
+        if (stopping || projection == null || json == null || json.length() > MAX_OBSERVATION_JSON) return;
         Listener current = listener;
         if (current != null) current.onDetections(json);
         try {
