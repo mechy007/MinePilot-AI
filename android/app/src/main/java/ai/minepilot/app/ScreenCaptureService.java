@@ -66,6 +66,7 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
     public interface Listener {
         void onFrame(Bitmap bitmap, ScreenFrameAnalyzer.Result result);
         void onCaptureState(String state);
+        void onDetections(String json);
     }
 
     public final class LocalBinder extends Binder {
@@ -255,6 +256,8 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
 
     @Override public void onVisionBatch(String json) {
         if (json == null || json.length() > MAX_OBSERVATION_JSON) return;
+        Listener current = listener;
+        if (current != null) current.onDetections(json);
         try {
             ContentResolver resolver = getContentResolver();
             Uri uri = Uri.parse("content://" + getPackageName() + ".world-session");
