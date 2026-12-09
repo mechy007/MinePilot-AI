@@ -3561,7 +3561,7 @@ class BedrockGameplayBridge {
       this.lastVisualDecision = result.decision ?? { action: 'none', reason: 'decision_unavailable' };
       if (this.lastVisualDecision.action === 'stop_autonomous_motion') {
         const movement = this.movement?.snapshot?.() ?? {};
-        if (movement.manualOverrideActive !== true) {
+        if (movement.manualOverrideActive !== true && this.manualInputState?.active !== true) {
           try { this.autonomy?.stop?.('visual_close_hostile_safety_hold'); } catch {}
           try { this.gameplayAgent?.pauseForIntelligence?.('visual_close_hostile_safety_hold'); } catch {}
           try { this.movement?.stop?.('visual_close_hostile_safety_hold', { silent: true }); } catch {}
