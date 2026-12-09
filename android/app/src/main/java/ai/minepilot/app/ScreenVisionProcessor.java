@@ -72,38 +72,46 @@ final class ScreenVisionProcessor implements AutoCloseable {
     }
 
     void reloadModel() {
-        handler.post(() -> {
-            closeDetector();
-            File model = modelFile();
-            if (!model.isFile() || model.length() < 1024 || model.length() > MAX_MODEL_BYTES) {
-                state = "No compatible local Minecraft model · import a .tflite model";
-                notifyState();
-                return;
-            }
-            try (FileInputStream input = new FileInputStream(model);
-                 FileChannel channel = input.getChannel()) {
-                MappedByteBuffer mapped = channel.map(FileChannel.MapMode.READ_ONLY, 0, channel.size());
-                BaseOptions base = BaseOptions.builder()
-                        .setModelAssetBuffer(mapped)
-                        .setDelegate(Delegate.CPU)
-                        .build();
-                ObjectDetector.ObjectDetectorOptions options =
-                        ObjectDetector.ObjectDetectorOptions.builder()
-                                .setBaseOptions(base)
-                                .setRunningMode(RunningMode.LIVE_STREAM)
-                                .setScoreThreshold(SCORE_THRESHOLD)
-                                .setMaxResults(MAX_RESULTS)
-                                .setResultListener(this::onResult)
-                                .setErrorListener(this::onError)
-                                .build();
-                detector = ObjectDetector.createFromOptions(context, options);
-                state = "Local Minecraft detector ready · CPU delegate";
-            } catch (Exception error) {
-                closeDetector();
-                state = "Local model rejected · incompatible metadata or tensors";
-            }
+        handler.post(this::reloadModelWhenIdle);
+    }
+
+    private void reloadModelWhenIdle() {
+        if (closed) return;
+        // Do not close a MediaPipe task while it still owns an asynchronous frame.
+        if (inFlight.get()) {
+            handler.postDelayed(this::reloadModelWhenIdle, 50L);
+            return;
+        }
+        closeDetector();
+        File model = modelFile();
+        if (!model.isFile() || model.length() < 1024 || model.length() > MAX_MODEL_BYTES) {
+            state = "No compatible local Minecraft model · import a .tflite model";
             notifyState();
-        });
+            return;
+        }
+        try (FileInputStream input = new FileInputStream(model);
+             FileChannel channel = input.getChannel()) {
+            MappedByteBuffer mapped = channel.map(FileChannel.MapMode.READ_ONLY, 0, channel.size());
+            BaseOptions base = BaseOptions.builder()
+                    .setModelAssetBuffer(mapped)
+                    .setDelegate(Delegate.CPU)
+                    .build();
+            ObjectDetector.ObjectDetectorOptions detectorOptions =
+                    ObjectDetector.ObjectDetectorOptions.builder()
+                            .setBaseOptions(base)
+                            .setRunningMode(RunningMode.LIVE_STREAM)
+                            .setScoreThreshold(SCORE_THRESHOLD)
+                            .setMaxResults(MAX_RESULTS)
+                            .setResultListener(this::onResult)
+                            .setErrorListener(this::onError)
+                            .build();
+            detector = ObjectDetector.createFromOptions(context, detectorOptions);
+            state = "Local Minecraft detector ready · CPU delegate";
+        } catch (Exception error) {
+            closeDetector();
+            state = "Local model rejected · incompatible metadata or tensors";
+        }
+        notifyState();
     }
 
     void submitFrame(Bitmap frame, long capturedAtMs) {
