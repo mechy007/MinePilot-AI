@@ -34,6 +34,7 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
     private ScreenCaptureService service;
     private boolean bound;
     private boolean waiting;
+    private boolean backgroundingToGame;
 
     private final android.content.ServiceConnection connection = new android.content.ServiceConnection() {
         @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder binder) {
@@ -97,6 +98,7 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
         Button returnToGame = new Button(this);
         returnToGame.setText("Return to Minecraft");
         returnToGame.setOnClickListener(v -> {
+            backgroundingToGame = true;
             if (service != null) service.setCapturePaused(false);
             moveTaskToBack(true);
         });
@@ -193,6 +195,7 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
             return;
         }
         if (service != null) service.setCapturePaused(true);
+        backgroundingToGame = true;
         Intent start = new Intent(this, ScreenCaptureService.class)
                 .setAction(ScreenCaptureService.ACTION_START)
                 .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result)
@@ -218,11 +221,14 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
 
     @Override protected void onResume() {
         super.onResume();
+        backgroundingToGame = false;
         if (service != null) service.setCapturePaused(true);
     }
 
     @Override protected void onStop() {
-        if (service != null) service.setCapturePaused(false);
+        // Resume capture only when the user explicitly returns to Minecraft.
+        // Opening a document picker, permission UI or unrelated app stays paused.
+        if (backgroundingToGame && service != null) service.setCapturePaused(false);
         super.onStop();
     }
 
