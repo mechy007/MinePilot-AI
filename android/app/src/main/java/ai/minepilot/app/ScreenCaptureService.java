@@ -61,6 +61,7 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
     private float previousLuma = -1f;
     private boolean stopping;
     private boolean sourceVisible = true;
+    private volatile boolean capturePaused;
 
     public interface Listener {
         void onFrame(Bitmap bitmap, ScreenFrameAnalyzer.Result result);
@@ -90,6 +91,8 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
     public void reloadVisionModel() {
         if (visionProcessor != null) visionProcessor.reloadModel();
     }
+
+    public void setCapturePaused(boolean paused) { capturePaused = paused; }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || ACTION_STOP.equals(intent.getAction())) {
@@ -213,6 +216,7 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
         try {
             image = source.acquireLatestImage();
             if (image == null) return;
+            if (capturePaused) return;
             long now = SystemClock.elapsedRealtime();
             if (now - lastFrameAt < FRAME_INTERVAL_MS) return;
             long elapsed = lastFrameAt == 0 ? FRAME_INTERVAL_MS : now - lastFrameAt;
