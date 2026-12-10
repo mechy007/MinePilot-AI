@@ -5,7 +5,6 @@ import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.HandlerThread;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,8 +34,8 @@ final class ExperienceFrameArchive implements AutoCloseable {
     private volatile boolean enabled;
     private volatile boolean closed;
     private long lastSampleAt;
-    private long totalBytes;
-    private int sampleCount;
+    private volatile long totalBytes;
+    private volatile int sampleCount;
 
     ExperienceFrameArchive(Context context) {
         root = context.getApplicationContext().getFilesDir().toPath()
@@ -102,7 +101,6 @@ final class ExperienceFrameArchive implements AutoCloseable {
     }
 
     private void writeSample(Bitmap bitmap, long capturedAtMs, long sequence) {
-        FileOutputStreamHolder output = null;
         try {
             if (closed || !enabled || sampleCount >= MAX_SAMPLES || totalBytes >= MAX_BYTES) return;
             Files.createDirectories(samples);
@@ -159,7 +157,4 @@ final class ExperienceFrameArchive implements AutoCloseable {
         closed = true;
         handler.post(() -> thread.quitSafely());
     }
-
-    /** Keeps the class free of a persistent OutputStream/descriptor. */
-    private static final class FileOutputStreamHolder {}
 }
