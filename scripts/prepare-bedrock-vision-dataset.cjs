@@ -193,7 +193,8 @@ function prepareDataset(rootArg, annotationArg, outputArg) {
     if (!Array.isArray(row.objects) || row.objects.length > MAX_OBJECTS) throw new Error('Maximum 100 objects per image.');
     const objects = row.objects.map(validateObject);
     objects.forEach(item => labels.add(item.label));
-    prepared.push({ sample, groupId: row.groupId, split: splitForGroup(row.groupId), objects });
+    prepared.push({ sample, groupId: row.groupId, split: splitForGroup(row.groupId),
+      backgroundReviewed: row.backgroundReviewed === true, objects });
   }
   if (!prepared.length || !labels.size) throw new Error('No reviewed objects available for training.');
   const classes = [...labels].sort();
