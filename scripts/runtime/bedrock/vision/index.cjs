@@ -20,6 +20,10 @@ function createVisualIntelligence(options = {}) {
       lastDecisionAt = now;
       return { status: 'accepted', snapshot: result.snapshot, decision: { ...lastDecision } };
     },
+    ingestSegmentation(batch) {
+      if (closed) return { status: 'rejected', reason: 'vision_session_closed' };
+      return perception.ingestSegmentation(batch);
+    },
     snapshot() {
       return {
         ...perception.snapshot(),
