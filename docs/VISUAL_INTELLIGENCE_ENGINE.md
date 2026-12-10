@@ -15,7 +15,7 @@ The visual channel is a local perception input for the existing Android Bedrock 
 7. Fresh server entities are correlated by entity class and, when available, camera bearing. A visual observation never invents an authoritative world coordinate.
 8. The segmentation grid is environmental context only. It is not currently allowed to initiate movement, retreat, combat, placement, mining or collection.
 9. Fast visual safety policy uses only its existing validated detection path. It may request stopping autonomous movement for a fresh, high-confidence hostile observation; it cannot choose an unverified movement direction or claim success.
-10. Nemotron receives only a bounded structured summary through the existing rate-limited strategic planner. Raw screenshots and pixels are never sent.
+10. Nemotron receives only a bounded structured summary through the existing rate-limited strategic planner. Raw screenshots and pixels are never sent. They are not stored unless the separate explicit visual-dataset opt-in is enabled.
 
 ## Object-detection model contract
 
@@ -58,12 +58,12 @@ The immediate safety path is synchronous and transport-independent. It evaluates
 - At most 32 object detections per frame and 96 short-lived tracks are retained.
 - Detection batches older than two seconds are rejected; segmentation batches older than 4.5 seconds are rejected.
 - Segmentation input is sampled every five capture frames and compressed to 576 category indices.
-- No screenshot or video bytes enter the Node process; only bounded JSON metadata does.
+- No screenshot or video bytes enter the Node process; only bounded JSON metadata does. The separate optional archive retains sparse JPEGs locally on Android and never routes them through Node.
 - Capture, model load and inference errors are isolated from the Bedrock control loop.
 
 ## Experience recording
 
-The Bedrock runtime can persist allow-listed visual detections, segmentation grids, Bedrock world observations, action commands/outcomes and system events to the app-private experience directory. Pixels are not stored by default. See [Experience Intelligence](EXPERIENCE_INTELLIGENCE.md) and [Bedrock Dataset Pipeline](MINECRAFT_BEDROCK_DATASET_PIPELINE.md).
+The Bedrock runtime can persist allow-listed visual detections, segmentation grids, Bedrock world observations, action commands/outcomes and system events to the app-private experience directory. Pixels are not stored by default. The opt-in visual sample archive lives under `visual-dataset/` and exports with the ZIP. See [Experience Intelligence](EXPERIENCE_INTELLIGENCE.md) and [Bedrock Dataset Pipeline](MINECRAFT_BEDROCK_DATASET_PIPELINE.md).
 
 ## Known limitations
 
