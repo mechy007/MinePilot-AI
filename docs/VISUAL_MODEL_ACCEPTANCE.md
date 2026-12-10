@@ -1,42 +1,50 @@
 # Minecraft Bedrock visual-model acceptance
 
-MinePilot does not ship a generic COCO detector or an unreviewed third-party checkpoint. The detector is intentionally inactive until a user imports a Minecraft-specific, appropriately licensed LiteRT/TFLite Object Detector model.
+MinePilot does not ship generic COCO or unreviewed third-party checkpoints. Models remain inactive until users import Minecraft-specific, appropriately licensed LiteRT/TFLite artifacts.
 
-## Import contract
+## Object detector contract
 
-The Android app accepts a user-selected local `.tflite` file up to 32 MiB and stores it in app-private storage at `files/vision-models/minecraft-object-detector.tflite`. MediaPipe Object Detector must initialise the model in LIVE_STREAM mode. Import success means only that the task can initialise; it is not evidence that the model is Minecraft-trained or accurate.
+Stored at \`files/vision-models/minecraft-object-detector.tflite\`, up to 32 MiB. MediaPipe Object Detector must initialise the model in LIVE_STREAM mode. Import success only means the task can initialise; it is not evidence of Minecraft accuracy.
 
-Required model properties:
+Required:
 - LiteRT/TFLite model accepted by MediaPipe Tasks Vision Object Detector.
-- Model metadata and label map included in the model.
-- Image input tensor and object-detection output tensors compatible with MediaPipe's Object Detector task.
-- Labels use stable Minecraft identifiers (for example `creeper`, `zombie`, `skeleton`, `oak_log`, `diamond_ore`, `water`, `lava`).
-- Training and held-out validation include Minecraft Bedrock mobile screenshots, with the supported texture packs, UI scale, render settings, day/night, weather, biomes, camera pitch and viewing distances documented.
-- Training data, pretrained weights, export code and redistribution rights are documented. Do not bundle models derived from non-commercial-only or incompatible training code without a written licensing review.
+- Model metadata and label map included.
+- Tensor contract compatible with MediaPipe Object Detector.
+- Stable Minecraft identifiers, including hostile mobs and useful blocks/items.
+- Bedrock mobile screenshots represented in train and held-out evaluation.
+- Licence, source, model SHA-256, training data and export pipeline documented.
 
-## Suggested dataset annotation groups
+## Semantic segmentation contract
 
-1. Hostile mobs: creeper, zombie variants, skeleton variants, spider variants, witch, pillager, enderman, phantom, slime/magma cube, blaze, ghast, guardian, warden and other supported entities.
-2. Passive / neutral mobs: animals, villagers, iron golem, piglin, bees and aquatic mobs.
-3. Resources: logs, ores, crops, dropped items and containers.
-4. Terrain / hazards: water, lava, fire, cliffs, holes, cactus, magma, powder snow, fire and dangerous edges.
-5. Structures / interactables: crafting table, furnace, chest, door, bed, ladder, workstation and portals.
+Stored at \`files/vision-models/minecraft-scene-segmentation.tflite\`, up to 32 MiB. MediaPipe Image Segmenter must initialise in LIVE_STREAM mode and expose 2–32 unique category labels in model metadata. Runtime category indices are converted to a 32×18 grid. A successful import does not establish class accuracy.
+
+Suggested categories: air/sky, walkable_ground, solid_wall, water, lava, fire, foliage, wood, ore and unknown. Class priority, transparent-block handling, occlusion and ambiguous-pixel policy must be documented.
+
+## Dataset annotation groups
+
+1. Hostile mobs and variants.
+2. Passive and neutral mobs.
+3. Resources, dropped items, crops and containers.
+4. Terrain/hazards: water, lava, fire, cliffs, holes, cactus, magma and powder snow.
+5. Structures/interactables: crafting table, furnace, chest, door, bed, ladder, workstation and portal.
 6. Navigable surfaces: walkable ground, walls, gaps, openings and step-up surfaces.
 
-Prefer separate, well-evaluated models or heads when one object detector cannot maintain accuracy across such different visual scales. Keep a small mobile model as the fast path; expensive scene segmentation/depth models are optional and must not block gameplay.
+See [Bedrock Dataset Pipeline](MINECRAFT_BEDROCK_DATASET_PIPELINE.md) for data partitioning, provenance and labelling requirements.
 
-## Evaluation gates before enabling gameplay use
+## Evaluation gates before gameplay use
 
-- Dataset licence and checkpoint provenance reviewed.
-- Train/validation/test splits separated by world/seed and screenshot session to prevent leakage.
-- Precision, recall, per-class AP and confusion matrix reported, with special focus on dangerous false negatives and false positives.
-- Performance tested on unseen Bedrock mobile screenshots, not only synthetic Java screenshots.
-- Model runs on the target ARM64 phone using the same MediaPipe dependency shipped in the APK.
-- Inference latency, p50/p95, peak memory, thermal behaviour and battery cost measured over a sustained session.
-- Visual-to-Bedrock entity matching evaluated separately from raw detector accuracy.
-- No visual-only observation can invent world coordinates, authorise combat, place/break blocks, claim inventory changes or mark a gameplay task successful.
-- Model version, SHA-256, licence summary, class labels, training dataset version and evaluation results included with release metadata.
+- Dataset, code, model and checkpoint licences reviewed independently.
+- Train/validation/test partitions separated by world/seed/session to avoid near-duplicate leakage.
+- Object detection: per-class precision, recall, AP/mAP and confusion matrix.
+- Segmentation: per-class IoU, mean IoU, boundary quality and hazard false-negative rate.
+- Special scrutiny of lava/fire/water edges, dark caves, foliage and low-contrast hostile mobs.
+- Model tested on unseen Bedrock mobile screenshots, not only synthetic Java scenes.
+- Inference benchmarked on the target ARM64 device using the exact packaged runtime.
+- p50/p95 latency, peak memory, model load time, dropped frames, thermal behaviour and battery cost measured over sustained sessions.
+- Visual-to-Bedrock correlation evaluated separately from raw model quality.
+- Visual observations never invent world coordinates, authorise combat or block actions, or mark gameplay successful.
+- Model version, SHA-256, licence, class labels, training dataset version and metrics included in release metadata.
 
-## Runtime behaviour without a model
+## Runtime without a model
 
-Without a compatible local model, screen preview and the Bedrock packet perception system still work. The UI reports that semantic vision is not installed. There is no silent generic model, local LLM, hosted vision service or alternate AI-provider fallback.
+Without compatible local models, the screen preview and Bedrock packet perception system continue to work. The UI reports missing semantic models. There is no silent generic model, cloud vision service, local LLM or alternate AI-provider fallback.
