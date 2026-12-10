@@ -80,7 +80,7 @@ function prepareDataset(rootArg, annotationArg, outputArg) {
         !Number.isInteger(sample.width) || sample.width < 1 ||
         !Number.isInteger(sample.height) || sample.height < 1 ||
         !/^[a-f0-9]{64}$/.test(sample.sha256 || '') ||
-        !Number.isFinite(sample.capturedAtMs) || !/\\.(?:jpg|jpeg)$/i.test(sample.path)) continue;
+        !Number.isFinite(sample.capturedAtMs) || !/\.(?:jpg|jpeg)$/i.test(sample.path)) continue;
     if (byPath.has(sample.path)) throw new Error('Duplicate sample metadata path.');
     const file = safeFile(root, sample.path);
     if (digest(file) !== sample.sha256) throw new Error('Sample checksum mismatch: ' + sample.path);
