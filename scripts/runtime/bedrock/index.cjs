@@ -51,6 +51,7 @@ function createRuntimeExtensions(options={}) {
  const plugins=new ReadOnlyPluginRegistry(options.pluginLimits);
  let lastCapabilityAssessment=null,lastStuckAssessment=null,lastCorrectionCount=0;
  let lastWorldAwareness=null,lastWorldAwarenessAt=0;
+ const pendingOperationByRequestId=new Map();
  function observeBridge(bridge) {
   if(closed||!bridge)return null;
   actionRecovery.expire();
@@ -108,8 +109,14 @@ function createRuntimeExtensions(options={}) {
    typeof command.args?.skillId==='string'?command.args.skillId:'default';
   const action=command.action==='odyssey_execute'?command.action+':'+operation:command.action;
   const timeoutMs=command.action==='odyssey_execute'?120000:command.action==='manual_move'?15000:12000;
-  return actionRecovery.begin({requestId:command.requestId,action,timeoutMs,
+  const tracked=actionRecovery.begin({requestId:command.requestId,action,timeoutMs,
    preconditionFingerprint:fingerprint});
+  if(tracked){
+   pendingOperationByRequestId.set(command.requestId,action);
+   while(pendingOperationByRequestId.size>128)
+    pendingOperationByRequestId.delete(pendingOperationByRequestId.keys().next().value);
+  }
+  return tracked;
  }
  function recordActionDispatch(command,result) {
   const id=command?.requestId;
@@ -128,17 +135,20 @@ function createRuntimeExtensions(options={}) {
    actionRecovery.acknowledge(detail.requestId,true,ackAt);
    const verified=actionRecovery.verify(detail.requestId,{serverObserved:true,postconditionVerified:true,
     observedAt:Number.isFinite(detail.postconditionVerifiedAt)?detail.postconditionVerifiedAt:ackAt});
-   recordExperience('action_result',{requestId:detail.requestId,operation:detail.operation??detail.skillId??detail.primitive??'unknown',
+   recordExperience('action_result',{requestId:detail.requestId,operation:detail.operation??detail.skillId??detail.primitive??pendingOperationByRequestId.get(detail.requestId)??'unknown',
     skillId:detail.skillId,status:'ok',outcome:'verified_success',serverAcknowledged:true,postconditionVerified:true,
     serverObservedSuccess:true,serverAckAt:ackAt,postconditionVerifiedAt:Number.isFinite(detail.postconditionVerifiedAt)?detail.postconditionVerifiedAt:ackAt,
     completedAt:Number.isFinite(detail.completedAt)?detail.completedAt:ackAt,durationMs:Number.isFinite(detail.durationMs)?detail.durationMs:undefined,
     reason:'server_postcondition_verified'},{priority:'critical'});
+   pendingOperationByRequestId.delete(detail.requestId);
    return verified;
   }
   const failed=actionRecovery.fail(detail.requestId,{reason:detail.reason??'server_postcondition_not_verified',
    delivery:detail.notDispatched===true?'not_sent':'unknown'});
+  const operation=pendingOperationByRequestId.get(detail.requestId);
+  pendingOperationByRequestId.delete(detail.requestId);
   recordExperience('action_result',{requestId:detail.requestId,operation:detail.operation??detail.skillId??detail.primitive??'unknown',
-   skillId:detail.skillId,status:['blocked','rejected','failed','timeout','expired'].includes(detail.status)?detail.status:'failed',
+   skillId:detail.skillId,status:['blocked','rejected','failed','timeout','expired'].includes(detail.status)?detail.status:'unverified',
    outcome:'not_verified',serverAcknowledged:detail.serverAcknowledged===true,postconditionVerified:detail.postconditionVerified===true,
    serverObservedSuccess:false,delivery:detail.notDispatched===true?'not_sent':'unknown',reason:detail.reason??'server_postcondition_not_verified',
    completedAt:Number.isFinite(detail.completedAt)?detail.completedAt:clock(),durationMs:Number.isFinite(detail.durationMs)?detail.durationMs:undefined},
