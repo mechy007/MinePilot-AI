@@ -71,3 +71,42 @@ Record the source URL, author, version, licence, model/checkpoint hash, training
 ## Privacy and consent
 
 Do not retain screenshots by default. The implemented opt-in frame sampler warns that Minecraft UI may show player names, chat or coordinates, uses a 300-sample/96 MiB cap, saves locally and includes images only in a user-triggered ZIP export. A dataset deletion control and image redaction pipeline remain future work; users can clear the app's private dataset through Android app storage controls. A structured experience log is not a substitute for a labelled visual dataset.
+
+## Human annotation and training-format preparation
+
+The app's visual sample recorder creates JPEGs and `visual-dataset/samples.jsonl`. The JPEGs are unlabelled. After downloading and extracting an experience ZIP, create `visual-dataset/annotations.jsonl` with one human-reviewed row per annotated image.
+
+Example:
+
+```json
+{
+  "schema": "minepilot.annotation.v1",
+  "samplePath": "visual-dataset/samples/frame-000001-123.jpg",
+  "reviewed": true,
+  "annotator": "human",
+  "groupId": "world-seed-or-session-group",
+  "objects": [
+    {
+      "class": "zombie",
+      "bbox": [0.10, 0.20, 0.45, 0.90],
+      "polygon": [0.10, 0.20, 0.45, 0.20, 0.45, 0.90, 0.10, 0.90]
+    }
+  ]
+}
+```
+
+Bounding boxes use normalized `[xMin,yMin,xMax,yMax]` coordinates. Optional polygon points are a flat sequence of normalized `[x,y]` pairs. The `groupId` must be the same for samples from the same world/seed or recording group so related frames stay in the same split and cannot leak across train/validation/test.
+
+Run the local preparation tool:
+
+```sh
+npm run vision:prepare-dataset -- /path/to/extracted-experience
+```
+
+Or provide explicit annotation and output paths:
+
+```sh
+npm run vision:prepare-dataset -- /path/to/extracted-experience /path/to/annotations.jsonl /path/to/output
+```
+
+The tool verifies source-image SHA-256 values and paths, accepts only `reviewed: true` and `annotator: "human"`, and writes COCO JSON (including polygon masks where supplied), YOLO bounding-box labels, `dataset.yaml`, class names and a dataset manifest. Group hashing assigns 80/10/10 train/validation/test partitions. Small collections can have empty splits; gather independent worlds/sessions before training. The tool prepares data only; it does not train or deploy models.
