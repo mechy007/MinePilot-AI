@@ -195,6 +195,7 @@ class BedrockGameplayBridge {
     this.pendingCraft = null;
     this.lastCraft = null;
     this.pendingResourceGather = null;
+    this.pendingResourceGatherIntent = null;
     this.lastResourceGather = null;
     this.selectedHotbarSlot = null;
     this.lastEquipmentAt = null;
@@ -1068,7 +1069,40 @@ class BedrockGameplayBridge {
       this.lastHotbarSelection = { ...pending, status: 'verified',
         verifiedAt: this.clock(), reason: 'server_mob_equipment_confirmed' };
       this.pendingHotbarSelection = null;
+      this.resumePendingResourceGatherIntent();
     }
+  }
+  resumePendingResourceGatherIntent() {
+    const intent = this.pendingResourceGatherIntent;
+    if (!intent) return false;
+    const age = this.clock() - intent.requestedAt;
+    if (!Number.isFinite(age) || age < 0 || age > 5000 ||
+        this.closed || !this.spawned || this.dimension !== intent.dimension ||
+        !this.position || !this.positionUsable() ||
+        this.lastHotbarSelection?.status !== 'verified' ||
+        this.lastHotbarSelection.slot !== intent.slot ||
+        this.lastHotbarSelection.itemName !== intent.itemName ||
+        Number(this.lastHotbarSelection.networkId) !== Number(intent.networkId)) {
+      this.pendingResourceGatherIntent = null;
+      this.lastResourceGather = { status: 'stopped', reason: 'pickaxe_or_world_confirmation_not_valid',
+        resource: intent.resource, position: { ...intent.position }, completedAt: this.clock() };
+      return false;
+    }
+    this.pendingResourceGatherIntent = null;
+    const result = this.startResourceGather(intent.skillId, intent.position, true, {
+      targetSource: intent.targetSource, resumedAfterToolSelection: true
+    });
+    if (result?.status === 'accepted') {
+      if (this.pendingResourceGather) this.pendingResourceGather.resumedAfterToolSelection = true;
+      if (this.lastResourceGather) this.lastResourceGather = {
+        ...this.lastResourceGather, resumedAfterToolSelection: true
+      };
+      return true;
+    }
+    this.lastResourceGather = { status: result?.status ?? 'rejected',
+      reason: result?.reason ?? 'resource_gather_resume_failed', resource: intent.resource,
+      position: { ...intent.position }, completedAt: this.clock() };
+    return false;
   }
   hotbarSelectionSnapshot() {
     const pending = this.pendingHotbarSelection;
@@ -2956,7 +2990,7 @@ class BedrockGameplayBridge {
     return [blockName];
   }
 
-  startResourceGather(skillId, position, confirmed) {
+  startResourceGather(skillId, position, confirmed, options = {}) {
     const resource = skillId === 'wood_gathering' ? 'wood' :
       skillId === 'stone_gathering' ? 'stone' : null;
     if (!resource) return { status: 'rejected', reason: 'unknown_resource_gathering_skill' };
@@ -2968,8 +3002,16 @@ class BedrockGameplayBridge {
       return { status: 'rejected', reason: 'resource_gathering_busy' };
     if (this.autonomy?.snapshot?.()?.active || this.gameplayAgent?.snapshot?.()?.active)
       return { status: 'rejected', reason: 'autonomous_movement_busy' };
+    let targetSource = options.targetSource === 'fresh_nearby_decoded_terrain'
+      ? 'fresh_nearby_decoded_terrain' : 'explicit_position';
+    if (!position) {
+      position = this.findNearbyResourceTarget(resource);
+      if (!position) return { status: 'rejected', reason: 'no_fresh_nearby_resource_block_observed' };
+      targetSource = 'fresh_nearby_decoded_terrain';
+    }
     if (!position || !['x','y','z'].every(key => Number.isInteger(position[key])))
       return { status: 'rejected', reason: 'integer_block_position_required' };
+    position = { x: position.x, y: position.y, z: position.z };
     const blockName = this.terrain?.blockName?.(this.dimension, position.x, position.y, position.z);
     const candidates = this.resourceDropCandidates(resource, blockName);
     if (!candidates) return { status: 'rejected', reason: 'selected_block_is_not_a_supported_resource_target',
@@ -2994,16 +3036,30 @@ class BedrockGameplayBridge {
       this.selectedHotbarSlot === this.lastHotbarSelection.slot;
     if (resource === 'stone' && !heldPickaxeVerified) {
       const selection = this.selectHotbarTool('equipPickaxe');
+      if (selection.status === 'accepted' && this.pendingHotbarSelection) {
+        this.pendingResourceGatherIntent = {
+          skillId, resource, position: { ...position }, confirmed: true,
+          targetSource, dimension: this.dimension, requestedAt: this.clock(),
+          itemName: this.pendingHotbarSelection.itemName,
+          networkId: this.pendingHotbarSelection.networkId,
+          slot: this.pendingHotbarSelection.slot
+        };
+        this.lastResourceGather = { status: 'awaiting_tool_confirmation', resource,
+          position: { ...position }, targetSource, autoResume: true,
+          awaitingServerConfirmation: true };
+        return { status: 'accepted', reason: 'pickaxe_selection_sent_waiting_for_server_equipment',
+          resource, position: { ...position }, targetSource, autoResume: true,
+          awaitingServerConfirmation: true, toolSelection: selection };
+      }
       return { status: 'blocked',
-        reason: selection.status === 'accepted'
-          ? 'pickaxe_selection_sent_wait_for_server_confirmation_then_retry'
-          : selection.reason ?? 'server_confirmed_pickaxe_selection_required',
+        reason: selection.reason ?? 'server_confirmed_pickaxe_selection_required',
         toolSelection: selection };
     }
     const started = this.blockBreaker?.start(this, position, true);
     if (started?.status !== 'accepted') return started ?? { status: 'rejected', reason: 'block_break_unavailable' };
     const pending = {
-      resource, blockName, position: { ...position }, candidates,
+      resource, blockName, position: { ...position }, candidates, targetSource,
+      resumedAfterToolSelection: options.resumedAfterToolSelection === true,
       baseline: Object.fromEntries(candidates.map(name => [name, sumItem(inventory, name)])),
       inventoryRevision: inventory.revision, inventoryGeneration: inventory.generation,
       startedAt: this.clock(), blockChanged: false, timer: null
@@ -3018,10 +3074,13 @@ class BedrockGameplayBridge {
     this.pendingResourceGather = pending;
     this.lastResourceGather = {
       status: 'awaiting_server_confirmation', resource, blockName,
-      position: { ...position }, blockChanged: false, inventoryVerified: false
+      position: { ...position }, targetSource, blockChanged: false, inventoryVerified: false,
+      ...(options.resumedAfterToolSelection ? { resumedAfterToolSelection: true } : {})
     };
     return { status: 'accepted', reason: 'single_block_resource_gather_started_waiting_for_server_evidence',
-      resource, blockName, position: { ...position }, awaitingServerConfirmation: true };
+      resource, blockName, position: { ...position }, targetSource,
+      ...(options.resumedAfterToolSelection ? { resumedAfterToolSelection: true } : {}),
+      awaitingServerConfirmation: true };
   }
 
   observePendingResourceBlock(packet) {
@@ -3080,8 +3139,18 @@ class BedrockGameplayBridge {
   }
 
   cancelResourceGather(reason = 'cancelled') {
-    if (!this.pendingResourceGather) return false;
-    return this.finishResourceGather('stopped', reason);
+    if (this.pendingResourceGather) return this.finishResourceGather('stopped', reason);
+    if (this.pendingResourceGatherIntent) {
+      const intent = this.pendingResourceGatherIntent;
+      this.pendingResourceGatherIntent = null;
+      this.lastResourceGather = { status: 'stopped', reason,
+        resource: intent.resource, position: { ...intent.position },
+        targetSource: intent.targetSource, completedAt: this.clock() };
+      if (this.pendingHotbarSelection?.networkId === intent.networkId)
+        this.pendingHotbarSelection = null;
+      return true;
+    }
+    return false;
   }
 
   selectHotbarItem(itemName) {
