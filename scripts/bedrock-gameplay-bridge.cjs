@@ -83,6 +83,8 @@ class BedrockGameplayBridge {
     this.receiptPath = options.receiptPath ?? null;
     this.manualInputPath = options.manualInputPath ?? null;
     this.visualObservationPath = options.visualObservationPath ?? null;
+    this.segmentationObservationPath = options.segmentationObservationPath ?? null;
+    this.lastSegmentationSequence = 0;
     this.lastVisualSequence = 0;
     this.lastVisualDecision = { action: 'none', reason: 'awaiting_visual_observation' };
     this.lastManualInputRequestId = null;
@@ -3605,9 +3607,48 @@ class BedrockGameplayBridge {
     return result ?? null;
   }
 
+  pollSceneSegmentation() {
+    if (this.closed || !this.segmentationObservationPath ||
+        typeof this.runtimeExtensions?.ingestSegmentationBatch !== 'function') return null;
+    let raw;
+    try {
+      if (statSync(this.segmentationObservationPath).size > 12 * 1024) {
+        unlinkSync(this.segmentationObservationPath);
+        this.runtimeExtensions?.recordSystem?.('scene_segmentation_rejected', { reason: 'payload_too_large' });
+        return null;
+      }
+      raw = readFileSync(this.segmentationObservationPath, 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT')
+        this.runtimeExtensions?.recordSystem?.('scene_segmentation_error', { reason: 'read_failed' });
+      return null;
+    }
+    let batch;
+    try { batch = JSON.parse(raw); }
+    catch {
+      try { unlinkSync(this.segmentationObservationPath); } catch {}
+      this.runtimeExtensions?.recordSystem?.('scene_segmentation_rejected', { reason: 'invalid_json' });
+      return null;
+    }
+    if (!Number.isSafeInteger(batch?.sequence) || batch.sequence <= this.lastSegmentationSequence) return null;
+    this.lastSegmentationSequence = batch.sequence;
+    try {
+      const result = this.runtimeExtensions.ingestSegmentationBatch(batch);
+      if (result?.status !== 'accepted')
+        this.runtimeExtensions?.recordSystem?.('scene_segmentation_rejected', {
+          reason: String(result?.reason ?? 'unknown').slice(0, 64)
+        });
+      return result ?? null;
+    } catch {
+      this.runtimeExtensions?.recordSystem?.('scene_segmentation_error', { reason: 'ingest_failed' });
+      return null;
+    }
+  }
+
   poll() {
     if (this.closed) return;
     this.pollVisualObservation();
+    this.pollSceneSegmentation();
     this.pollManualInput();
     this.expirePendingManualMovement();
     if (!this.commandPath || !this.receiptPath) return;
