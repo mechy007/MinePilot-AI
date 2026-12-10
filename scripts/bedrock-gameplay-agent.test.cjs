@@ -126,6 +126,18 @@ test('agent is opt-in and cannot run without ready physics movement, live world,
   assert.equal(f.agent.snapshot().active,false);
   assert.equal(f.intelligence.snapshot().goal,'standby');
 });
+test('stopping the autonomous agent does not cancel movement owned by manual input',()=>{
+  const f=fixture();
+  f.agent.start(f.world,{confirmed:true,goal:'explore'});
+  f.tick();
+  assert.equal(f.stopCount,0);
+  f.setManualOverride(true);
+  f.agent.stop('nemotron_disabled_by_user');
+  assert.equal(f.agent.snapshot().active,false);
+  assert.equal(f.stopCount,0,'manual movement remains owned by the user');
+  assert.equal(f.world.movement.snapshot().manualOverrideActive,true);
+});
+
 test('in-flight movement waits for server confirmation without stale-position self-abort',()=>{
   const f=fixture();
   f.agent.start(f.world,{confirmed:true,goal:'explore'});

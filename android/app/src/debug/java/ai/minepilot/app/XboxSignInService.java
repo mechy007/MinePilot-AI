@@ -94,6 +94,7 @@ public final class XboxSignInService extends Service {
             RuntimeLog.begin(this, joining ? "join_start" : friends ? "friends_start" : "sign_in_start");
             Path directory = null;
             android.os.ParcelFileDescriptor[] savePipe = null;
+            android.os.ParcelFileDescriptor[] nvidiaPipe = null;
             Thread accountWriter = null;
             try {
                 Path cache = getCodeCacheDir().toPath();
@@ -127,6 +128,27 @@ public final class XboxSignInService extends Service {
                     try {
                         if (friends && account == null) throw new IOException("Xbox session is unavailable");
                         if (account != null) sessionConfig.put("fd", account.getFd());
+                        if (joining && NvidiaApiKeyStore.configured(this)) {
+                            try {
+                                nvidiaPipe = android.os.ParcelFileDescriptor.createPipe();
+                                sessionConfig.put("nvidiaKeyFd", nvidiaPipe[0].getFd());
+                                byte[] keyBytes = NvidiaApiKeyStore.read(this).getBytes(StandardCharsets.UTF_8);
+                                try (java.io.OutputStream output = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(nvidiaPipe[1])) {
+                                    output.write(keyBytes);
+                                    output.flush();
+                                } finally {
+                                    java.util.Arrays.fill(keyBytes, (byte) 0);
+                                }
+                            } catch (Exception keyFailure) {
+                                RuntimeLog.record(this, "nemotron_key_unavailable");
+                                if (nvidiaPipe != null) {
+                                    try { nvidiaPipe[0].close(); } catch (IOException ignored) {}
+                                    try { nvidiaPipe[1].close(); } catch (IOException ignored) {}
+                                    nvidiaPipe = null;
+                                }
+                                sessionConfig.remove("nvidiaKeyFd");
+                            }
+                        }
                         Files.write(directory.resolve("device-session.json"),
                                 sessionConfig.toString().getBytes(StandardCharsets.UTF_8));
                         exitCode = NodeSmokeActivity.runNode(directory.resolve(
@@ -166,6 +188,10 @@ public final class XboxSignInService extends Service {
             } finally {
                 if (savePipe != null) {
                     try { savePipe[1].close(); } catch (IOException ignored) {}
+                }
+                if (nvidiaPipe != null) {
+                    try { nvidiaPipe[0].close(); } catch (IOException ignored) {}
+                    try { nvidiaPipe[1].close(); } catch (IOException ignored) {}
                 }
                 if (accountWriter != null && accountWriter.isAlive()) {
                     try { accountWriter.join(1500); } catch (InterruptedException interrupted) {

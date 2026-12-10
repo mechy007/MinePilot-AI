@@ -173,7 +173,10 @@ class BedrockGameplayAgent {
     if(wasActive&&this.subgoal&&world?.layerThree?.cancel)
       world.layerThree.cancel();
     this.subgoal=null;this.targetPosition=null;
-    if(wasActive&&world?.movement?.snapshot?.()?.active)
+    const movementSnapshot=world?.movement?.snapshot?.()??{};
+    const manualOwnsMovement=world?.manualInputState?.active===true ||
+      movementSnapshot.manualOverrideActive===true;
+    if(wasActive&&movementSnapshot.active&&!manualOwnsMovement)
       world.movement.stop('gameplay_agent_stopped');
     if(wasActive&&world?.intelligence)world.intelligence.setGoal('standby');
     return {status:'ok',reason};

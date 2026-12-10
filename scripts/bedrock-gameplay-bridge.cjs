@@ -33,11 +33,13 @@ const { gameplaySkillManifest, tickLearningEngine, tickBedrockSkillEcosystem, st
 const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skill-system.cjs');
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
 const { PositionFeedback } = require('./runtime/bedrock/navigation/position-feedback.cjs');
+const { BedrockNemotronStrategicPlanner } = require('./bedrock-nemotron-strategic-planner.cjs');
+const { BedrockMissionCoordinator } = require('./bedrock-mission-coordinator.cjs');
 
 const MAX_COMMAND_BYTES = 2048;
 const MAX_VISIBLE_PLAYERS = 64;
 const MAX_CHUNKS = 128;
-const COMMAND_ACTIONS = new Set(['status', 'inspect', 'wait', 'stay', 'set_home', 'plan_follow', 'plan_return', 'plan_collect', 'inspect_block', 'plan_food', 'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'advisor_mode', 'advisor_review', 'stop_movement', 'manual_move', 'manual_stop', 'immediate_respawn', 'autonomy_follow', 'follow_player', 'autonomy_stop', 'agent_start', 'agent_stop', 'verified_step', 'experimental_break', 'learning_start', 'native_skill_start', 'learning_stop', 'learning_propose', 'learning_autopilot_start', 'learning_autopilot_stop', 'odyssey_observe', 'odyssey_execute', 'plan_obtain']);
+const COMMAND_ACTIONS = new Set(['status', 'inspect', 'wait', 'stay', 'set_home', 'plan_follow', 'plan_return', 'plan_collect', 'inspect_block', 'plan_food', 'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'advisor_mode', 'advisor_review', 'nemotron_mode', 'nemotron_review', 'mission_start', 'mission_preview', 'mission_stop', 'stop_movement', 'manual_move', 'manual_stop', 'immediate_respawn', 'autonomy_follow', 'follow_player', 'autonomy_stop', 'agent_start', 'agent_stop', 'verified_step', 'experimental_break', 'learning_start', 'native_skill_start', 'learning_stop', 'learning_propose', 'learning_autopilot_start', 'learning_autopilot_stop', 'odyssey_observe', 'odyssey_execute', 'plan_obtain']);
 const finitePosition = value => value && typeof value === 'object' &&
   ['x', 'y', 'z'].every(key => typeof value[key] === 'number' &&
     Number.isFinite(value[key]) && Math.abs(value[key]) <= 30_000_000);
@@ -123,6 +125,12 @@ class BedrockGameplayBridge {
     this.lifeSenses = options.lifeSenses ?? null;
     this.intelligence = options.intelligence ?? null;
     this.gameplayAgent = options.gameplayAgent ?? null;
+    this.nemotronPlanner = options.nemotronPlanner ?? (options.nemotronClient
+      ? new BedrockNemotronStrategicPlanner({ client: options.nemotronClient, clock: this.clock }) : null);
+    this.nemotronStartedAgent = false;
+    this.nemotronStartedMission = null;
+    this.missionCoordinator = options.missionCoordinator ?? new BedrockMissionCoordinator({ clock: this.clock });
+    this.nemotronPlanner?.onDecision && (this.nemotronPlanner.onDecision = plan => this.applyNemotronDecision(plan));
     this.setInterval = options.setInterval ?? setInterval;
     this.clearInterval = options.clearInterval ?? clearInterval;
     this.spawned = false;
@@ -1451,6 +1459,15 @@ class BedrockGameplayBridge {
   }
   intelligenceTick() {
     if (!this.intelligence) return null;
+    // Release stale Nemotron ownership when its bounded gameplay run ends.
+    if (this.nemotronStartedAgent && this.gameplayAgent?.snapshot?.()?.active !== true)
+      this.nemotronStartedAgent = false;
+    if (this.nemotronStartedMission) {
+      const active = this.missionCoordinator?.snapshot?.()?.active ?? null;
+      if (!active || active.missionId !== this.nemotronStartedMission.missionId ||
+          active.generation !== this.nemotronStartedMission.generation)
+        this.nemotronStartedMission = null;
+    }
     const life=this.lifeSenses?.snapshot({
       position:this.position,dimension:this.dimension,spawned:this.spawned,
       closed:this.closed,respawnState:this.respawnRecovery.state,terrain:this.terrain
@@ -1481,7 +1498,274 @@ class BedrockGameplayBridge {
       this.movement?.stop?.('intelligence_safety_stop',{silent:true});
     }
     this.lastIntelligenceDecision = result;
+    try {
+      this.nemotronPlanner?.consider(this.nemotronObservation(life));
+    } catch {
+      this.nemotronPlanner?.setExecution?.({ status: 'unavailable', reason: 'nemotron_observation_failed' });
+    }
     return result;
+  }
+  nemotronObservation(life = null) {
+    const world = this.gameplayWorld();
+    const position = finitePosition(this.position) ? {
+      x: Math.floor(this.position.x / 8) * 8,
+      y: Math.floor(this.position.y / 8) * 8,
+      z: Math.floor(this.position.z / 8) * 8
+    } : null;
+    const entities = Array.isArray(life?.nearbyEntities) ? life.nearbyEntities : [];
+    const nearestHostile = entities.filter(entity => entity?.hostile === true &&
+      Number.isFinite(entity.distance) && entity.distance >= 0)
+      .reduce((minimum, entity) => minimum === null ? entity.distance : Math.min(minimum, entity.distance), null);
+    const terrain = life?.localTerrain ?? {};
+    const agent = this.gameplayAgent?.snapshot?.() ?? {};
+    const follow = this.layerTwo?.preview?.(world) ?? {};
+    const gather = this.layerThree?.preview?.(world) ?? {};
+    const resourceState = this.layerThree?.snapshot?.(world) ?? {};
+    const survival = this.layerFour?.snapshot?.() ?? {};
+    const runtimeSnapshot = this.runtimeExtensions?.snapshot?.() ?? {};
+    const awareness = runtimeSnapshot.worldAwareness ?? {};
+    const awarenessLayer = id => {
+      const layer = awareness.layers?.[id] ?? {};
+      return {
+        status: String(layer.status ?? 'unknown').slice(0, 16),
+        radius: Number.isFinite(layer.radius) ? Math.max(0, Math.min(64, layer.radius)) : null,
+        coverage: Number.isFinite(layer.coverage) ? Math.max(0, Math.min(1, layer.coverage)) : null,
+        walkable: Number.isFinite(layer.walkable) ? Math.max(0, Math.min(4096, layer.walkable)) : null,
+        blocked: Number.isFinite(layer.blocked) ? Math.max(0, Math.min(4096, layer.blocked)) : null,
+        hazard: Number.isFinite(layer.hazard) ? Math.max(0, Math.min(4096, layer.hazard)) : null,
+        unknown: Number.isFinite(layer.unknown) ? Math.max(0, Math.min(4096, layer.unknown)) : null,
+        hostiles: Number.isFinite(layer.entities?.hostiles) ? Math.max(0, Math.min(32, layer.entities.hostiles)) : 0,
+        players: Number.isFinite(layer.entities?.players) ? Math.max(0, Math.min(32, layer.entities.players)) : 0
+      };
+    };
+    const learning = learningEngineFor(this);
+    const learnedTasks = learning?.learned instanceof Map
+      ? Array.from(learning.learned.keys()).slice(0, 8) : [];
+    const recentLearningRuns = Array.isArray(learning?.recentRuns)
+      ? learning.recentRuns.slice(-4).map(run => ({
+          taskId: String(run?.taskId ?? '').slice(0, 48),
+          goal: String(run?.goal ?? '').slice(0, 24),
+          outcome: ['verified', 'failed', 'interrupted'].includes(run?.outcome) ? run.outcome : 'unknown',
+          verifiedSteps: Number.isInteger(run?.verifiedSteps) ? Math.max(0, Math.min(100000, run.verifiedSteps)) : 0
+        })).filter(run => run.taskId) : [];
+    const inventory = this.inventoryLedger?.snapshot?.()?.player;
+    const inventoryItems = Array.isArray(inventory?.items) ? inventory.items.slice(0, 24)
+      .map(item => ({ name: String(item?.name ?? item?.itemName ?? '').slice(0, 80),
+        count: Number.isInteger(item?.count) ? Math.max(0, Math.min(999, item.count)) : 0 }))
+      .filter(item => item.name && item.count > 0) : [];
+    const age = this.lastServerPositionAt == null ? null : Math.max(0, this.clock() - this.lastServerPositionAt);
+    return {
+      game: 'Minecraft Bedrock', spawned: this.spawned === true,
+      dimension: this.dimension, position,
+      positionFresh: this.positionUsable() && age !== null && age <= 7000,
+      positionAgeMs: age,
+      health: Number.isFinite(life?.health) ? life.health : null,
+      hunger: Number.isFinite(life?.hunger) ? life.hunger : null,
+      air: Number.isFinite(life?.air) ? life.air : null,
+      hostileCount: entities.filter(entity => entity?.hostile === true).length,
+      nearbyDropCount: Array.isArray(resourceState.nearbyItemNames) ? resourceState.nearbyItemNames.length : 0,
+      perception: {
+        state: String(life?.state ?? 'unknown').slice(0, 32),
+        reason: String(life?.reason ?? 'observation_unavailable').slice(0, 64),
+        closestHostileDistance: nearestHostile,
+        worldAwareness: {
+          status: String(awareness.status ?? 'unavailable').slice(0, 16),
+          fresh: awareness.freshness?.fresh === true,
+          ageMs: Number.isFinite(awareness.freshness?.ageMs)
+            ? Math.max(0, Math.min(600000, awareness.freshness.ageMs)) : null,
+          counts: {
+            players: Math.max(0, Math.min(32, awareness.counts?.players ?? 0)),
+            hostiles: Math.max(0, Math.min(32, awareness.counts?.hostiles ?? 0)),
+            passive: Math.max(0, Math.min(32, awareness.counts?.passive ?? 0)),
+            drops: Math.max(0, Math.min(32, awareness.counts?.drops ?? 0))
+          },
+          terrain: {
+            status: String(awareness.terrain?.status ?? 'unknown').slice(0, 16),
+            walkable: Math.max(0, Math.min(289, awareness.terrain?.walkable ?? 0)),
+            blocked: Math.max(0, Math.min(289, awareness.terrain?.blocked ?? 0)),
+            hazard: Math.max(0, Math.min(289, awareness.terrain?.hazard ?? 0)),
+            unknown: Math.max(0, Math.min(289, awareness.terrain?.unknown ?? 0))
+          },
+          layers: {
+            primary: awarenessLayer('primary'),
+            secondary: awarenessLayer('secondary'),
+            tertiary: awarenessLayer('tertiary')
+          }
+        }
+      },
+      localTerrain: {
+        status: String(terrain.status ?? 'unknown').slice(0, 16),
+        walkable: Number.isFinite(terrain.walkable) ? terrain.walkable : null,
+        hazard: Number.isFinite(terrain.hazard) ? terrain.hazard : null,
+        blocked: Number.isFinite(terrain.blocked) ? terrain.blocked : null,
+        unknown: Number.isFinite(terrain.unknown) ? terrain.unknown : null
+      },
+      terrainReady: (this.terrain?.snapshot?.()?.decodedSections ?? 0) > 0,
+      safetyHold: world.safetyHold === true,
+      survivalLevel: typeof survival.level === 'string' ? survival.level : 'unknown',
+      selectedFollow: follow.goal === 'follow',
+      homeKnown: follow.goal === 'return' || follow.homeKnown === true,
+      selectedGather: typeof gather.itemName === 'string' && gather.itemName.length > 0,
+      selectedGatherItem: typeof gather.itemName === 'string' ? gather.itemName.slice(0, 80) : null,
+      inventoryKnown: inventory?.known === true && inventory?.fresh === true,
+      inventory: inventoryItems,
+      skillMemory: {
+        learnedTasks: learnedTasks.filter(id => /^[a-z][a-z0-9_]{2,47}$/.test(id)),
+        learnedTaskCount: learning?.learned instanceof Map ? learning.learned.size : 0,
+        totalServerVerifiedSteps: Number.isInteger(learning?.totalVerifiedSteps)
+          ? Math.max(0, Math.min(10000000, learning.totalVerifiedSteps)) : 0,
+        recentRuns: recentLearningRuns
+      },
+      agent: { active: agent.active === true, goal: String(agent.goal ?? 'none').slice(0, 24),
+        phase: String(agent.phase ?? 'idle').slice(0, 24), reason: String(agent.reason ?? '').slice(0, 80),
+        verifiedSteps: Number.isInteger(agent.serverVerifiedSteps) ? agent.serverVerifiedSteps : 0 },
+      taskStatus: String(survival.taskStatus ?? 'none').slice(0, 32),
+      mission: (() => {
+        const state = this.missionCoordinator?.snapshot?.() ?? {};
+        const active = state.active ?? {};
+        const last = state.last ?? {};
+        return {
+          active: !!state.active,
+          missionId: String(active.missionId ?? last.missionId ?? 'none').slice(0, 32),
+          owner: String(active.owner ?? last.owner ?? 'none').slice(0, 24),
+          status: String(last.status ?? 'idle').slice(0, 24),
+          reason: String(last.reason ?? 'no_active_mission').slice(0, 96),
+          verifiedSteps: Number.isInteger(last.verifiedSteps)
+            ? Math.max(0, Math.min(100000, last.verifiedSteps)) : 0,
+          serverVerified: last.serverVerified === true
+        };
+      })()
+    };
+  }
+  async applyNemotronDecision(plan) {
+    const blocked = reason => ({ status: 'blocked', reason });
+    if (this.closed || !this.spawned) return blocked('world_not_ready');
+    if (!this.nemotronPlanner?.snapshot?.().enabled) return blocked('nemotron_disabled');
+    const movement = this.movement?.snapshot?.() ?? {};
+    if (this.manualInputState?.active === true || movement.manualOverrideActive === true)
+      return blocked('manual_control_has_priority');
+    if (this.gameplayWorld().safetyHold || this.respawnRecovery.state !== 'alive')
+      return blocked('bedrock_safety_gate_active');
+    if (!plan || typeof plan.intent !== 'string') return blocked('invalid_strategic_plan');
+    if (plan.confidence < 0.55 && !['pause', 'observe'].includes(plan.intent))
+      return { status: 'recommendation_only', reason: 'confidence_below_execution_threshold' };
+
+    const activeMission = this.missionCoordinator?.snapshot?.()?.active ?? null;
+    const currentAgent = this.gameplayAgent?.snapshot?.() ?? {};
+    if (plan.intent === 'pause') {
+      if (this.nemotronStartedMission &&
+          activeMission?.missionId === this.nemotronStartedMission.missionId &&
+          activeMission?.generation === this.nemotronStartedMission.generation) {
+        const stopped = this.missionCoordinator.stop(this, 'nemotron_requested_pause');
+        this.nemotronStartedMission = null;
+        this.nemotronStartedAgent = false;
+        return { status: 'ok', reason: 'nemotron_owned_mission_stopped',
+          missionId: stopped.missionId ?? null };
+      }
+      if (this.nemotronStartedAgent && currentAgent.active && !activeMission) {
+        const stopped = this.gameplayAgent.stop('nemotron_requested_pause');
+        this.nemotronStartedAgent = false;
+        return { status: 'ok', reason: 'legacy_nemotron_owned_agent_stopped',
+          detail: stopped?.reason ?? 'stopped' };
+      }
+      return { status: 'recommendation_only', reason: 'no_nemotron_owned_task_to_stop' };
+    }
+
+    const preview = this.layerTwo?.snapshot?.(this.gameplayWorld()) ?? {};
+    const startMission = (missionId, args = {}) => {
+      if (activeMission) return blocked('another_mission_owns_gameplay');
+      if (currentAgent.active) return blocked('gameplay_agent_already_active');
+      if (this.autonomy?.snapshot?.()?.active) return blocked('existing_autonomy_task_active');
+      const result = this.missionCoordinator?.start?.(this, missionId, {
+        confirmed: true, ...args
+      }) ?? blocked('mission_coordinator_unavailable');
+      if (result.accepted === true || result.status === 'accepted' || result.status === 'running') {
+        const startedMission = this.missionCoordinator?.snapshot?.()?.active ?? null;
+        this.nemotronStartedMission = {
+          missionId,
+          generation: Number.isInteger(startedMission?.generation) ? startedMission.generation : null
+        };
+        this.nemotronStartedAgent = false;
+        return {
+          status: result.status,
+          reason: result.reason ?? 'nemotron_mission_started_waiting_for_server_verification',
+          missionId,
+          dispatchAccepted: true,
+          serverVerified: result.serverVerified === true,
+          detail: result.detail ?? null
+        };
+      }
+      return result;
+    };
+
+    if (plan.intent === 'observe')
+      return { status: 'recommendation_only', reason: 'observation_only_intent' };
+    if (plan.intent === 'build_preview') {
+      const result = this.missionCoordinator?.preview?.(this, 'builder_shelter_walls') ??
+        blocked('mission_coordinator_unavailable');
+      return { status: result.status === 'ready' ? 'recommendation_only' : result.status,
+        reason: result.reason ?? 'builder_preview_available',
+        missionId: 'builder_shelter_walls',
+        dispatchAccepted: false, serverVerified: false,
+        preview: result };
+    }
+    if (['craft_preview', 'farm_preview'].includes(plan.intent))
+      return { status: 'recommendation_only', reason: 'intent_is_advisory_only' };
+
+    if (plan.intent === 'survive') return startMission('survival_patrol');
+    if (plan.intent === 'explore') return startMission('safe_exploration');
+    if (plan.intent === 'follow') {
+      const selectedTarget = this.layerTwo?.preview?.(this.gameplayWorld()) ?? {};
+      const playerName = typeof selectedTarget.targetName === 'string' ? selectedTarget.targetName : '';
+      if (selectedTarget.goal !== 'follow' || !playerName ||
+          !(this.layerTwo?.knownPlayers?.(this.gameplayWorld()) ?? []).includes(playerName))
+        return blocked('follow_target_must_be_selected_and_currently_visible_in_minepilot');
+      return startMission('guardian_escort', { playerName });
+    }
+    if (plan.intent === 'return_home') {
+      if (preview.preview?.goal !== 'return')
+        return blocked('home_target_must_be_selected_in_minepilot');
+      return startMission('return_home');
+    }
+    if (plan.intent === 'gather') {
+      const target = this.layerThree?.preview?.(this.gameplayWorld());
+      if (!target?.itemName) return blocked('observed_drop_must_be_selected_in_minepilot');
+      return startMission('retrieve_selected_drop');
+    }
+    return blocked('intent_not_supported_by_bedrock_mission_coordinator');
+  }
+  nemotronCommand(raw) {
+    if (!this.nemotronPlanner) return { status: 'blocked', reason: 'nemotron_runtime_not_configured' };
+    if (raw.confirmed !== true) return { status: 'rejected', reason: 'confirmation_required' };
+    if (raw.action === 'nemotron_mode') {
+      if (raw.enabled === true && !this.spawned) return { status: 'rejected', reason: 'world_not_ready' };
+      const result = this.nemotronPlanner.setEnabled(raw.enabled === true);
+      if (result.enabled === false) {
+        const activeMission = this.missionCoordinator?.snapshot?.()?.active ?? null;
+        if (this.nemotronStartedMission &&
+            activeMission?.missionId === this.nemotronStartedMission.missionId &&
+            activeMission?.generation === this.nemotronStartedMission.generation) {
+          this.missionCoordinator.stop(this, 'nemotron_disabled_by_user');
+          this.nemotronStartedMission = null;
+        } else if (this.nemotronStartedAgent && this.gameplayAgent?.snapshot?.()?.active) {
+          this.gameplayAgent.stop('nemotron_disabled_by_user');
+        }
+        // Disabling Nemotron relinquishes every stale ownership token even
+        // when the current mission is a user-owned replacement.
+        this.nemotronStartedMission = null;
+        this.nemotronStartedAgent = false;
+      }
+      if (result.enabled === true) this.intelligenceTick();
+      return result;
+    }
+    if (raw.action === 'nemotron_review') {
+      if (!this.spawned) return { status: 'rejected', reason: 'world_not_ready' };
+      return this.nemotronPlanner.reviewNow(this.nemotronObservation(
+        this.lifeSenses?.snapshot?.({ position: this.position, dimension: this.dimension,
+          spawned: this.spawned, closed: this.closed, respawnState: this.respawnRecovery.state,
+          terrain: this.terrain }) ?? null));
+    }
+    return { status: 'rejected', reason: 'unsupported_nemotron_command' };
   }
   ensureMovementPresence(force = false) {
     if (this.closed || !this.spawned || !this.movement ||
@@ -1529,6 +1813,7 @@ class BedrockGameplayBridge {
           watchdogRecovered = this.handleMovementWatchdog(observation.stuckRecovery);
       } catch { this.runtimeExtensions?.recordSystem?.('bridge_observation_error', { source: 'control_plane' }); }
       if (!this.gameplayAgent?.snapshot?.()?.active) this.intelligenceTick();
+      this.missionCoordinator?.tick?.(this);
       if (this.addonNavigation) this.updateAddonNavigation();
       this.controlTickStatus = watchdogRecovered
         ? { state: 'degraded', reason: 'movement_watchdog_stopped_and_replanning' }
@@ -1666,6 +1951,39 @@ class BedrockGameplayBridge {
     const movementSystem = this.movement?.snapshot?.() ?? null;
     const terrainCheck = this.checkTerrainReadiness();
     const odysseyWorkflow = snapshotBedrockOdysseyDependencyWorkflow(this);
+    const awareness = this.runtimeExtensions?.snapshot?.()?.worldAwareness ?? {};
+    const awarenessLayer = id => {
+      const layer = awareness.layers?.[id] ?? {};
+      const counts = layer.entities ?? {};
+      return {
+        status: String(layer.status ?? 'unknown').slice(0, 16),
+        radius: Number.isFinite(layer.radius) ? Math.max(0, Math.min(64, layer.radius)) : null,
+        coverage: Number.isFinite(layer.coverage) ? Math.max(0, Math.min(1, layer.coverage)) : null,
+        walkable: Number.isFinite(layer.walkable) ? Math.max(0, Math.min(4096, layer.walkable)) : null,
+        blocked: Number.isFinite(layer.blocked) ? Math.max(0, Math.min(4096, layer.blocked)) : null,
+        hazard: Number.isFinite(layer.hazard) ? Math.max(0, Math.min(4096, layer.hazard)) : null,
+        unknown: Number.isFinite(layer.unknown) ? Math.max(0, Math.min(4096, layer.unknown)) : null,
+        hostiles: Number.isFinite(counts.hostiles) ? Math.max(0, Math.min(32, counts.hostiles)) : 0,
+        players: Number.isFinite(counts.players) ? Math.max(0, Math.min(32, counts.players)) : 0
+      };
+    };
+    const worldAwareness = {
+      status: String(awareness.status ?? 'unavailable').slice(0, 16),
+      fresh: awareness.freshness?.fresh === true,
+      ageMs: Number.isFinite(awareness.freshness?.ageMs)
+        ? Math.max(0, Math.min(600000, awareness.freshness.ageMs)) : null,
+      counts: {
+        players: Number.isFinite(awareness.counts?.players) ? Math.max(0, Math.min(32, awareness.counts.players)) : 0,
+        hostiles: Number.isFinite(awareness.counts?.hostiles) ? Math.max(0, Math.min(32, awareness.counts.hostiles)) : 0,
+        passive: Number.isFinite(awareness.counts?.passive) ? Math.max(0, Math.min(32, awareness.counts.passive)) : 0,
+        drops: Number.isFinite(awareness.counts?.drops) ? Math.max(0, Math.min(32, awareness.counts.drops)) : 0
+      },
+      layers: {
+        primary: awarenessLayer('primary'),
+        secondary: awarenessLayer('secondary'),
+        tertiary: awarenessLayer('tertiary')
+      }
+    };
     return {
       actionTiming: this.actionTimeManager.snapshot(),
       commandTelemetry: { ...this.commandTelemetry, byAction: { ...this.commandTelemetry.byAction },
@@ -1708,6 +2026,7 @@ class BedrockGameplayBridge {
       // A chunk header does NOT prove decoded, navigable block/voxel data.
       blocksDecoded: (this.terrain?.snapshot().decodedSections ?? 0)>0,
       ...(this.terrain ? { terrain: this.terrain.snapshot() } : {}),
+      perception: { worldAwareness },
       ...(terrainCheck ? { terrainCheck } : {}),
       craftingRecipes: this.recipeCatalog?.snapshot?.(64) ?? null,
       craftingTableSetup: this.craftingTableSetupSnapshot(),
@@ -1732,6 +2051,8 @@ class BedrockGameplayBridge {
       skillCoordinator: this.skillCoordinator?.snapshot?.() ?? null,
       gameplaySkills: gameplaySkillManifest(this),
       ...(this.intelligence ? { intelligence: this.lastIntelligenceDecision ?? this.intelligence.snapshot() } : {}),
+      ...(this.nemotronPlanner ? { nemotron: this.nemotronPlanner.snapshot() } : { nemotron: { enabled: false, configured: false, state: 'unavailable', reason: 'nemotron_runtime_not_configured' } }),
+      mission: this.missionCoordinator?.snapshot?.() ?? { active: null, last: { status: 'unavailable', reason: 'mission_coordinator_unavailable' } },
       ...(this.lifeSenses ? { life: this.lifeSenses.snapshot({
         position:this.position,dimension:this.dimension,spawned:this.spawned,
         closed:this.closed,respawnState:this.respawnRecovery.state,
@@ -1830,10 +2151,15 @@ class BedrockGameplayBridge {
       return { status: 'rejected', reason: 'invalid_command' };
     }
     if (this.closed) return { status: 'rejected', reason: 'session_closed' };
-    if (this.gameplayAgent?.snapshot()?.active && ![
-      'status','inspect','agent_stop','autonomy_stop','stop_movement','manual_move','manual_stop','advisor_review','learning_stop','learning_autopilot_stop','odyssey_observe'
+    const gameplayAgentBusy = this.gameplayAgent?.snapshot?.()?.active === true;
+    const missionBusy = this.missionCoordinator?.snapshot?.()?.active != null;
+    if ((gameplayAgentBusy || missionBusy) && ![
+      'status','inspect','agent_stop','autonomy_stop','stop_movement','manual_move','manual_stop',
+      'advisor_review','nemotron_mode','nemotron_review','mission_stop','mission_preview',
+      'learning_stop','learning_autopilot_stop','odyssey_observe'
     ].includes(raw.action))
-      return {status:'rejected',reason:'gameplay_agent_busy_stop_first'};
+      return { status: 'rejected', reason: missionBusy
+        ? 'mission_owns_gameplay_stop_or_finish_first' : 'gameplay_agent_busy_stop_first' };
     // Layer 8 enforces a fresh authenticated world for *new* plans.
     // Stop, status and disabling suggestions remain possible when stale.
     if (this.layerEight && [
@@ -1845,6 +2171,22 @@ class BedrockGameplayBridge {
         return { status: 'rejected', reason: preflight.reason };
     }
     if (raw.action === 'status') return { status: 'ok', reason: 'snapshot_available' };
+    if (raw.action === 'nemotron_mode' || raw.action === 'nemotron_review') return this.nemotronCommand(raw);
+    if (raw.action === 'mission_preview') {
+      if (typeof raw.missionId !== 'string') return { status: 'rejected', reason: 'mission_id_required' };
+      return this.missionCoordinator?.preview?.(this, raw.missionId, {
+        playerName: raw.playerName, taskId: raw.taskId, material: raw.material
+      }) ?? { status: 'blocked', reason: 'mission_coordinator_unavailable' };
+    }
+    if (raw.action === 'mission_start') {
+      if (raw.confirmed !== true) return { status: 'rejected', reason: 'confirmation_required' };
+      if (typeof raw.missionId !== 'string') return { status: 'rejected', reason: 'mission_id_required' };
+      return this.missionCoordinator?.start?.(this, raw.missionId, {
+        confirmed: true, playerName: raw.playerName, taskId: raw.taskId, material: raw.material
+      }) ?? { status: 'blocked', reason: 'mission_coordinator_unavailable' };
+    }
+    if (raw.action === 'mission_stop') return this.missionCoordinator?.stop?.(this, 'user_stopped')
+      ?? { status: 'ok', reason: 'no_active_mission' };
     if (raw.action === 'immediate_respawn') return this.requestImmediateRespawn();
     if (raw.action === 'plan_obtain') {
       if (typeof raw.itemName !== 'string') return { status: 'rejected', reason: 'item_name_required' };
@@ -1943,7 +2285,9 @@ class BedrockGameplayBridge {
       })??{status:'rejected',reason:'gameplay_agent_unavailable'};
     }
     if (raw.action === 'learning_start') {
-      return startLearningTask(this, raw.taskId, { confirmed: raw.confirmed });
+      return this.missionCoordinator?.start?.(this, 'voyager_skill', {
+        confirmed: raw.confirmed === true, taskId: raw.taskId
+      }) ?? { status: 'rejected', reason: 'mission_coordinator_unavailable' };
     }
     if (raw.action === 'native_skill_start') {
       const definition = NATIVE_SKILL_DEFINITIONS.find(item => item.id === raw.skillId);
@@ -1964,10 +2308,11 @@ class BedrockGameplayBridge {
           ? raw.args : {};
         const executeRequested = raw.execute === true || args.execute === true;
         if (executeRequested) {
-          const execution = startBedrockOdysseyDependencyWorkflow(this, raw.skillId, args, {
-            confirmed: raw.confirmed === true
-          });
-          const executable = execution.accepted === true || execution.status === 'completed';
+          const execution = this.missionCoordinator?.start?.(this, 'odyssey_skill', {
+            confirmed: raw.confirmed === true, taskId: raw.skillId, args
+          }) ?? { status: 'rejected', reason: 'mission_coordinator_unavailable' };
+          const executable = execution.accepted === true ||
+            execution.status === 'accepted' || execution.status === 'running' || execution.status === 'completed';
           return { ...execution, executable, dispatchAllowed: executable };
         }
         const skillId = raw.skillId.slice('odyssey_'.length);
@@ -1984,6 +2329,9 @@ class BedrockGameplayBridge {
         raw.skillId, { confirmed: raw.confirmed });
     }
     if (raw.action === 'learning_stop') {
+      const owner = this.missionCoordinator?.snapshot?.()?.active?.owner;
+      if (owner === 'voyager' || owner === 'odyssey')
+        return this.missionCoordinator.stop(this, 'learning_user_stopped');
       const workflowStopped = cancelBedrockOdysseyDependencyWorkflow(this, 'learning_user_stopped');
       const legacyWorkflowStopped = workflowStopped ? false :
         cancelBedrockOdysseyCraftWorkflow(this, 'learning_user_stopped');
@@ -2162,6 +2510,7 @@ class BedrockGameplayBridge {
       return result;
     }
     if (raw.action === 'stop_movement') {
+      this.missionCoordinator?.stop?.(this, 'user_stop');
       this.cancelPendingBlockPlacement('user_stop');
       this.gameplayAgent?.stop?.('user_stop');
       this.layerOne?.stop();
@@ -2200,6 +2549,8 @@ class BedrockGameplayBridge {
         return { status: 'rejected', reason: 'invalid_analog_vector' };
       if (this.blockBreaker?.snapshot()?.active)
         return { status: 'rejected', reason: 'block_action_busy' };
+      if (this.missionCoordinator?.snapshot?.()?.active?.owner === 'builder')
+        this.missionCoordinator.stop(this, 'manual_control_preempted');
       if (this.layerOne?.snapshot()?.safetyHold)
         return { status: 'rejected', reason: 'critical_health' };
       if (this.layerFour?.critical)
@@ -3500,6 +3851,10 @@ class BedrockGameplayBridge {
     this.watch = null;
     this.controlWatch = null;
     this.gameplayAgent?.stop?.('session_closed');
+    this.missionCoordinator?.reset?.(this, 'session_closed');
+    this.nemotronPlanner?.close?.();
+    this.nemotronStartedAgent = false;
+    this.nemotronStartedMission = null;
     this.pendingHotbarSelection = null;
     this.stackRequests.close('bedrock_session_closed');
     this.selectedHotbarSlot = null;

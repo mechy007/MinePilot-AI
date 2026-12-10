@@ -194,6 +194,84 @@ public final class WorldSessionProvider extends ContentProvider {
                         result.putStringArray("container_open_descriptions", descriptions.toArray(new String[0]));
                     }
                 }
+                JSONObject mission = gameplay.optJSONObject("mission");
+                if (mission != null) {
+                    JSONObject activeMission = mission.optJSONObject("active");
+                    JSONObject lastMission = mission.optJSONObject("last");
+                    JSONObject previewMission = mission.optJSONObject("preview");
+                    JSONObject builder = mission.optJSONObject("builder");
+                    result.putBoolean("mission_active", activeMission != null);
+                    JSONObject selected = activeMission != null ? activeMission : lastMission;
+                    if (activeMission != null) {
+                        String missionIdValue = activeMission.optString("missionId", "");
+                        String owner = activeMission.optString("owner", "");
+                        if (missionIdValue.matches("[a-z_]{1,40}")) result.putString("mission_id", missionIdValue);
+                        if (owner.matches("[a-z_]{1,32}")) result.putString("mission_owner", owner);
+                    } else if (lastMission != null) {
+                        String missionIdValue = lastMission.optString("missionId", "");
+                        String owner = lastMission.optString("owner", "");
+                        if (missionIdValue.matches("[a-z_]{1,40}")) result.putString("mission_id", missionIdValue);
+                        if (owner.matches("[a-z_]{1,32}")) result.putString("mission_owner", owner);
+                    }
+                    if (lastMission != null) {
+                        String state = lastMission.optString("status", "");
+                        String reason = lastMission.optString("reason", "");
+                        if (state.matches("[a-z_]{1,24}")) result.putString("mission_status", state);
+                        if (reason.matches("[a-zA-Z0-9_:.-]{1,96}"))
+                            result.putString("mission_reason", reason);
+                        result.putBoolean("mission_server_verified", lastMission.optBoolean("serverVerified", false));
+                        result.putInt("mission_verified_steps", Math.max(0, Math.min(100000,
+                                lastMission.optInt("verifiedSteps", 0))));
+                    }
+                    if (previewMission != null) {
+                        String state = previewMission.optString("status", "");
+                        String reason = previewMission.optString("reason", "");
+                        String previewMissionIdValue = previewMission.optString("missionId", "");
+                        if (state.matches("[a-z_]{1,24}")) result.putString("mission_preview_status", state);
+                        if (reason.matches("[a-zA-Z0-9_:.-]{1,96}"))
+                            result.putString("mission_preview_reason", reason);
+                        if (previewMissionIdValue.matches("[a-z_]{1,40}")) result.putString("mission_preview_id", previewMissionIdValue);
+                        String description = previewMission.optString("description", "");
+                        if (description.length() <= 180 &&
+                                description.matches("[a-zA-Z0-9 _·×,.-]{0,180}"))
+                            result.putString("mission_preview_description", description);
+                    }
+                    if (builder != null) {
+                        String state = builder.optString("status", "");
+                        String reason = builder.optString("reason", "");
+                        if (state.matches("[a-z_]{1,24}")) result.putString("mission_builder_status", state);
+                        if (reason.matches("[a-zA-Z0-9_:.-]{1,96}"))
+                            result.putString("mission_builder_reason", reason);
+                        result.putInt("mission_builder_completed", Math.max(0, Math.min(14,
+                                builder.optInt("completedBlocks", 0))));
+                        result.putInt("mission_builder_total", Math.max(0, Math.min(14,
+                                builder.optInt("totalBlocks", 0))));
+                    }
+                }
+                JSONObject nemotron = gameplay.optJSONObject("nemotron");
+                if (nemotron != null) {
+                    result.putBoolean("nemotron_enabled", nemotron.optBoolean("enabled", false));
+                    result.putBoolean("nemotron_configured", nemotron.optBoolean("configured", false));
+                    result.putInt("nemotron_calls_hour", Math.max(0, Math.min(60, nemotron.optInt("callsLastHour", 0))));
+                    result.putBoolean("nemotron_in_flight", nemotron.optBoolean("inFlight", false));
+                    for (String key : new String[]{"state", "reason", "provider", "lastError"}) {
+                        String value = nemotron.optString(key, "");
+                        if (value.matches("[a-zA-Z0-9_:.-]{1,120}"))
+                            result.putString("nemotron_" + key, value);
+                    }
+                    JSONObject decision = nemotron.optJSONObject("lastDecision");
+                    if (decision != null) {
+                        String intent = decision.optString("intent", "");
+                        if (intent.matches("[a-z_]{1,32}")) result.putString("nemotron_intent", intent);
+                    }
+                    JSONObject execution = nemotron.optJSONObject("lastExecution");
+                    if (execution != null) {
+                        String state = execution.optString("status", "");
+                        String reason = execution.optString("reason", "");
+                        if (state.matches("[a-z_]{1,32}")) result.putString("nemotron_execution", state);
+                        if (reason.matches("[a-zA-Z0-9_:.-]{1,120}")) result.putString("nemotron_execution_reason", reason);
+                    }
+                }
                 JSONObject agent = gameplay.optJSONObject("gameplayAgent");
                 if (agent != null) {
                     result.putBoolean("agent_active", agent.optBoolean("active",false));
@@ -758,6 +836,45 @@ public final class WorldSessionProvider extends ContentProvider {
                     result.putInt("terrain_decode_errors", terrain.optInt("decodeErrors", 0));
                     result.putBoolean("terrain_registry_ready", terrain.optBoolean("collisionClassificationReady", false));
                 }
+                JSONObject perception = gameplay.optJSONObject("perception");
+                JSONObject worldAwareness = perception == null ? null : perception.optJSONObject("worldAwareness");
+                if (worldAwareness != null) {
+                    String awarenessStatus = worldAwareness.optString("status", "");
+                    if (awarenessStatus.matches("[a-z_]{1,24}"))
+                        result.putString("perception_awareness_status", awarenessStatus);
+                    result.putBoolean("perception_awareness_fresh", worldAwareness.optBoolean("fresh", false));
+                    result.putInt("perception_awareness_age_ms", Math.max(0,
+                            Math.min(600000, worldAwareness.optInt("ageMs", 0))));
+                    JSONObject counts = worldAwareness.optJSONObject("counts");
+                    if (counts != null) {
+                        result.putInt("perception_players", Math.max(0, Math.min(32, counts.optInt("players", 0))));
+                        result.putInt("perception_hostiles", Math.max(0, Math.min(32, counts.optInt("hostiles", 0))));
+                        result.putInt("perception_passive", Math.max(0, Math.min(32, counts.optInt("passive", 0))));
+                        result.putInt("perception_drops", Math.max(0, Math.min(32, counts.optInt("drops", 0))));
+                    }
+                    JSONObject layers = worldAwareness.optJSONObject("layers");
+                    if (layers != null) {
+                        for (String layerName : new String[]{"primary", "secondary", "tertiary"}) {
+                            JSONObject awarenessLayerJson = layers.optJSONObject(layerName);
+                            if (awarenessLayerJson == null) continue;
+                            String layerStatus = awarenessLayerJson.optString("status", "");
+                            if (layerStatus.matches("[a-z_]{1,24}"))
+                                result.putString("perception_" + layerName + "_status", layerStatus);
+                            for (String measure : new String[]{"walkable", "blocked", "hazard", "unknown", "hostiles", "players"}) {
+                                result.putInt("perception_" + layerName + "_" + measure,
+                                        Math.max(0, Math.min(4096, awarenessLayerJson.optInt(measure, 0))));
+                            }
+                            if (awarenessLayerJson.has("radius"))
+                                result.putInt("perception_" + layerName + "_radius",
+                                        Math.max(0, Math.min(64, awarenessLayerJson.optInt("radius", 0))));
+                            if (awarenessLayerJson.has("coverage")) {
+                                double coverage = awarenessLayerJson.optDouble("coverage", 0);
+                                result.putFloat("perception_" + layerName + "_coverage",
+                                        (float) Math.max(0, Math.min(1, coverage)));
+                            }
+                        }
+                    }
+                }
                 JSONObject route = gameplay.optJSONObject("navigationRoute");
                 if (route != null) {
                     result.putString("terrain_route_status", route.optString("status", ""));
@@ -990,7 +1107,9 @@ public final class WorldSessionProvider extends ContentProvider {
                 !"plan_food".equals(action) && !"plan_shelter".equals(action) &&
                 !"plan_craft_planks".equals(action) && !"plan_workflow".equals(action) &&
                 !"review_checkpoint".equals(action) && !"advisor_mode".equals(action) &&
-                !"advisor_review".equals(action) &&
+                !"advisor_review".equals(action) && !"nemotron_mode".equals(action) &&
+                !"nemotron_review".equals(action) && !"mission_preview".equals(action) &&
+                !"mission_start".equals(action) && !"mission_stop".equals(action) &&
                 !"stop_movement".equals(action) && !"manual_move".equals(action) &&
                 !"manual_stop".equals(action) && !"immediate_respawn".equals(action) &&
                 !"verified_step".equals(action) &&
@@ -1005,6 +1124,8 @@ public final class WorldSessionProvider extends ContentProvider {
                 "autonomy_follow".equals(action) || "follow_player".equals(action) ||
                 "agent_start".equals(action) || "learning_start".equals(action) || "native_skill_start".equals(action) ||
                 "learning_propose".equals(action) || "learning_autopilot_start".equals(action) ||
+                "nemotron_mode".equals(action) || "nemotron_review".equals(action) ||
+                "mission_start".equals(action) ||
                 "odyssey_observe".equals(action) || "odyssey_execute".equals(action) || "experimental_break".equals(action)) && !confirmed) return;
         String requestId = UUID.randomUUID().toString();
         Path inbox = directory.resolve("gameplay-command.json");
@@ -1019,6 +1140,32 @@ public final class WorldSessionProvider extends ContentProvider {
                 String name = extras.getString("player_name", "");
                 if (!name.matches("[a-zA-Z0-9_ #.\\-]{1,32}")) return;
                 command.put("playerName", name);
+            }
+            if ("nemotron_mode".equals(action)) {
+                command.put("confirmed", true).put("enabled", extras.getBoolean("enabled", false));
+            }
+            if ("mission_preview".equals(action) || "mission_start".equals(action)) {
+                String missionId = extras.getString("mission_id", "");
+                if (!java.util.Arrays.asList("guardian_escort", "survival_patrol", "safe_exploration",
+                        "return_home", "retrieve_selected_drop", "voyager_skill", "builder_shelter_walls")
+                        .contains(missionId)) return;
+                command.put("missionId", missionId);
+                if ("guardian_escort".equals(missionId)) {
+                    String name = extras.getString("player_name", "").trim();
+                    if (!name.matches("[a-zA-Z0-9_ #.\\-]{1,32}")) return;
+                    command.put("playerName", name);
+                }
+                if ("voyager_skill".equals(missionId)) {
+                    String taskId = extras.getString("task_id", "");
+                    if (!taskId.matches("[a-z][a-z0-9_]{2,47}")) return;
+                    command.put("taskId", taskId);
+                }
+                String material = extras.getString("material", "").trim();
+                if (!material.isEmpty()) {
+                    if (!material.matches("minecraft:[a-z0-9_./-]{1,80}")) return;
+                    command.put("material", material);
+                }
+                if ("mission_start".equals(action)) command.put("confirmed", true);
             }
             if ("learning_start".equals(action)) {
                 String taskId = extras.getString("task_id", "");
@@ -1300,7 +1447,7 @@ public final class WorldSessionProvider extends ContentProvider {
                 "follow_player".equals(action) || "agent_start".equals(action) ||
                 "learning_start".equals(action) || "learning_propose".equals(action) ||
                 "learning_autopilot_start".equals(action) || "odyssey_observe".equals(action) ||
-                "experimental_break".equals(action))
+                "experimental_break".equals(action) || "nemotron_review".equals(action))
                 command.put("confirmed", true);
             Files.write(temporary, command.toString().getBytes(StandardCharsets.UTF_8),
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);

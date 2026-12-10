@@ -89,6 +89,17 @@ public final class DashboardActivity extends Activity {
     private Button gameplayAgentStart;
     private Button gameplayAgentStop;
     private TextView gameplayAgentState;
+    private TextView nemotronStatusText;
+    private Button nemotronModeButton;
+    private Button nemotronReviewButton;
+    private boolean nemotronEnabled;
+    private TextView missionStatusText;
+    private Button missionGuardianButton;
+    private Button missionSurvivalButton;
+    private Button missionExploreButton;
+    private Button missionBuilderPreviewButton;
+    private Button missionBuilderStartButton;
+    private Button missionStopButton;
     private TextView learningState;
     private Button learningStart;
     private Button learningStop;
@@ -315,6 +326,33 @@ public final class DashboardActivity extends Activity {
         showSignInReturnStatus(intent);
     }
 
+    private void showNemotronApiKeyDialog() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setTextColor(INK);
+        input.setHintTextColor(MUTED);
+        input.setHint("NVIDIA API key");
+        input.setAutofillHints((String[]) null);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Configure NVIDIA Nemotron")
+                .setMessage("Paste the NVIDIA Build API key. MinePilot stores it encrypted using Android Keystore and streams it only to the local Bedrock runtime. It is never placed in device-session.json or logged. NVIDIA trial services may record prompts and outputs; do not send private or confidential data.")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save securely", (dialog, which) -> {
+                    try {
+                        NvidiaApiKeyStore.save(this, input.getText().toString());
+                        input.setText("");
+                        show("Settings");
+                        showStatus("NVIDIA API key encrypted and saved. Rejoin the Bedrock world to pass the updated key to its runtime.");
+                    } catch (Exception failure) {
+                        input.setText("");
+                        showStatus("The NVIDIA key could not be stored securely. Check its length and device Keystore.");
+                    }
+                }).show();
+    }
+
     private void showSignInReturnStatus(Intent intent) {
         if (intent == null || !intent.hasExtra("sign_in_saved")) return;
         String result = intent.getStringExtra("sign_in_message");
@@ -467,6 +505,26 @@ public final class DashboardActivity extends Activity {
                 } else {
                     primaryButton("Sign in with Microsoft", () -> openBotFlow(null, false));
                 }
+                section("NVIDIA Nemotron · Strategic AI");
+                label(NvidiaApiKeyStore.configured(this)
+                        ? "NVIDIA API key saved with Android Keystore encryption. It is passed to the Bedrock runtime through a private pipe."
+                        : "No NVIDIA API key saved. Get an API key from NVIDIA Build, then save it here.", 13);
+                button("Save or replace NVIDIA API key", this::showNemotronApiKeyDialog);
+                if (NvidiaApiKeyStore.configured(this)) {
+                    button("Remove NVIDIA API key", () -> new android.app.AlertDialog.Builder(this)
+                            .setTitle("Remove NVIDIA API key?")
+                            .setMessage("Nemotron strategic decisions will stop working until a key is saved again.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Remove", (dialog, which) -> {
+                                if (nemotronEnabled) {
+                                    showStatus("Disable Nemotron in the world first, then remove the key. The active session keeps its in-memory key until it disconnects.");
+                                    return;
+                                }
+                                NvidiaApiKeyStore.forget(this);
+                                show("Settings");
+                            }).show());
+                }
+                label("The NVIDIA-hosted free prototype endpoint is subject to NVIDIA trial terms, availability and quotas. Do not send personal, private or confidential data.", 12);
                 section("Support");
                 button("Connection diagnostics", () -> show("Diagnostics"));
                 break;
@@ -603,7 +661,52 @@ public final class DashboardActivity extends Activity {
         gameplayAgentState = text("Gameplay agent inactive", 12, MUTED, false);
         gameplayAgentState.setPadding(0, dp(7), 0, dp(1));
         intelligencePanel.addView(gameplayAgentState);
+        nemotronStatusText = text(NvidiaApiKeyStore.configured(this)
+                ? "Nemotron · configured but disabled"
+                : "Nemotron · API key not configured", 12, MUTED, false);
+        nemotronStatusText.setPadding(0, dp(10), 0, dp(3));
+        intelligencePanel.addView(nemotronStatusText);
+        nemotronModeButton = actionButton("Enable NVIDIA Nemotron strategic mode", false,
+                () -> requestNemotronMode(!nemotronEnabled));
+        nemotronModeButton.setVisibility(View.GONE);
+        intelligencePanel.addView(nemotronModeButton, panelLayout(6));
+        nemotronReviewButton = actionButton("Request one Nemotron strategic review", false,
+                () -> requestGameplay("nemotron_review", true));
+        nemotronReviewButton.setVisibility(View.GONE);
+        intelligencePanel.addView(nemotronReviewButton, panelLayout(2));
         body.addView(intelligencePanel, panelLayout(10));
+
+        LinearLayout missionPanel = card();
+        missionPanel.addView(text("BEDROCK MISSION COMMANDER", 11, GRASS, true));
+        missionStatusText = text("Join a Bedrock world to inspect supported Guardian, Survival, Explorer and Builder missions.", 13, MUTED, false);
+        missionStatusText.setPadding(0, dp(8), 0, dp(5));
+        missionPanel.addView(missionStatusText);
+        missionGuardianButton = actionButton("Start Guardian escort · select visible player", true,
+                this::requestGuardianMission);
+        missionGuardianButton.setVisibility(View.GONE);
+        missionPanel.addView(missionGuardianButton, panelLayout(5));
+        missionSurvivalButton = actionButton("Start bounded Survival patrol", true,
+                () -> confirmMissionStart("survival_patrol", null));
+        missionSurvivalButton.setVisibility(View.GONE);
+        missionPanel.addView(missionSurvivalButton, panelLayout(5));
+        missionExploreButton = actionButton("Start safe Explorer mission", true,
+                () -> confirmMissionStart("safe_exploration", null));
+        missionExploreButton.setVisibility(View.GONE);
+        missionPanel.addView(missionExploreButton, panelLayout(5));
+        missionBuilderPreviewButton = actionButton("Preview verified 3×3 Builder shelter", false,
+                () -> requestMissionCommand("mission_preview", "builder_shelter_walls", null));
+        missionBuilderPreviewButton.setVisibility(View.GONE);
+        missionPanel.addView(missionBuilderPreviewButton, panelLayout(5));
+        missionBuilderStartButton = actionButton("Build 14-block shelter walls", true,
+                () -> confirmMissionStart("builder_shelter_walls", null));
+        missionBuilderStartButton.setVisibility(View.GONE);
+        missionPanel.addView(missionBuilderStartButton, panelLayout(5));
+        missionStopButton = actionButton("Stop current mission", false,
+                () -> requestMissionCommand("mission_stop", null, null));
+        missionStopButton.setVisibility(View.GONE);
+        missionPanel.addView(missionStopButton, panelLayout(5));
+        missionPanel.addView(text("Guardian follows one exact visible player and retreats from recognized threats; it does not attack. Builder places 14 full blocks as a two-high perimeter with a two-block-high doorway and no roof. Every block needs fresh terrain plus server-confirmed block and inventory updates. Manual control always takes priority.", 11, MUTED, false));
+        body.addView(missionPanel, panelLayout(10));
 
         LinearLayout learningPanel = card();
         learningPanel.addView(text("VOYAGER + ODYSSEY LEARNING", 11, GRASS, true));
@@ -1654,6 +1757,101 @@ public final class DashboardActivity extends Activity {
         if (healthMonitor != null) healthMonitor.update(current, worldRuntimeAvailable);
         if (lifeAnalytics != null) lifeAnalytics.update(current);
         if (firstPersonView != null) firstPersonView.update(current);
+        if (nemotronStatusText != null) {
+            nemotronEnabled = current.getBoolean("nemotron_enabled", false);
+            boolean configured = current.getBoolean("nemotron_configured", false);
+            String providerState = current.getString("nemotron_provider", "unconfigured");
+            String state = current.getString("nemotron_state", "unconfigured");
+            String reason = current.getString("nemotron_reason", "nvidia_key_not_configured");
+            String intent = current.getString("nemotron_intent", "none");
+            String execution = current.getString("nemotron_execution", "");
+            nemotronStatusText.setText("NVIDIA Nemotron · " + (nemotronEnabled ? "enabled" : "disabled")
+                    + " · " + state.replace('_', ' ')
+                    + "\nProvider: " + providerState.replace('_', ' ')
+                    + " · Requests this hour: " + current.getInt("nemotron_calls_hour") + "/12"
+                    + "\nLast intent: " + intent.replace('_', ' ')
+                    + (execution.isEmpty() ? "" : " · Executor: " + execution.replace('_', ' '))
+                    + "\nStatus: " + reason.replace('_', ' ')
+                    + (current.getString("nemotron_execution_reason", "").isEmpty() ? ""
+                        : "\nExecution note: " + current.getString("nemotron_execution_reason").replace('_', ' '))
+                    + "\nWorld awareness: " + current.getString("perception_awareness_status", "unavailable").replace('_', ' ')
+                    + " · " + (current.getBoolean("perception_awareness_fresh", false) ? "fresh" : "stale/unavailable")
+                    + "\nPrimary: " + current.getString("perception_primary_status", "unknown").replace('_', ' ')
+                    + " (" + current.getInt("perception_primary_hazard") + " hazards, "
+                    + current.getInt("perception_primary_unknown") + " unknown)"
+                    + "\nSecondary: " + current.getString("perception_secondary_status", "unknown").replace('_', ' ')
+                    + " · Tertiary: " + current.getString("perception_tertiary_status", "unknown").replace('_', ' ')
+                    + "\nEntities: " + current.getInt("perception_players") + " players · "
+                    + current.getInt("perception_hostiles") + " hostiles · "
+                    + current.getInt("perception_drops") + " drops"
+                    + "\nVoxel route: " + current.getString("terrain_route_status", "not planned").replace('_', ' ')
+                    + " · " + current.getInt("terrain_route_length") + " waypoints");
+            if (nemotronModeButton != null) {
+                nemotronModeButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+                nemotronModeButton.setEnabled(playing && configured);
+                nemotronModeButton.setText(configured
+                        ? (nemotronEnabled ? "Disable NVIDIA Nemotron strategic mode" : "Enable NVIDIA Nemotron strategic mode")
+                        : "Configure NVIDIA API key in Settings");
+            }
+            if (nemotronReviewButton != null) {
+                nemotronReviewButton.setVisibility(playing && nemotronEnabled ? View.VISIBLE : View.GONE);
+                nemotronReviewButton.setEnabled(playing && nemotronEnabled && !current.getBoolean("nemotron_in_flight", false));
+            }
+        }
+        if (missionStatusText != null) {
+            boolean missionActive = playing && current.getBoolean("mission_active", false);
+            String missionId = current.getString("mission_id", "none");
+            String missionState = current.getString("mission_status", missionActive ? "active" : "idle");
+            String missionReason = current.getString("mission_reason", "no_active_mission");
+            String owner = current.getString("mission_owner", "none");
+            String builderState = current.getString("mission_builder_status", "idle");
+            int builderCompleted = current.getInt("mission_builder_completed", 0);
+            int builderTotal = current.getInt("mission_builder_total", 14);
+            String previewId = current.getString("mission_preview_id", "");
+            String previewState = current.getString("mission_preview_status", "");
+            String previewReason = current.getString("mission_preview_reason", "");
+            StringBuilder status = new StringBuilder();
+            status.append(missionActive ? "MISSION ACTIVE · " : "MISSION · ")
+                    .append(missionId.replace('_', ' '))
+                    .append("\nState: ").append(missionState.replace('_', ' '))
+                    .append(" · Owner: ").append(owner.replace('_', ' '))
+                    .append("\nVerified steps: ").append(current.getInt("mission_verified_steps", 0))
+                    .append(" · Server complete: ").append(current.getBoolean("mission_server_verified", false) ? "yes" : "not yet");
+            if (!missionReason.isEmpty()) status.append("\nResult: ").append(missionReason.replace('_', ' '));
+            if ("builder_shelter_walls".equals(missionId) || !"idle".equals(builderState)) {
+                status.append("\nBuilder: ").append(builderState.replace('_', ' '))
+                        .append(" · ").append(builderCompleted).append(" / ")
+                        .append(builderTotal > 0 ? builderTotal : 14).append(" blocks server-confirmed");
+                String builderReason = current.getString("mission_builder_reason", "");
+                if (!builderReason.isEmpty()) status.append("\nBuilder detail: ").append(builderReason.replace('_', ' '));
+            }
+            if (!previewId.isEmpty()) {
+                status.append("\nLatest preview: ").append(previewId.replace('_', ' '))
+                        .append(" · ").append(previewState.replace('_', ' '));
+                if (!previewReason.isEmpty()) status.append("\nPreview gate: ").append(previewReason.replace('_', ' '));
+                String description = current.getString("mission_preview_description", "");
+                if (!description.isEmpty()) status.append("\n").append(description);
+            }
+            if (!playing) status.append("\nJoin a world to unlock mission controls.");
+            missionStatusText.setText(status.toString());
+            if (missionGuardianButton != null) missionGuardianButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+            if (missionSurvivalButton != null) missionSurvivalButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+            if (missionExploreButton != null) missionExploreButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+            if (missionBuilderPreviewButton != null) missionBuilderPreviewButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+            if (missionBuilderStartButton != null) missionBuilderStartButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+            if (missionStopButton != null) {
+                missionStopButton.setVisibility(missionActive ? View.VISIBLE : View.GONE);
+                missionStopButton.setEnabled(missionActive);
+            }
+            boolean idleForMission = playing && !missionActive && !current.getBoolean("agent_active", false)
+                    && !current.getBoolean("learning_active", false)
+                    && !current.getBoolean("learning_autopilot_enabled", false);
+            if (missionGuardianButton != null) missionGuardianButton.setEnabled(idleForMission);
+            if (missionSurvivalButton != null) missionSurvivalButton.setEnabled(idleForMission);
+            if (missionExploreButton != null) missionExploreButton.setEnabled(idleForMission);
+            if (missionBuilderPreviewButton != null) missionBuilderPreviewButton.setEnabled(idleForMission);
+            if (missionBuilderStartButton != null) missionBuilderStartButton.setEnabled(idleForMission);
+        }
         if (gameplayAgentState != null) {
             boolean active = playing && current.getBoolean("agent_active", false);
             String phaseName=current.getString("agent_phase", "idle").replace('_',' ');
@@ -2195,6 +2393,120 @@ public final class DashboardActivity extends Activity {
                     requestGameplay("plan_craft_planks", false, null,
                             material.getText().toString().trim(), count);
                 }).show();
+    }
+
+    private void requestNemotronMode(boolean enabled) {
+        String session = worldSessionId;
+        if (session.isEmpty()) {
+            showStatus("Join a friend-hosted Bedrock world before enabling Nemotron.");
+            return;
+        }
+        if (enabled && !NvidiaApiKeyStore.configured(this)) {
+            show("Settings");
+            showStatus("Save an NVIDIA API key before enabling Nemotron.");
+            return;
+        }
+        Bundle extras = new Bundle();
+        extras.putString("action", "nemotron_mode");
+        extras.putBoolean("confirmed", true);
+        extras.putBoolean("enabled", enabled);
+        int generation = worldViewGeneration;
+        worldReader.execute(() -> {
+            Bundle receipt = worldRequest("gameplay", session, extras);
+            boolean accepted = receipt != null && receipt.getBoolean("accepted", false);
+            runOnUiThread(() -> {
+                if (generation != worldViewGeneration || !dashboardVisible) return;
+                showStatus(accepted
+                        ? (enabled ? "Nemotron enable request queued. Provider readiness and strategic decisions will appear in the AI panel."
+                            : "Nemotron disable request queued. Any Nemotron-owned bounded task will be stopped safely.")
+                        : "Nemotron mode request could not be queued for this session.");
+            });
+        });
+    }
+
+    private void requestGuardianMission() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setTextColor(INK);
+        input.setHintTextColor(MUTED);
+        input.setHint("Exact visible Minecraft gamertag");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Choose Guardian escort target")
+                .setMessage("Enter the exact gamertag of a player currently visible in this Bedrock world. Guardian follows that player and retreats from recognized threats. It does not attack.")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Continue", (dialog, which) -> {
+                    String target = input.getText().toString().trim();
+                    if (!target.matches("[a-zA-Z0-9_ #.\\-]{1,32}")) {
+                        showStatus("Enter a valid visible gamertag.");
+                        return;
+                    }
+                    confirmMissionStart("guardian_escort", target);
+                }).show();
+    }
+
+    private void confirmMissionStart(String missionId, String playerName) {
+        String title;
+        String detail;
+        switch (missionId) {
+            case "guardian_escort":
+                title = "Start Guardian escort";
+                detail = "Follow the selected, currently visible player using the existing Bedrock agent. Retreat is allowed only on a verified safe route. No autonomous combat or weapon attacks are enabled.";
+                break;
+            case "survival_patrol":
+                title = "Start Survival patrol";
+                detail = "Start the existing bounded survival gameplay goal. MinePilot uses observed world state, verified terrain and its safety policy. It does not claim autonomous combat, eating or mining.";
+                break;
+            case "safe_exploration":
+                title = "Start safe exploration";
+                detail = "Explore only collision-classified, server-observed terrain within the existing agent's time and step budgets. Unknown terrain, manual control and safety holds stop the mission.";
+                break;
+            case "builder_shelter_walls":
+                title = "Build verified shelter walls";
+                detail = "Place 14 full blocks: a 3×3 perimeter, two blocks high, with a two-block-high doorway. There is no roof. MinePilot requires Survival mode, 14 server-observed full blocks in the selected hotbar stack, fresh air/support observations, and a server block update plus inventory decrement after every placement. One missing confirmation stops the build.";
+                break;
+            default:
+                showStatus("Unsupported mission.");
+                return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(detail + "\n\nOnly one mission may own gameplay at a time. Manual movement always has priority. You can stop the mission at any time.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Start mission", (dialog, which) ->
+                        requestMissionCommand("mission_start", missionId, playerName))
+                .show();
+    }
+
+    private void requestMissionCommand(String action, String missionId, String playerName) {
+        String session = worldSessionId;
+        if (session.isEmpty()) {
+            showStatus("Join a friend-hosted Bedrock world before starting a mission.");
+            return;
+        }
+        Bundle extras = new Bundle();
+        extras.putString("action", action);
+        if (missionId != null) extras.putString("mission_id", missionId);
+        if ("mission_start".equals(action)) extras.putBoolean("confirmed", true);
+        if (playerName != null) extras.putString("player_name", playerName);
+        int generation = worldViewGeneration;
+        worldReader.execute(() -> {
+            Bundle receipt = worldRequest("gameplay", session, extras);
+            boolean accepted = receipt != null && receipt.getBoolean("accepted", false);
+            String reason = receipt == null ? "no_runtime_receipt" : receipt.getString("reason", "");
+            runOnUiThread(() -> {
+                if (generation != worldViewGeneration || !dashboardVisible) return;
+                if (accepted) {
+                    showStatus("Mission command queued. MinePilot will report preflight and server-verified progress in the Mission Commander.");
+                } else {
+                    showStatus("Mission command was not queued" +
+                            (reason.isEmpty() ? "." : ": " + reason.replace('_', ' ') + "."));
+                }
+                refreshCommandCenter();
+            });
+        });
     }
 
     private void requestGameplay(String action, boolean confirmed) {

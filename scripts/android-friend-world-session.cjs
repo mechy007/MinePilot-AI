@@ -1,6 +1,6 @@
 'use strict';
 
-const { existsSync, readFileSync, renameSync, writeFileSync } = require('node:fs');
+const { existsSync, readFileSync, renameSync, writeFileSync, closeSync } = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { isIP } = require('node:net');
@@ -17,6 +17,8 @@ const { BedrockBlockBreakExecutor } = require('./bedrock-block-break.cjs');
 const { BedrockLifeSenses } = require('./bedrock-life-senses.cjs');
 const { MinePilotIntelligence } = require('./bedrock-intelligence-core.cjs');
 const { BedrockGameplayAgent } = require('./bedrock-gameplay-agent.cjs');
+const { BedrockNemotronClient } = require('./bedrock-nemotron-client.cjs');
+const { BedrockNemotronStrategicPlanner } = require('./bedrock-nemotron-strategic-planner.cjs');
 const { joinFriendWorld } = require('./android-friend-world-join.cjs');
 
 const ATTEMPT_TIMEOUT_MS = 90_000;
@@ -56,6 +58,20 @@ function androidNetworkInterfaces(readInterfaces, readAddresses) {
       return { android: addresses };
     }
   };
+}
+
+function readNvidiaKeyFd(fd) {
+  if (!Number.isInteger(fd) || fd < 0) return null;
+  let raw = '';
+  try {
+    raw = readFileSync(fd, 'utf8');
+  } catch {
+    return null;
+  } finally {
+    try { closeSync(fd); } catch {}
+  }
+  const key = raw.trim();
+  return key.length >= 20 && key.length <= 512 ? key : null;
 }
 
 function validateOwner(ownerXuid, botXuid) {
@@ -279,7 +295,9 @@ async function observeSession(client, publish, signal, getStage, timeoutMs = ATT
     autonomy: new VerifiedAutonomyRunner(),
     lifeSenses: new BedrockLifeSenses(),
     intelligence: new MinePilotIntelligence(),
-    gameplayAgent: new BedrockGameplayAgent()
+    gameplayAgent: new BedrockGameplayAgent(),
+    nemotronClient: gameplayOptions.nemotronClient,
+    nemotronPlanner: gameplayOptions.nemotronPlanner
   }).start() : null;
   let startGame = false;
   let spawn = false;
@@ -510,6 +528,11 @@ if (require.main === module) {
   (async () => {
     const configPath = path.join(__dirname, 'device-session.json');
     const config = existsSync(configPath) ? JSON.parse(readFileSync(configPath, 'utf8')) : {};
+    // The Android Keystore-backed key arrives through a private inherited pipe.
+    // device-session.json carries only the descriptor number, never the key.
+    const nvidiaApiKey = readNvidiaKeyFd(config.nvidiaKeyFd);
+    const nemotronClient = new BedrockNemotronClient({ apiKey: nvidiaApiKey });
+    const nemotronPlanner = new BedrockNemotronStrategicPlanner({ client: nemotronClient, maxCallsPerHour: 12 });
     record = runtimeLogger(config.logFile);
     const addressFile = path.join(__dirname, 'network-addresses.json');
     if (existsSync(addressFile)) {
@@ -553,11 +576,13 @@ if (require.main === module) {
         layerSixFactory: () => new LayerSixWorkflow(),
         layerSevenFactory: () => new LayerSevenAdvisor(),
         layerEightFactory: () => new LayerEightReadiness(),
-        addonNavigationFactory: () => new BedrockMotionArbiter()
+        addonNavigationFactory: () => new BedrockMotionArbiter(),
+        nemotronClient,
+        nemotronPlanner
       }
     });
   })().catch(() => publish({ phase: 'failed', stage: 'runtime' }))
     .finally(() => clearInterval(stop));
 }
 
-module.exports = { androidNetworkInterfaces, installNethernetTelemetry, installNonceUserChain, observeSession, run, shouldRetry, validateOwner };
+module.exports = { androidNetworkInterfaces, installNethernetTelemetry, installNonceUserChain, observeSession, readNvidiaKeyFd, run, shouldRetry, validateOwner };
