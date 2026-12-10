@@ -33,6 +33,7 @@ final class ExperienceFrameArchive implements AutoCloseable {
     private final AtomicBoolean inFlight = new AtomicBoolean(false);
     private volatile boolean enabled;
     private volatile boolean closed;
+    private volatile boolean ready;
     private long lastSampleAt;
     private volatile long totalBytes;
     private volatile int sampleCount;
@@ -61,8 +62,10 @@ final class ExperienceFrameArchive implements AutoCloseable {
             }
             if (Files.isRegularFile(metadata)) totalBytes = Math.min(MAX_BYTES + 1,
                     totalBytes + Files.size(metadata));
+            ready = true;
         } catch (Exception ignored) {
             totalBytes = MAX_BYTES + 1;
+            ready = true;
         }
     }
 
@@ -81,7 +84,7 @@ final class ExperienceFrameArchive implements AutoCloseable {
     }
 
     void submit(Bitmap frame, long capturedAtMs, long sequence) {
-        if (!enabled || closed || frame == null || frame.isRecycled() ||
+        if (!ready || !enabled || closed || frame == null || frame.isRecycled() ||
                 sampleCount >= MAX_SAMPLES || totalBytes >= MAX_BYTES ||
                 capturedAtMs < lastSampleAt || capturedAtMs - lastSampleAt < SAMPLE_INTERVAL_MS ||
                 !inFlight.compareAndSet(false, true)) return;
