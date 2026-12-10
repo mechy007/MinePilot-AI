@@ -330,7 +330,7 @@ async function observeSession(client, publish, signal, getStage, timeoutMs = ATT
       finished = true;
       clearTimeout(timeout);
       clearInterval(heartbeat);
-      gameplay?.stop();
+      const gameplayShutdown = gameplay?.stop();
       signal.removeEventListener('abort', stop);
       client.removeListener('close', closed);
       client.removeListener('start_game', onStartGame);
@@ -348,7 +348,9 @@ async function observeSession(client, publish, signal, getStage, timeoutMs = ATT
       try {
         client.close();
       } finally {
-        resolve({ phase: reason, stage: connectionStage ?? getStage(), ...details });
+        Promise.resolve(gameplayShutdown).catch(() => {}).then(() => {
+          resolve({ phase: reason, stage: connectionStage ?? getStage(), ...details });
+        });
       }
     }
     const stop = () => finish('stopped');
