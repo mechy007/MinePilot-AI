@@ -193,6 +193,7 @@ test('experience analysis CLI writes a checksummed report and safe codegen reque
   const request = JSON.parse(await fs.readFile(path.join(output, 'codegen-request.json'), 'utf8'));
   assert.equal(dataset.totals.validEvents, 3);
   assert.equal(dataset.integrity, 'sha256-per-file');
+  assert.equal(dataset.rawScreenshotsIncluded, true);
   assert.ok(dataset.files.some(item => item.path.endsWith('frame-000001.jpg')));
   assert.ok(report.candidates.some(candidate => candidate.operation === 'craft_table'));
   assert.equal(request.status, 'review_required');
