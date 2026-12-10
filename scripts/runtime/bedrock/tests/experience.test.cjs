@@ -7,6 +7,7 @@ const path = require('node:path');
 const { ExperienceRecorder, SCHEMA } = require('../experience/recorder.cjs');
 const { ExperienceLearner, analyzeExperienceEvents } = require('../experience/learner.cjs');
 const { createRuntimeExtensions } = require('../index.cjs');
+const { createDatasetManifest } = require('../../../experience-to-code.cjs');
 
 test('persistent experience recorder writes bounded JSONL and redacts unapproved fields', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'minepilot-experience-'));
@@ -141,4 +142,23 @@ test('runtime integration persists correlated server-confirmed action outcomes a
   assert.equal(mask.data.grid.length, 576);
   const manifest = JSON.parse(await fs.readFile(path.join(sessionDirectory, 'manifest.json'), 'utf8'));
   assert.equal(manifest.status, 'closed');
+});
+
+test('dataset manifest records relative file paths and SHA-256 checksums', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'minepilot-dataset-manifest-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const session = path.join(root, 'sessions', 'session-1');
+  await fs.mkdir(session, { recursive: true });
+  const file = path.join(session, 'events-0001.jsonl');
+  const contents = JSON.stringify({
+    schema: SCHEMA, sessionId: 'session-1', sequence: 1, at: 1,
+    type: 'action_result', data: { operation: 'mine', status: 'failed' }
+  }) + '\n';
+  await fs.writeFile(file, contents);
+  const manifest = createDatasetManifest(root, [file], [{}]);
+  assert.equal(manifest.totals.fileCount, 1);
+  assert.equal(manifest.totals.validEvents, 1);
+  assert.equal(manifest.files[0].path, 'sessions/session-1/events-0001.jsonl');
+  assert.match(manifest.files[0].sha256, /^[a-f0-9]{64}$/);
+  assert.equal(manifest.rawScreenshotsIncluded, false);
 });
