@@ -20,4 +20,17 @@ public class ManualMovementInputTest {
     @Test public void rejectsNonFiniteInput() {
         assertFalse(ManualMovementInput.hasMeaningfulVectorChange(Float.NaN, 0f, 0f, 1f));
     }
+
+    @Test public void normalJoystickReleaseEmitsNeutralInputForAnActiveTouch() {
+        final int[] releases = { 0 };
+        assertTrue(ManualMovementInput.finishTrackedTouch(true, () -> releases[0]++));
+        assertEquals(1, releases[0]);
+    }
+
+    @Test public void duplicateOrUntrackedJoystickReleaseDoesNotEmitAnotherNeutralInput() {
+        final int[] releases = { 0 };
+        assertFalse(ManualMovementInput.finishTrackedTouch(false, () -> releases[0]++));
+        assertFalse(ManualMovementInput.finishTrackedTouch(true, null));
+        assertEquals(0, releases[0]);
+    }
 }

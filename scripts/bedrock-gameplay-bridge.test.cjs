@@ -1931,6 +1931,55 @@ test('manual input mailbox persists held intent until terrain is ready and clear
 });
 
 
+test('missing manual-input mailbox immediately releases an active hold but is harmless at startup', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'minepilot-manual-missing-'));
+  const manualInputPath = join(directory, 'manual-input-state.json');
+  let releases = 0;
+  const movement = { releaseManual() { releases++; } };
+  const bridge = new BedrockGameplayBridge(new Client(), { manualInputPath, movement });
+  try {
+    bridge.pollManualInput();
+    assert.equal(releases, 0, 'a mailbox that has not been created is normal before the first touch');
+
+    bridge.manualInputState = {
+      active: true, status: 'accepted', reason: 'movement_controls_applied', expiresAt: 3000
+    };
+    bridge.manualActionLeaseToken = 'expired-or-active-lease';
+    bridge.lastManualInputRequestId = 'hold-one';
+    bridge.lastManualInputFingerprint = 'forward';
+    bridge.pollManualInput();
+
+    assert.equal(releases, 1, 'disappearing mailbox must immediately stop an accepted hold');
+    assert.equal(bridge.manualActionLeaseToken, null);
+    assert.equal(bridge.lastManualInputRequestId, null);
+    assert.equal(bridge.lastManualInputFingerprint, null);
+    assert.equal(bridge.snapshot().manualInput.reason, 'manual_input_missing');
+    assert.equal(bridge.snapshot().manualInput.active, false);
+  } finally {
+    bridge.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('malformed manual-input mailbox immediately releases the active hold', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'minepilot-manual-corrupt-'));
+  const manualInputPath = join(directory, 'manual-input-state.json');
+  writeFileSync(manualInputPath, '{not-json');
+  let releases = 0;
+  const movement = { releaseManual() { releases++; } };
+  const bridge = new BedrockGameplayBridge(new Client(), { manualInputPath, movement });
+  bridge.manualInputState = { active: true, status: 'accepted', expiresAt: 3000 };
+  try {
+    bridge.pollManualInput();
+    assert.equal(releases, 1);
+    assert.equal(bridge.snapshot().manualInput.reason, 'manual_input_read_failed');
+    assert.equal(bridge.snapshot().manualInput.active, false);
+  } finally {
+    bridge.stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('movement presence retries after spawn when terrain was not ready on the first attempt', () => {
   let now = 1000;
   let ready = false;

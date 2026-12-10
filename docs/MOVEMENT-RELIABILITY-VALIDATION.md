@@ -26,7 +26,7 @@ The test suite now includes coverage for:
 4. Rotation-only, normal-position, and teleport/reset `MovePlayer` packet handling.
 5. Android-style command inbox dispatch through the gameplay bridge, including execution receipts and manual release.
 6. Missing-subchunk retry around predicted chunk coordinates with a five-second per-column cooldown.
-7. Bounded autonomy continuing only when local physics predicts progress in the absence of a server correction, and stopping when neither source reports progress.
+7. Bounded autonomy continuing only when local physics predicts progress in the absence of a server correction, and stopping when neither source reports progress.\n8. Android joystick terminal-touch policy: tracked `ACTION_UP` and `ACTION_CANCEL` both end tracking with one neutral release; inactive touches do not emit duplicate releases.
 
 ## Required Android acceptance test
 
@@ -46,13 +46,18 @@ Record the APK version, Android version, world host version, whether each check 
 
 ### Stop-button and touch-interruption acceptance
 
-10. Hold the joystick in a movement direction. Without lifting that finger, press **STOP** with a second finger.
-11. Keep dragging the original joystick finger after pressing STOP. MinePilot must not resume movement from that still-held pointer. Release it normally.
-12. Repeat while holding jump, sprint, sneak or a look control. STOP must clear every held action and enqueue one final neutral stop, not intermediate movement pulses.
-13. Start moving, switch to another dashboard tab, and return. No old pointer may remain active.
-14. Start moving, background the app or lock the screen, then resume. The old touch must remain cancelled; movement should resume only after a fresh deliberate touch.
+A tracked normal joystick `ACTION_UP` and a system-delivered `ACTION_CANCEL` are both movement releases: each must emit exactly one neutral vector to cancel the held runtime input and repeat pulse. Emergency STOP and explicit lifecycle cancellation remain silent at the child-view level and emit one owner-level stop after all held controls are cleared. Emergency STOP and lifecycle cancellation remain silent at the child-view level and emit one owner-level stop after all pointers and buttons are cleared.
+
+10. Drag the joystick and lift the finger normally. The manual input should become neutral immediately; the repeat pulse must stop and the bot must not continue moving from the old vector.
+11. Hold the joystick in a movement direction. Without lifting that finger, press **STOP** with a second finger.
+12. Keep dragging the original joystick finger after pressing STOP. MinePilot must not resume movement from that still-held pointer. Release it normally.
+13. Repeat while holding jump, sprint, sneak or a look control. STOP must clear every held action and enqueue one final neutral stop, not intermediate movement pulses.
+14. Start moving, switch to another dashboard tab, and return. No old pointer may remain active.
+15. Start moving, background the app or lock the screen, then resume. The old touch must remain cancelled; movement should resume only after a fresh deliberate touch.
 
 For these checks, inspect the runtime log in order: Android submission attempt, runtime-queue receipt, controller observation, input-frame count and server-observed position. A queued stop is not proof that the controller released or that the server position stopped changing.
+
+Manual-input mailbox failures must fail closed: a missing file before the first hold is harmless, but a missing or malformed mailbox after a hold has been accepted must immediately release the controller and action lease.
 
 
 ## Foreground-service note
