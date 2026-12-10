@@ -24,6 +24,9 @@ function safeFile(root, relative) {
   const resolved = path.resolve(root, relative);
   if (!resolved.startsWith(path.resolve(root) + path.sep) || !fs.existsSync(resolved) ||
       !fs.statSync(resolved).isFile() || fs.lstatSync(resolved).isSymbolicLink()) throw new Error('Sample is missing or outside the dataset.');
+  const rootReal = fs.realpathSync(root);
+  const fileReal = fs.realpathSync(resolved);
+  if (!fileReal.startsWith(rootReal + path.sep)) throw new Error('Sample resolves outside the experience directory.');
   return resolved;
 }
 function labelName(value) {
