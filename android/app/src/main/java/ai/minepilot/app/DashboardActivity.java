@@ -103,8 +103,8 @@ public final class DashboardActivity extends Activity {
     private TextView learningState;
     private Button learningStart;
     private Button learningStop;
-    private Button learningAutopilot;
-    private boolean learningAutopilotEnabled;
+    private Button automaticModeButton;
+    private boolean automaticModeEnabled;
     private String learningNextTaskId = "";
     private Button experimentalBreak;
     private Button stopMovement;
@@ -741,9 +741,9 @@ public final class DashboardActivity extends Activity {
                 () -> requestGameplay("learning_stop", false));
         learningStop.setVisibility(View.GONE);
         body.addView(learningStop, panelLayout(8));
-        learningAutopilot = actionButton("Enable local autopilot", true, this::toggleLocalAutopilot);
-        learningAutopilot.setVisibility(View.GONE);
-        body.addView(learningAutopilot, panelLayout(8));
+        automaticModeButton = actionButton("Enable Automatic Mode", true, this::toggleAutomaticMode);
+        automaticModeButton.setVisibility(View.GONE);
+        body.addView(automaticModeButton, panelLayout(8));
 
         LinearLayout gameplay = card();
         gameplay.addView(text("GAMEPLAY TELEMETRY", 11, GRASS, true));
@@ -1898,7 +1898,7 @@ public final class DashboardActivity extends Activity {
                 ("completed".equals(odysseyWorkflowStatus) || "failed".equals(odysseyWorkflowStatus) ||
                  "cancelled".equals(odysseyWorkflowStatus) || "interrupted".equals(odysseyWorkflowStatus) ||
                  "blocked".equals(odysseyWorkflowStatus) || "rejected".equals(odysseyWorkflowStatus));
-        learningAutopilotEnabled = playing && current.getBoolean("learning_autopilot_enabled", false);
+        automaticModeEnabled = playing && current.getBoolean("automatic_mode_enabled", false);
         if (learningState != null) {
             if (!playing) {
                 learningState.setText("Connect to a Bedrock world to load reusable skills and curriculum.");
@@ -1916,6 +1916,12 @@ public final class DashboardActivity extends Activity {
                         + " · " + current.getString("odyssey_workflow_skill", "skill").replace('_', ' ')
                         + "\nResult: " + current.getString("odyssey_workflow_reason", odysseyWorkflowStatus)
                         .replace('_', ' '));
+            } else if (automaticModeEnabled) {
+                learningState.setText("AUTOMATIC MODE · "
+                        + current.getString("automatic_mode_phase", "starting").replace('_', ' ').toUpperCase(java.util.Locale.ROOT)
+                        + "\nStatus: " + current.getString("automatic_mode_reason", "arming").replace('_', ' ')
+                        + "\nCycles completed: " + current.getInt("automatic_mode_cycles_completed")
+                        + " · Server-verified steps: " + current.getInt("automatic_mode_verified_steps"));
             } else if (learningActive) {
                 learningState.setText("RUNNING · " + current.getString("learning_active_title", "Learning task")
                         + "\nGoal: " + current.getString("learning_active_goal", "unknown").replace('_', ' ')
@@ -1938,22 +1944,11 @@ public final class DashboardActivity extends Activity {
             }
         }
         if (learningState != null && playing && !odysseyWorkflowRunning && !odysseyWorkflowTerminal) {
-            String autopilotReason = current.getString("learning_autopilot_reason", "disabled");
-            if (learningAutopilotEnabled && !learningActive) {
-                learningState.setText("AUTOPILOT ARMED · Waiting for a supported task"
-                        + "\nStatus: " + autopilotReason.replace('_', ' ')
-                        + "\nRemaining tasks: " + current.getInt("learning_remaining_tasks")
-                        + " · Blocked by prerequisites: " + current.getInt("learning_blocked_tasks"));
-                String blocker = current.getString("learning_first_blocker", "");
-                String blockedTask = current.getString("learning_first_blocked_task", "");
-                if (!blocker.isEmpty()) {
-                    learningState.append("\nFirst blocker: " + blocker.replace('_', ' ')
-                            + (blockedTask.isEmpty() ? "" : " (" + blockedTask.replace('_', ' ') + ")"));
-                }
-            } else if (learningAutopilotEnabled) {
-                learningState.append("\nAutopilot: running the local curriculum");
-            } else if (!"disabled".equals(autopilotReason) && !learningActive) {
-                learningState.append("\nAutopilot: " + autopilotReason.replace('_', ' '));
+            if (automaticModeEnabled) {
+                learningState.append("\nAutomatic mode owns the gameplay agent until stopped.");
+                String lastReason = current.getString("automatic_mode_last_reason", "");
+                if (!lastReason.isEmpty())
+                    learningState.append("\nPrevious cycle: " + lastReason.replace('_', ' '));
             }
             learningState.append("\nODYSSEY library: " + current.getInt("odyssey_total")
                     + " skills · " + current.getInt("odyssey_ready") + " ready · "
@@ -1974,10 +1969,10 @@ public final class DashboardActivity extends Activity {
             learningStop.setText(odysseyWorkflowRunning && !learningActive
                     ? "Stop ODYSSEY workflow" : "Stop learning task");
         }
-        if (learningAutopilot != null) {
-            learningAutopilot.setVisibility(playing ? View.VISIBLE : View.GONE);
-            learningAutopilot.setText(learningAutopilotEnabled
-                    ? "Stop local autopilot" : "Enable local autopilot");
+        if (automaticModeButton != null) {
+            automaticModeButton.setVisibility(playing ? View.VISIBLE : View.GONE);
+            automaticModeButton.setText(automaticModeEnabled
+                    ? "Stop Automatic Mode" : "Enable Automatic Mode");
         }
         if (brainStatus != null) {
             if (!playing || !current.getBoolean("brain_available", false)) {
@@ -2537,17 +2532,17 @@ public final class DashboardActivity extends Activity {
         requestGameplay(action, confirmed, playerName, null, 0);
     }
 
-    private void toggleLocalAutopilot() {
-        if (learningAutopilotEnabled) {
-            requestGameplay("learning_autopilot_stop", false);
+    private void toggleAutomaticMode() {
+        if (automaticModeEnabled) {
+            requestGameplay("automatic_mode_stop", false);
             return;
         }
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Enable local autopilot")
-                .setMessage("MinePilot will run its built-in Bedrock tasks in sequence using deterministic local rules. No external AI prompt, cloud model or Kaggle GPU is required. It will only use currently supported, verified tasks; unknown terrain, unsafe vitals, failed server confirmation and run limits stop actions. Mining, combat, crafting and building are not enabled by this switch. You can stop autopilot at any time.")
+                .setTitle("Enable Automatic Mode")
+                .setMessage("After one confirmation, MinePilot will act without further gameplay commands. It uses its local survival controller to explore only verified safe terrain, collect currently observed drops and retreat from recognized nearby threats. It restarts bounded movement cycles only after verified progress. Unknown terrain, unsafe survival state, manual joystick input or missing server confirmation pauses or stops it. Manual controls take priority. Automatic mining, combat, eating, crafting and building are not enabled. You can stop the mode at any time.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Enable", (dialog, which) ->
-                        requestGameplay("learning_autopilot_start", true))
+                        requestGameplay("automatic_mode_start", true))
                 .show();
     }
 
