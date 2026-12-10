@@ -1105,6 +1105,13 @@ class BedrockGameplayBridge {
     return false;
   }
   hotbarSelectionSnapshot() {
+    const intent = this.pendingResourceGatherIntent;
+    if (intent && (this.clock() - intent.requestedAt < 0 || this.clock() - intent.requestedAt > 5000)) {
+      this.pendingResourceGatherIntent = null;
+      this.lastResourceGather = { status: 'stopped', reason: 'pickaxe_server_confirmation_timeout',
+        resource: intent.resource, position: { ...intent.position }, targetSource: intent.targetSource,
+        completedAt: this.clock() };
+    }
     const pending = this.pendingHotbarSelection;
     if (pending && this.clock() - pending.requestedAt > 5000) {
       this.lastHotbarSelection = { ...pending, status: 'timed_out',
@@ -2998,7 +3005,7 @@ class BedrockGameplayBridge {
     if (this.closed || !this.spawned || !this.position || this.dimension == null ||
         !this.positionUsable())
       return { status: 'rejected', reason: 'fresh_authenticated_bedrock_position_required' };
-    if (this.pendingResourceGather || this.blockBreaker?.snapshot?.()?.active)
+    if (this.pendingResourceGather || this.pendingResourceGatherIntent || this.blockBreaker?.snapshot?.()?.active)
       return { status: 'rejected', reason: 'resource_gathering_busy' };
     if (this.autonomy?.snapshot?.()?.active || this.gameplayAgent?.snapshot?.()?.active)
       return { status: 'rejected', reason: 'autonomous_movement_busy' };
@@ -3131,7 +3138,9 @@ class BedrockGameplayBridge {
     if (pending.timer) clearTimeout(pending.timer);
     this.lastResourceGather = {
       status, reason, resource: pending.resource, blockName: pending.blockName,
-      position: { ...pending.position }, blockChanged: pending.blockChanged,
+      position: { ...pending.position }, targetSource: pending.targetSource ?? 'explicit_position',
+      ...(pending.resumedAfterToolSelection ? { resumedAfterToolSelection: true } : {}),
+      blockChanged: pending.blockChanged,
       inventoryVerified: status === 'collected', inventoryDelta: inventoryDelta.map(item => ({ ...item })),
       completedAt: this.clock()
     };
