@@ -2389,6 +2389,9 @@ class BedrockGameplayBridge {
       const plan = resolveAddonCommand(raw.sourceAddon, raw.command, args, gameplaySkillManifest(this));
       if (plan.status !== 'preview') return plan;
       if (plan.special === 'stop_autonomy') {
+        this.automaticMode?.stop('addon_stay_mode');
+        this.missionCoordinator?.stop?.(this, 'addon_stay_mode');
+        this.cancelResourceGather('addon_stay_mode');
         cancelBedrockOdysseyDependencyWorkflow(this, 'addon_stay_mode');
         cancelBedrockOdysseyCraftWorkflow(this, 'addon_stay_mode');
         stopLearningTask(this, 'addon_stay_mode');
