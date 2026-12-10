@@ -28,11 +28,11 @@ function safeSessionId(value) {
 }
 function redactSecretText(value) {
   return value
-    .replace(/\\bBearer\\s+[A-Za-z0-9._~+/-]{16,}=?/gi, 'Bearer [REDACTED]')
-    .replace(/\\bnvapi-[A-Za-z0-9_-]{16,}\\b/gi, '[REDACTED]')
-    .replace(/\\bgh[pousr]_[A-Za-z0-9]{20,}\\b/g, '[REDACTED]')
-    .replace(/\\bsk-[A-Za-z0-9_-]{16,}\\b/g, '[REDACTED]')
-    .replace(/\\bAIza[0-9A-Za-z_-]{30,}\\b/g, '[REDACTED]');
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{16,}=?/gi, 'Bearer [REDACTED]')
+    .replace(/\bnvapi-[A-Za-z0-9_-]{16,}\b/gi, '[REDACTED]')
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, '[REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, '[REDACTED]')
+    .replace(/\bAIza[0-9A-Za-z_-]{30,}\b/g, '[REDACTED]');
 }
 function cleanValue(value, depth = 0, arrayLimit = 64) {
   if (depth > 4 || value == null) return value == null ? null : undefined;
