@@ -3896,6 +3896,9 @@ class BedrockGameplayBridge {
     if (this.visualObservationPath) {
       try { unlinkSync(this.visualObservationPath); } catch {}
     }
+    if (this.segmentationObservationPath) {
+      try { unlinkSync(this.segmentationObservationPath); } catch {}
+    }
     this.movement?.releaseManual?.();
     if (this.manualActionLeaseToken) {
       getBedrockSkillCoordinator(this).releaseActionLease('manual_control', this.manualActionLeaseToken, 'session_closed');
@@ -3950,7 +3953,7 @@ class BedrockGameplayBridge {
     this.listeners = [];
     this.players.clear();
     this.receivedChunks.clear();
-    this.runtimeExtensions?.close?.('session_closed');
+    return this.runtimeExtensions?.close?.('session_closed');
   }
 }
 
