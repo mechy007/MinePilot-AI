@@ -3055,7 +3055,7 @@ class BedrockGameplayBridge {
           networkId: this.pendingHotbarSelection.networkId,
           slot: this.pendingHotbarSelection.slot
         };
-        this.lastResourceGather = { status: 'awaiting_tool_confirmation', resource,
+        this.lastResourceGather = { state: 'awaiting_tool_confirmation', status: 'awaiting_tool_confirmation', resource,
           position: { ...position }, targetSource, autoResume: true,
           awaitingServerConfirmation: true };
         return { status: 'accepted', reason: 'pickaxe_selection_sent_waiting_for_server_equipment',
