@@ -173,6 +173,18 @@ function createRuntimeExtensions(options={}) {
      executable:false,waypoint:route.waypoint,jump:route.jump,waypointMode:route.waypointMode}
    :{status:'unverified',reason:route.reason,path:[],cost:null,expanded:route.expanded,executable:false};
  }
+ function ingestSegmentationBatch(batch){
+  const result=visual.ingestSegmentation(batch);
+  if(result?.status==='accepted'){
+   const snapshot=result.snapshot;
+   recordExperience('visual_observation',{sequence:snapshot.sequence,capturedAtMs:snapshot.capturedAtMs,
+    width:snapshot.width,height:snapshot.height,gridWidth:snapshot.gridWidth,gridHeight:snapshot.gridHeight,
+    categories:snapshot.categories,grid:snapshot.grid,source:'minecraft_scene_segmentation'});
+  }else if(result?.status==='rejected'){
+   recordExperience('system_event',{eventName:'scene_segmentation_rejected',reason:result.reason});
+  }
+  return result;
+ }
  function ingestVisualBatch(batch,context){
   const result=visual.ingest(batch,context);
   if(result?.status==='accepted'){
@@ -189,7 +201,7 @@ function createRuntimeExtensions(options={}) {
  }
  return {
   envelope,outcomes,obtain,safety,tasks,curriculum,recorder,experienceRecorder,experienceLearner,inventory,capabilities,actionRecovery,stuckRecovery,perception,taskExecution,
-  visual,ingestVisualBatch,visualSnapshot:()=>visual.snapshot(),recordExperience,
+  visual,ingestVisualBatch,ingestSegmentationBatch,visualSnapshot:()=>visual.snapshot(),recordExperience,
   detectCompatibility,
   events,world,plugins,registryAdapter,protocol,navigationGoals,navigationCosts,
   observeMovementSample:(sample)=>stuckRecovery.observe(sample),
