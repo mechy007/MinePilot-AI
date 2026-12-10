@@ -6,6 +6,7 @@ const {CapabilityRecoveryEngine}=require('./recovery/engine.cjs');
 const {ActionRecoveryCoordinator}=require('./recovery/action-coordinator.cjs');
 const {StuckRecovery}=require('./navigation/stuck-recovery.cjs');
 const {createWorldPerception}=require('./world/perception.cjs');
+const {createVisualIntelligence}=require('./vision/index.cjs');
 const {TaskExecutionCoordinator}=require('./tasks/execution-coordinator.cjs');
 const {ActionEnvelope}=require('./actions/envelope.cjs');
 const {OutcomeVerifier}=require('./actions/outcomes.cjs');
@@ -35,6 +36,7 @@ function createRuntimeExtensions(options={}) {
  const recorder=new RuntimeRecorder({clock}),events=new RuntimeEventBus({clock});
  const world=new WorldKnowledgeStore({clock,...(options.worldLimits??{})});
  const capabilities=new CapabilityRecoveryEngine({clock}),actionRecovery=new ActionRecoveryCoordinator({clock}),stuckRecovery=new StuckRecovery({clock}),perception=createWorldPerception(world,{clock});
+ const visual=createVisualIntelligence({clock});
  const taskExecution=new TaskExecutionCoordinator({runner:tasks,capabilities,adapter:options.taskAdapter});
  const plugins=new ReadOnlyPluginRegistry(options.pluginLimits);
  let lastCapabilityAssessment=null,lastStuckAssessment=null,lastCorrectionCount=0;
@@ -147,6 +149,7 @@ function createRuntimeExtensions(options={}) {
  }
  return {
   envelope,outcomes,obtain,safety,tasks,curriculum,recorder,inventory,capabilities,actionRecovery,stuckRecovery,perception,taskExecution,
+  visual,ingestVisualBatch:(batch,context)=>visual.ingest(batch,context),visualSnapshot:()=>visual.snapshot(),
   detectCompatibility,
   events,world,plugins,registryAdapter,protocol,navigationGoals,navigationCosts,
   observeMovementSample:(sample)=>stuckRecovery.observe(sample),
@@ -171,7 +174,7 @@ function createRuntimeExtensions(options={}) {
    taskRunner:tasks.snapshot(),capabilities:capabilities.snapshot(),actionRecovery:actionRecovery.snapshot(),
    capabilityAssessment:lastCapabilityAssessment??capabilities.assess({}),
    stuckRecovery:{...stuckRecovery.snapshot(),lastAssessment:lastStuckAssessment},
-   worldAwareness:lastWorldAwareness,
+   worldAwareness:lastWorldAwareness,visualPerception:visual.snapshot(),
    taskExecution:{configured:!!options.taskAdapter,runner:tasks.snapshot()},
    compatibilityDetection:detectCompatibility({gameVersion:options.gameVersion,protocol:options.protocol}),outcomes:outcomes.snapshot().slice(-16),curriculum:curriculum.snapshot(),
    diagnostics:{retainedEvents:recorder.events.length,recent:recorder.snapshot(12),recentPackets:recorder.packetSnapshot?.(24)??[]},
@@ -184,7 +187,7 @@ function createRuntimeExtensions(options={}) {
   }),
   close:(reason='session_closed')=>{
    if(closed)return;closed=true;tasks.cancel(reason);stuckRecovery.reset();capabilities.reset();actionRecovery.clear(reason);outcomes.clear();
-   plugins.close(reason);events.close();world.close();lastCapabilityAssessment=null;lastStuckAssessment=null;
+   plugins.close(reason);events.close();world.close();visual.close();lastCapabilityAssessment=null;lastStuckAssessment=null;
    lastWorldAwareness=null;lastWorldAwarenessAt=0;recorder.recordSystem('session_closed',{reason});
   }
  };

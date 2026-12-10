@@ -44,6 +44,14 @@ public final class WorldSessionProvider extends ContentProvider {
             return result;
         }
 
+        if ("vision".equals(method)) {
+            if (!id.isEmpty() && id.equals(sessionId) && status != null &&
+                    !Files.exists(status.resolveSibling("stop-session"))) {
+                writeVisionObservation(status.getParent(), extras, result);
+            }
+            return result;
+        }
+
         if ("gameplay".equals(method)) {
             if (!id.isEmpty() && id.equals(sessionId) && status != null &&
                     !Files.exists(status.resolveSibling("stop-session"))) {
@@ -1088,6 +1096,65 @@ public final class WorldSessionProvider extends ContentProvider {
             result.putString("queue_stage", active ? "manual_input_saved_locally" : "manual_input_released");
         } catch (Exception ignored) {
             // The input file is private to this session and never contains account credentials.
+        } finally {
+            try { Files.deleteIfExists(temporary); } catch (IOException ignored) {}
+        }
+    }
+
+    /** Accepts only bounded detection metadata, never screenshots or arbitrary files. */
+    private static void writeVisionObservation(Path directory, Bundle extras, Bundle result) {
+        if (directory == null || extras == null) return;
+        String raw = extras.getString("observation_json", "");
+        if (raw.isEmpty() || raw.length() > 20 * 1024) return;
+        Path temporary = directory.resolve("vision-observation-" + UUID.randomUUID() + ".tmp");
+        try {
+            JSONObject input = new JSONObject(raw);
+            if (!"minepilot.vision.v1".equals(input.optString("schema"))) return;
+            long sequence = input.optLong("sequence", -1);
+            long capturedAt = input.optLong("capturedAtMs", -1);
+            int width = input.optInt("width", 0);
+            int height = input.optInt("height", 0);
+            long now = System.currentTimeMillis();
+            if (sequence <= 0 || capturedAt < now - 2000 || capturedAt > now + 250 ||
+                    width < 64 || width > 8192 || height < 64 || height > 8192) return;
+            JSONArray source = input.optJSONArray("detections");
+            if (source == null || source.length() > 32) return;
+            JSONArray safe = new JSONArray();
+            for (int i = 0; i < source.length(); i++) {
+                JSONObject item = source.optJSONObject(i);
+                if (item == null) continue;
+                String label = item.optString("label", "").trim();
+                double score = item.optDouble("score", Double.NaN);
+                double left = item.optDouble("left", Double.NaN);
+                double top = item.optDouble("top", Double.NaN);
+                double right = item.optDouble("right", Double.NaN);
+                double bottom = item.optDouble("bottom", Double.NaN);
+                if (!label.matches("[a-zA-Z0-9 _:-]{1,48}") ||
+                        !Double.isFinite(score) || score < 0 || score > 1 ||
+                        !Double.isFinite(left) || !Double.isFinite(top) ||
+                        !Double.isFinite(right) || !Double.isFinite(bottom) ||
+                        left < 0 || top < 0 || right > 1 || bottom > 1 ||
+                        right <= left || bottom <= top) continue;
+                safe.put(new JSONObject().put("label", label).put("score", score)
+                        .put("left", left).put("top", top).put("right", right).put("bottom", bottom));
+            }
+            JSONObject output = new JSONObject().put("schema", "minepilot.vision.v1")
+                    .put("sequence", sequence).put("capturedAtMs", capturedAt)
+                    .put("width", width).put("height", height).put("detections", safe);
+            Files.write(temporary, output.toString().getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            Path destination = directory.resolve("vision-observation.json");
+            try {
+                Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
+            }
+            result.putBoolean("accepted", true);
+            result.putLong("sequence", sequence);
+            result.putInt("detections", safe.length());
+        } catch (Exception ignored) {
+            // Invalid observations are discarded without affecting Bedrock gameplay.
         } finally {
             try { Files.deleteIfExists(temporary); } catch (IOException ignored) {}
         }
