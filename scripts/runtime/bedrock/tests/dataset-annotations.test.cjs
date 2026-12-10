@@ -128,7 +128,7 @@ test('rejects forged image dimensions before allocating or exporting dataset lab
   const samplesPath = path.join(root, 'visual-dataset', 'samples.jsonl');
   const sample = JSON.parse(await fs.readFile(samplesPath, 'utf8'));
   sample.width = 9000;
-  await fs.writeFile(samplesPath, JSON.stringify(sample) + '\\n');
+  await fs.writeFile(samplesPath, JSON.stringify(sample) + '\n');
   const annotations = path.join(root, 'visual-dataset', 'annotations.jsonl');
   await fs.writeFile(annotations, '');
   assert.throws(() => prepareDataset(root, annotations, path.join(root, 'out')),
