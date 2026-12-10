@@ -6,6 +6,8 @@ const { analyzeExperienceEvents } = require('./runtime/bedrock/experience/learne
 
 const MAX_INPUT_BYTES = 64 * 1024 * 1024;
 const MAX_EVENTS = 250000;
+const MAX_DATASET_BYTES = 128 * 1024 * 1024;
+const MAX_DATASET_FILES = 8192;
 
 function findEventFiles(inputPath) {
   const stat = fs.statSync(inputPath);
@@ -32,7 +34,7 @@ function findDatasetFiles(inputPath) {
   const files = [];
   const stack = [inputPath];
   const allowed = /\.(?:json|jsonl|csv|md|jpg|jpeg)$/i;
-  while (stack.length && files.length < 8192) {
+  while (stack.length && files.length <= MAX_DATASET_FILES) {
     const current = stack.pop();
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       if (entry.isSymbolicLink()) continue;
@@ -44,6 +46,7 @@ function findDatasetFiles(inputPath) {
       }
     }
   }
+  if (files.length > MAX_DATASET_FILES || stack.length) throw new Error('Dataset contains too many files to scan safely.');
   return files.sort();
 }
 
@@ -69,12 +72,15 @@ function readExperienceEvents(files) {
 function createDatasetManifest(inputPath, files, events) {
   const root = fs.statSync(inputPath).isDirectory() ? inputPath : path.dirname(inputPath);
   let totalBytes = 0;
+  if (files.length > MAX_DATASET_FILES) throw new Error('Dataset contains too many files to inventory safely.');
   const inventory = files.map(file => {
+    const sizeBytes = fs.statSync(file).size;
+    totalBytes += sizeBytes;
+    if (totalBytes > MAX_DATASET_BYTES) throw new Error('Dataset exceeds the 128 MiB manifest limit.');
     const bytes = fs.readFileSync(file);
-    totalBytes += bytes.byteLength;
     return {
       path: path.relative(root, file).split(path.sep).join('/'),
-      sizeBytes: bytes.byteLength,
+      sizeBytes,
       sha256: createHash('sha256').update(bytes).digest('hex')
     };
   });
@@ -148,4 +154,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { findEventFiles, findDatasetFiles, readExperienceEvents, createDatasetManifest, main, MAX_INPUT_BYTES, MAX_EVENTS };
+module.exports = { findEventFiles, findDatasetFiles, readExperienceEvents, createDatasetManifest, main, MAX_INPUT_BYTES, MAX_EVENTS, MAX_DATASET_BYTES, MAX_DATASET_FILES };
