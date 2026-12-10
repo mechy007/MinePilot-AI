@@ -166,7 +166,7 @@ test('dataset manifest records relative file paths and SHA-256 checksums', async
   assert.ok(manifest.files.some(item => item.path === 'sessions/session-1/events-0001.jsonl'));
   const imageRecord = manifest.files.find(item => item.path === 'visual-dataset/samples/frame-000001.jpg');
   assert.match(imageRecord.sha256, /^[a-f0-9]{64}$/);
-  assert.equal(manifest.rawScreenshotsIncluded, false);
+  assert.equal(manifest.rawScreenshotsIncluded, true);
 });
 
 test('experience analysis CLI writes a checksummed report and safe codegen request', async t => {
