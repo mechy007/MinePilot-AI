@@ -6,7 +6,7 @@ Train and evaluate MinePilot visual models using screenshots and gameplay eviden
 
 ## Data sources
 
-1. Opt-in MinePilot Bedrock sessions: screenshots captured with Android MediaProjection, paired with timestamped Bedrock observations where available.
+1. Opt-in MinePilot Bedrock sessions: sparse screenshots captured with Android MediaProjection (one per five seconds, maximum 300 images/96 MiB), accompanied by a SHA-256 sidecar manifest. Screenshot sampling is OFF by default.
 2. Human-labelled scenes: bounding boxes for entities/objects and pixel masks for terrain classes.
 3. Public datasets: use only after reviewing the dataset, model checkpoint, annotations, source code, and redistribution licences independently.
 4. Synthetic scenes: use as supplementary data, never as the only held-out evaluation set.
@@ -70,4 +70,4 @@ Record the source URL, author, version, licence, model/checkpoint hash, training
 
 ## Privacy and consent
 
-Do not retain screenshots by default. Before implementing opt-in frame capture, add an explicit on-device setting, clear warning that Minecraft UI may show player names or chat, deletion controls, storage quotas, metadata stripping, and an export preview. A structured experience log is not a substitute for a labelled visual dataset.
+Do not retain screenshots by default. The implemented opt-in frame sampler warns that Minecraft UI may show player names, chat or coordinates, uses a 300-sample/96 MiB cap, saves locally and includes images only in a user-triggered ZIP export. A dataset deletion control and image redaction pipeline remain future work; users can clear the app's private dataset through Android app storage controls. A structured experience log is not a substitute for a labelled visual dataset.
