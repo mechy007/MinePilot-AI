@@ -49,6 +49,10 @@ A local command being queued, dispatched or accepted by the client is not proof 
 
 This evidence is useful for analysing operations that reach the runtime outcome recorder. It does not currently guarantee that every low-level Minecraft packet or every manual joystick frame is a separately learned task outcome.
 
+## Existing verified-skill curriculum integration
+
+When an action result identifies a known curriculum `skillId`, the runtime advances the existing verified-skill curriculum only if the result status is `ok`, the Bedrock server acknowledgement is true, and the postcondition is verified. The curriculum's own `autoStart` remains disabled; the next skill is a proposal for explicit confirmation. Generic operation patterns discovered by the experience learner remain candidates until replay validation and are not inserted into the live skill registry.
+
 ## Learning behaviour
 
 The learner maintains bounded operation counts, verified successes and failure reasons. By default, a reusable-skill proposal requires at least three verified successes; a recurring-failure proposal requires at least three matching explicit failures.
