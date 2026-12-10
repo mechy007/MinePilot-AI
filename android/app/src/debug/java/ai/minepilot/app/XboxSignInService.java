@@ -114,6 +114,11 @@ public final class XboxSignInService extends Service {
                 int exitCode;
                 JSONObject sessionConfig = new JSONObject().put("saveFd", savePipe[1].getFd())
                         .put("logFile", RuntimeLog.file(this).toString());
+                if (joining) {
+                    Path experienceRoot = getFilesDir().toPath().resolve("minepilot-experience");
+                    Files.createDirectories(experienceRoot.resolve("sessions"));
+                    sessionConfig.put("experienceDirectory", experienceRoot.toString());
+                }
                 RuntimeLog.record(this, "runtime_ready");
                 if (joining || friends) {
                     if (friends) {
