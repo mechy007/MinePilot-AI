@@ -20,7 +20,8 @@ test('persistent experience recorder writes bounded JSONL and redacts unapproved
     sequence: 7, capturedAtMs: 1000, width: 960, height: 540,
     detections: [{ label: 'creeper', score: 0.99, trackId: 'v1',
       serverCorroborated: true, box: { left: 0.1, top: 0.2, right: 0.4, bottom: 0.9 } }],
-    screenshot: 'must-not-be-recorded', chat: 'private text', xuid: '123456789', apiKey: 'secret'
+    screenshot: 'must-not-be-recorded', chat: 'private text', xuid: '123456789', apiKey: 'secret',
+    reason: 'authorization Bearer eyJhbGciOiJIUzI1NiJ9.signature.payload nvapi-0123456789abcdefghijklmnop'
   });
   assert.equal(event.schema, SCHEMA);
   assert.equal(event.data.detections[0].label, 'creeper');
@@ -28,12 +29,13 @@ test('persistent experience recorder writes bounded JSONL and redacts unapproved
   assert.equal(event.data.chat, undefined);
   assert.equal(event.data.xuid, undefined);
   assert.equal(event.data.apiKey, undefined);
+  assert.equal(event.data.reason, 'authorization Bearer [REDACTED] [REDACTED]');
   await recorder.close();
 
   const session = path.join(root, 'sessions', 'session-test');
   const log = await fs.readFile(path.join(session, 'events-0001.jsonl'), 'utf8');
   assert.match(log, /creeper/);
-  assert.doesNotMatch(log, /must-not-be-recorded|private text|123456789|secret/);
+  assert.doesNotMatch(log, /must-not-be-recorded|private text|123456789|secret|eyJhbGci|nvapi-0123456789/);
   const manifest = JSON.parse(await fs.readFile(path.join(session, 'manifest.json'), 'utf8'));
   assert.equal(manifest.status, 'closed');
   assert.equal(manifest.privacy.screenshotsStoredByDefault, false);
