@@ -13,9 +13,10 @@ The current `main` branch includes the merged Android Bedrock gameplay foundatio
 - PR #165: Android MediaProjection capture foundation with explicit consent, bounded in-memory frames and foreground-service lifecycle.
 - PR #166: local MediaPipe object-detection pipeline, model-import path, bounded tracking, visual-to-Bedrock association and conservative stop-only hazard response.
 - PR #167: persistent experience recording, verified-outcome learning, optional local screenshots, export with a separate screenshot opt-in, semantic-segmentation integration and human-reviewed dataset preparation.
+- PR #161: allowlisted Bedrock add-on behaviour adaptation, bounded automatic mode, fresh-target resource gathering, server-confirmed pickaxe selection/resume, and manual-control priority over autonomous tasks.
 - PR #162 was closed as superseded; its ACTION_CANCEL handling and JVM tests were incorporated into PR #160.
 
-PR #161 (Bedrock add-on behavior compatibility) remains under validation and is not merged yet.
+PR #161 (Bedrock add-on behavior compatibility) is merged after the combined bridge, add-on adapters, fresh-state checks, SDK contract suite, Android APK and ARM64 alignment validations passed.
 
 ## Important capability limits
 
