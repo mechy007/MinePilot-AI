@@ -40,6 +40,7 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
     private TextView state;
     private TextView metrics;
     private Switch datasetRecordingToggle;
+    private Switch includeScreenshotsOnExport;
     private ScreenCaptureService service;
     private boolean bound;
     private boolean waiting;
@@ -114,6 +115,11 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
                     : "Visual dataset recording disabled");
         });
         root.addView(datasetRecordingToggle);
+        includeScreenshotsOnExport = new Switch(this);
+        includeScreenshotsOnExport.setText("Include saved screenshots in ZIP export (OFF by default)");
+        includeScreenshotsOnExport.setTextColor(0xffffc078);
+        includeScreenshotsOnExport.setChecked(false);
+        root.addView(includeScreenshotsOnExport);
         Button importModel = new Button(this);
         importModel.setText("Import Minecraft .tflite model");
         importModel.setOnClickListener(v -> requestModel());
@@ -227,6 +233,8 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
 
     private void exportExperienceZip(Uri destination) {
         Path root = getFilesDir().toPath().resolve("minepilot-experience");
+        final boolean includeScreenshots = includeScreenshotsOnExport != null &&
+                includeScreenshotsOnExport.isChecked();
         state.setText("Preparing experience export…");
         new Thread(() -> {
             try (OutputStream raw = getContentResolver().openOutputStream(destination, "w")) {
@@ -240,9 +248,11 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
                         Path file = iterator.next();
                         if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) continue;
                         String name = file.getFileName().toString();
+                        boolean screenshot = name.toLowerCase(java.util.Locale.ROOT).endsWith(".jpg") ||
+                                name.toLowerCase(java.util.Locale.ROOT).endsWith(".jpeg");
+                        if (screenshot && !includeScreenshots) continue;
                         if (!(name.endsWith(".json") || name.endsWith(".jsonl") ||
-                                name.endsWith(".csv") || name.endsWith(".md") ||
-                                name.endsWith(".jpg") || name.endsWith(".jpeg"))) continue;
+                                name.endsWith(".csv") || name.endsWith(".md") || screenshot)) continue;
                         long size = Files.size(file);
                         if (size <= 0) continue;
                         total += size;
@@ -258,7 +268,10 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
                     }
                     zip.finish();
                 }
-                runOnUiThread(() -> state.setText("Experience data exported. The ZIP contains structured events and learning reports, not screenshots."));
+                final String exportNotice = includeScreenshots
+                        ? "Experience data exported, including opt-in screenshots. Review the ZIP before sharing."
+                        : "Experience data exported without screenshots. Screenshot inclusion is a separate opt-in.";
+                runOnUiThread(() -> state.setText(exportNotice));
             } catch (Exception error) {
                 runOnUiThread(() -> state.setText("Experience export failed: " + error.getClass().getSimpleName()));
             }
