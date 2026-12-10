@@ -211,12 +211,18 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
             state.setText("No MinePilot experience data exists yet. Join a Bedrock world and use the bot first.");
             return;
         }
-        Intent choose = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        choose.addCategory(Intent.CATEGORY_OPENABLE);
-        choose.setType("application/zip");
-        choose.putExtra(Intent.EXTRA_TITLE, "MinePilot-experience-data.zip");
-        try { startActivityForResult(choose, REQUEST_EXPERIENCE_EXPORT); }
-        catch (RuntimeException error) { state.setText("The Android file picker is unavailable."); }
+        Runnable openPicker = () -> {
+            Intent choose = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            choose.addCategory(Intent.CATEGORY_OPENABLE);
+            choose.setType("application/zip");
+            choose.putExtra(Intent.EXTRA_TITLE, "MinePilot-experience-data.zip");
+            try { startActivityForResult(choose, REQUEST_EXPERIENCE_EXPORT); }
+            catch (RuntimeException error) { state.setText("The Android file picker is unavailable."); }
+        };
+        if (service != null) {
+            state.setText("Finishing pending local visual samples before export…");
+            service.flushExperienceFrameArchive(openPicker);
+        } else openPicker.run();
     }
 
     private void exportExperienceZip(Uri destination) {
