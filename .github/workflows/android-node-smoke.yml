@@ -63,6 +63,10 @@ on:
       - android/app/src/main/java/ai/minepilot/app/DashboardActivity.java
       - scripts/bedrock-life-senses.cjs
       - scripts/bedrock-skill-manifest.cjs
+      - scripts/bedrock-addon-feature-adaptation.cjs
+      - scripts/bedrock-addon-feature-adaptation.test.cjs
+      - scripts/bedrock-addon-command-compatibility.cjs
+      - scripts/bedrock-addon-command-compatibility.test.cjs
       - scripts/bedrock-odyssey-observation-executor.cjs
       - scripts/bedrock-odyssey-observation-executor.test.cjs
       - scripts/bedrock-odyssey-native-integration.cjs
@@ -177,7 +181,7 @@ jobs:
               with ZipFile(BytesIO(apk.read("assets/bedrock-sdk.zip"))) as sdk:
                   for entry in ("node-smoke.cjs", "xbox-auth-probe.cjs",
                                 "friend-world-session.cjs", "android-friend-world-join.cjs", "bedrock-inventory-ledger.cjs",
-                                "bedrock-skill-coordinator.cjs", "bedrock-resource-progression.cjs", "bedrock-gameplay-transaction-suite.cjs", "bedrock-container-sessions.cjs", "bedrock-container-open.cjs", "bedrock-survival-placement.cjs", "bedrock-odyssey-native-integration.cjs",
+                                "bedrock-skill-coordinator.cjs", "bedrock-addon-feature-adaptation.cjs", "bedrock-addon-command-compatibility.cjs", "bedrock-resource-progression.cjs", "bedrock-gameplay-transaction-suite.cjs", "bedrock-container-sessions.cjs", "bedrock-container-open.cjs", "bedrock-survival-placement.cjs", "bedrock-odyssey-native-integration.cjs",
                                 "prismarine-world-client.mjs", "runtime/bedrock/index.cjs",
                                 "runtime/bedrock/events/event-bus.cjs",
                                 "runtime/bedrock/adapters/packet-normalizer.cjs",

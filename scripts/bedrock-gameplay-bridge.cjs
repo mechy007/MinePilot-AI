@@ -31,15 +31,16 @@ const { BedrockTerrainCheck } = require('./bedrock-terrain-check.cjs');
 const { BedrockBlockBreakExecutor } = require('./bedrock-block-break.cjs');
 const { gameplaySkillManifest, tickLearningEngine, tickBedrockSkillEcosystem, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, odysseyCapabilityStates, startBedrockNativeSkill, executeBedrockNativeObservation, planBedrockNativeOdysseySkill } = require('./bedrock-skill-manifest.cjs');
 const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skill-system.cjs');
+const { resolveAddonCommand } = require('./bedrock-addon-command-compatibility.cjs');
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
 const { PositionFeedback } = require('./runtime/bedrock/navigation/position-feedback.cjs');
 const { BedrockNemotronStrategicPlanner } = require('./bedrock-nemotron-strategic-planner.cjs');
 const { BedrockMissionCoordinator } = require('./bedrock-mission-coordinator.cjs');
+const { BedrockAutomaticMode } = require('./bedrock-gameplay-agent.cjs');
 
 const MAX_COMMAND_BYTES = 2048;
 const MAX_VISIBLE_PLAYERS = 64;
 const MAX_CHUNKS = 128;
-const COMMAND_ACTIONS = new Set(['status', 'inspect', 'wait', 'stay', 'set_home', 'plan_follow', 'plan_return', 'plan_collect', 'inspect_block', 'plan_food', 'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'advisor_mode', 'advisor_review', 'nemotron_mode', 'nemotron_review', 'mission_start', 'mission_preview', 'mission_stop', 'stop_movement', 'manual_move', 'manual_stop', 'immediate_respawn', 'autonomy_follow', 'follow_player', 'autonomy_stop', 'agent_start', 'agent_stop', 'verified_step', 'experimental_break', 'learning_start', 'native_skill_start', 'learning_stop', 'learning_propose', 'learning_autopilot_start', 'learning_autopilot_stop', 'odyssey_observe', 'odyssey_execute', 'plan_obtain']);
 const finitePosition = value => value && typeof value === 'object' &&
   ['x', 'y', 'z'].every(key => typeof value[key] === 'number' &&
     Number.isFinite(value[key]) && Math.abs(value[key]) <= 30_000_000);
@@ -136,6 +137,7 @@ class BedrockGameplayBridge {
     this.nemotronStartedMission = null;
     this.missionCoordinator = options.missionCoordinator ?? new BedrockMissionCoordinator({ clock: this.clock });
     this.nemotronPlanner?.onDecision && (this.nemotronPlanner.onDecision = plan => this.applyNemotronDecision(plan));
+    this.automaticMode = options.automaticMode ?? new BedrockAutomaticMode({ clock: this.clock });
     this.setInterval = options.setInterval ?? setInterval;
     this.clearInterval = options.clearInterval ?? clearInterval;
     this.spawned = false;
@@ -192,6 +194,7 @@ class BedrockGameplayBridge {
     this.pendingCraft = null;
     this.lastCraft = null;
     this.pendingResourceGather = null;
+    this.pendingResourceGatherIntent = null;
     this.lastResourceGather = null;
     this.selectedHotbarSlot = null;
     this.lastEquipmentAt = null;
@@ -467,6 +470,7 @@ class BedrockGameplayBridge {
   }
   startGame(packet) {
     if (!packet || typeof packet !== 'object') return;
+    this.automaticMode?.stop('new_world_session');
     stopLocalAutopilot(this, 'new_world_session');
     this.gameplayAgent?.stop?.('new_world_session');
     this.cancelPendingBlockPlacement('new_world_session');
@@ -505,6 +509,7 @@ class BedrockGameplayBridge {
     this.lastEquipmentSlot = null;
     this.lastEquipmentNetworkId = null;
     this.pendingHotbarSelection = null;
+    this.pendingResourceGatherIntent = null;
     this.lastHotbarSelection = null;
     this.terrain?.reset(this.dimension);
     this.terrainCheck?.reset?.();
@@ -1064,6 +1069,7 @@ class BedrockGameplayBridge {
       this.lastHotbarSelection = { ...pending, status: 'verified',
         verifiedAt: this.clock(), reason: 'server_mob_equipment_confirmed' };
       this.pendingHotbarSelection = null;
+      this.resumePendingResourceGatherAfterToolSelection(this.lastHotbarSelection);
     }
   }
   hotbarSelectionSnapshot() {
@@ -1072,12 +1078,56 @@ class BedrockGameplayBridge {
       this.lastHotbarSelection = { ...pending, status: 'timed_out',
         reason: 'server_equipment_confirmation_timeout' };
       this.pendingHotbarSelection = null;
+      this.failPendingResourceGatherIntent('server_equipment_confirmation_timeout', 'incomplete');
     }
     return {
       selectedSlot: this.selectedHotbarSlot,
       pending: this.pendingHotbarSelection ? { ...this.pendingHotbarSelection } : null,
       last: this.lastHotbarSelection ? { ...this.lastHotbarSelection } : null
     };
+  }
+  failPendingResourceGatherIntent(reason, status = 'incomplete') {
+    const intent = this.pendingResourceGatherIntent;
+    if (!intent) return false;
+    this.pendingResourceGatherIntent = null;
+    this.lastResourceGather = {
+      status, reason, resource: intent.resource, blockName: intent.blockName,
+      position: { ...intent.position }, targetSource: intent.targetSource,
+      blockChanged: false, inventoryVerified: false, completedAt: this.clock()
+    };
+    return true;
+  }
+  resumePendingResourceGatherAfterToolSelection(selection) {
+    const intent = this.pendingResourceGatherIntent;
+    if (!intent || selection?.status !== 'verified' ||
+        selection.slot !== intent.expectedSlot ||
+        selection.networkId !== intent.expectedNetworkId) return false;
+    this.pendingResourceGatherIntent = null;
+    if (this.clock() > intent.deadline)
+      return this.failDetachedResourceGatherIntent(intent, 'server_equipment_confirmation_timeout');
+    const observation = this.terrain?.blockObservation?.(
+      this.dimension, intent.position.x, intent.position.y, intent.position.z, 5000
+    );
+    if (typeof this.terrain?.blockObservation === 'function' &&
+        (observation?.fresh !== true || observation.name !== intent.blockName)) {
+      return this.failDetachedResourceGatherIntent(intent, 'resource_target_changed_or_observation_stale_after_tool_selection');
+    }
+    const result = this.startResourceGather(intent.skillId, intent.position, true);
+    if (result?.status === 'accepted') {
+      this.lastResourceGather = { ...this.lastResourceGather, resumedAfterToolSelection: true };
+      return result;
+    }
+    return this.failDetachedResourceGatherIntent(intent,
+      result?.reason ?? 'resource_gather_resume_failed', result);
+  }
+  failDetachedResourceGatherIntent(intent, reason, result = null) {
+    this.lastResourceGather = {
+      status: 'incomplete', reason, resource: intent.resource, blockName: intent.blockName,
+      position: { ...intent.position }, targetSource: intent.targetSource,
+      blockChanged: false, inventoryVerified: false, completedAt: this.clock(),
+      ...(result ? { resumeResult: { status: result.status ?? null, reason: result.reason ?? null } } : {})
+    };
+    return false;
   }
   selectHotbarTool(primitive) {
     this.hotbarSelectionSnapshot();
@@ -1432,6 +1482,7 @@ class BedrockGameplayBridge {
     this.layerSix?.dimensionChanged();
     this.layerSeven?.reset();
     this.addonNavigation?.reset();
+    this.automaticMode?.stop('dimension_changed');
     this.autonomy?.stop('dimension_changed');
     this.blockBreaker?.abort('dimension_changed');
     this.playerNames.clear();
@@ -2075,11 +2126,20 @@ class BedrockGameplayBridge {
         state: 'awaiting_server_confirmation', status: 'awaiting_server_confirmation',
         resource: this.pendingResourceGather.resource,
         blockName: this.pendingResourceGather.blockName, position: { ...this.pendingResourceGather.position },
+        targetSource: this.pendingResourceGather.targetSource,
         blockChanged: this.pendingResourceGather.blockChanged
+      } : this.pendingResourceGatherIntent ? {
+        state: 'awaiting_tool_confirmation', status: 'awaiting_tool_confirmation',
+        resource: this.pendingResourceGatherIntent.resource,
+        blockName: this.pendingResourceGatherIntent.blockName,
+        position: { ...this.pendingResourceGatherIntent.position },
+        expectedToolSlot: this.pendingResourceGatherIntent.expectedSlot,
+        deadline: this.pendingResourceGatherIntent.deadline
       } : this.lastResourceGather ? { ...this.lastResourceGather } : { state: 'idle' },
       ...(this.navigationRoute ? { navigationRoute: this.navigationRoute } : {}),
       ...(this.autonomy ? { autonomy: this.autonomy.snapshot() } : {}),
       ...(this.gameplayAgent ? { gameplayAgent: this.gameplayAgent.snapshot() } : {}),
+      automaticMode: this.automaticMode?.snapshot?.() ?? { enabled: false, phase: 'unavailable', reason: 'automatic_mode_unavailable' },
       ...(this.blockBreaker ? { blockBreak: this.blockBreaker.snapshot() } : {}),
       firstPerson: buildFirstPersonScene(this),
       controlRuntime: { ...this.controlTickStatus },
@@ -2187,12 +2247,6 @@ class BedrockGameplayBridge {
       return { status: 'rejected', reason: 'invalid_command' };
     }
     if (this.closed) return { status: 'rejected', reason: 'session_closed' };
-    const gameplayAgentBusy = this.gameplayAgent?.snapshot?.()?.active === true;
-    const missionBusy = this.missionCoordinator?.snapshot?.()?.active != null;
-    if ((gameplayAgentBusy || missionBusy) && ![
-      'status','inspect','agent_stop','autonomy_stop','stop_movement','manual_move','manual_stop',
-      'advisor_review','nemotron_mode','nemotron_review','mission_stop','mission_preview',
-      'learning_stop','learning_autopilot_stop','odyssey_observe'
     ].includes(raw.action))
       return { status: 'rejected', reason: missionBusy
         ? 'mission_owns_gameplay_stop_or_finish_first' : 'gameplay_agent_busy_stop_first' };
@@ -2200,7 +2254,7 @@ class BedrockGameplayBridge {
     // Stop, status and disabling suggestions remain possible when stale.
     if (this.layerEight && [
       'plan_follow', 'plan_return', 'plan_collect', 'inspect_block', 'plan_food',
-      'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'learning_start', 'native_skill_start', 'plan_obtain'
+      'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'learning_start', 'native_skill_start', 'addon_compatibility', 'plan_obtain'
     ].includes(raw.action)) {
       const preflight = this.layerEight.allowPreview(this.readinessInput());
       if (!preflight.allowed)
@@ -2305,12 +2359,16 @@ class BedrockGameplayBridge {
       return { status: 'rejected', reason: 'primitive_executor_unavailable' };
     }
     if (raw.action === 'agent_stop') {
+      if (this.automaticMode?.snapshot?.()?.enabled)
+        return this.automaticMode.stop('user_stopped');
       const learning = gameplaySkillManifest(this).learning;
       if (learning?.activeTask) return { status: 'rejected', reason: 'learning_task_owned_use_learning_stop' };
       return this.gameplayAgent?.stop?.('user_stopped') ??
         {status:'rejected',reason:'gameplay_agent_unavailable'};
     }
     if (raw.action === 'agent_start') {
+      if (this.automaticMode?.snapshot?.()?.enabled)
+        return { status: 'rejected', reason: 'automatic_mode_active_stop_first' };
       // Reconcile a completed learning run before a new goal can replace its snapshot.
       // Direct command callers get the same explicit lifecycle tick as the IPC loop.
       this.tickLearning();
@@ -2321,9 +2379,121 @@ class BedrockGameplayBridge {
       })??{status:'rejected',reason:'gameplay_agent_unavailable'};
     }
     if (raw.action === 'learning_start') {
+      if (this.automaticMode?.snapshot?.()?.enabled)
+        return { status: 'rejected', reason: 'automatic_mode_active_stop_first' };
       return this.missionCoordinator?.start?.(this, 'voyager_skill', {
         confirmed: raw.confirmed === true, taskId: raw.taskId
       }) ?? { status: 'rejected', reason: 'mission_coordinator_unavailable' };
+    }
+    if (raw.action === 'addon_compatibility') {
+      const args = raw.args && typeof raw.args === 'object' && !Array.isArray(raw.args) ? raw.args : {};
+      const plan = resolveAddonCommand(raw.sourceAddon, raw.command, args, gameplaySkillManifest(this));
+      if (plan.status !== 'preview') return plan;
+      if (plan.special === 'stop_autonomy') {
+        cancelBedrockOdysseyDependencyWorkflow(this, 'addon_stay_mode');
+        cancelBedrockOdysseyCraftWorkflow(this, 'addon_stay_mode');
+        stopLearningTask(this, 'addon_stay_mode');
+        stopLocalAutopilot(this, 'addon_stay_mode');
+        this.gameplayAgent?.stop?.('addon_stay_mode');
+        this.autonomy?.stop?.('addon_stay_mode');
+        return { status: 'ok', reason: 'autonomous_tasks_stopped', manualControlsUnaffected: true };
+      }
+      if (plan.special === 'inspect_world') {
+        const terrain = this.terrain?.snapshot?.() ?? {};
+        return { status: 'ok', readOnly: true, executed: false,
+          world: {
+            sessionClosed: this.closed === true,
+            spawned: this.spawned === true,
+            serverPositionFresh: this.positionUsable?.() === true,
+            worldReady: this.closed !== true && this.spawned === true &&
+              this.positionUsable?.() === true && this.dimension != null,
+            position: safePoint(this.position),
+            dimension: this.dimension ?? null,
+            serverPositionObservedAt: Number.isFinite(this.lastServerPositionAt) ? this.lastServerPositionAt : null,
+            decodedTerrainSections: Number.isInteger(terrain.decodedSections) ? terrain.decodedSections : 0,
+            terrainRegistryEntries: Number.isInteger(terrain.registryEntries) ? terrain.registryEntries : 0,
+            playerGameMode: this.playerGameMode ?? null
+          }
+        };
+      }
+      if (plan.special === 'inspect_survival' || plan.special === 'inspect_threats') {
+        if (plan.executable !== true)
+          return { status: 'blocked', readOnly: true,
+            reason: plan.targetSkillReason ?? 'bedrock_perception_capability_not_ready' };
+        const world = this.gameplayWorld?.() ?? {
+          closed: this.closed, spawned: this.spawned, position: this.position,
+          dimension: this.dimension, terrain: this.terrain, respawnState: this.respawnState
+        };
+        const survival = this.lifeSenses?.snapshot?.(world) ?? null;
+        if (!survival)
+          return { status: 'blocked', readOnly: true, reason: 'bedrock_survival_observation_unavailable' };
+        if (plan.special === 'inspect_threats')
+          return { status: 'ok', readOnly: true, executed: false,
+            threats: survival.nearbyEntities.filter(item => item?.hostile === true),
+            hostilesNearby: survival.hostilesNearby, observedAt: this.clock() };
+        return { status: 'ok', readOnly: true, executed: false, survival };
+      }
+      if (plan.special === 'inspect_inventory') {
+        const inventory = this.inventoryLedger?.playerInventory?.({ maxAgeMs: 10000 }) ?? null;
+        if (!inventory?.known || inventory.fresh !== true || inventory.fullSnapshotFresh !== true ||
+            inventory.registryKnown !== true || inventory.unresolvedItemCount !== 0)
+          return { status: 'blocked', reason: 'fresh_resolved_server_inventory_required', readOnly: true };
+        return { status: 'ok', reason: 'fresh_authoritative_inventory_observed', readOnly: true, executed: false,
+          inventory };
+      }
+      if (['consume_food', 'equip_item', 'open_container', 'transfer_items', 'drop_item', 'place_block'].includes(plan.special) &&
+          raw.confirmed !== true)
+        return { ...plan, reason: 'confirmation_required', dispatchAllowed: false };
+      if (!plan.executable)
+        return { ...plan, status: 'blocked', reason: plan.targetSkillReason ??
+          'required_bedrock_capability_not_ready', dispatchAllowed: false };
+      if (plan.special === 'consume_food')
+        return this.gameplayTransactions?.startConsumeFood?.(raw.requestId, args.sourceAddress, true) ??
+          { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      if (plan.special === 'equip_item')
+        return this.gameplayTransactions?.startEquip?.(raw.requestId, args.sourceAddress,
+          args.destinationAddress, true) ??
+          { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      if (plan.special === 'open_container')
+        return this.containerOpenExecutor?.start?.(raw.requestId, args.position, args.face ?? 1, true) ??
+          { status: 'blocked', reason: 'container_open_executor_unavailable' };
+      if (plan.special === 'transfer_items')
+        return this.gameplayTransactions?.startTransfer?.(raw.requestId, args.sourceAddress,
+          args.destinationAddress, args.count ?? 1, true) ??
+          { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      if (plan.special === 'drop_item')
+        return this.gameplayTransactions?.startDrop?.(raw.requestId, args.sourceAddress,
+          args.count ?? 1, true) ??
+          { status: 'blocked', reason: 'gameplay_transaction_executor_unavailable' };
+      if (plan.special === 'place_block')
+        return this.survivalPlacement?.start?.(raw.requestId, args.supportPosition,
+          args.face ?? 1, true) ??
+          { status: 'blocked', reason: 'survival_placement_executor_unavailable' };
+      if (raw.confirmed !== true && plan.requiresConfirmation)
+        return { ...plan, reason: 'confirmation_required', dispatchAllowed: false };
+      if (plan.targetSkillId.startsWith('odyssey_')) {
+        const executionArgs = plan.dispatch?.args ?? {};
+        const execution = startBedrockOdysseyDependencyWorkflow(this, plan.targetSkillId, executionArgs, {
+          confirmed: raw.confirmed === true
+        });
+        const executable = execution.accepted === true || execution.status === 'completed';
+        return { ...execution, executable, dispatchAllowed: executable, compatibilityRoute: 'addon_command',
+          targetSkillId: plan.targetSkillId, sourceAddon: plan.source, requestedCommand: plan.command };
+      }
+      const definition = NATIVE_SKILL_DEFINITIONS.find(item => item.id === plan.targetSkillId);
+      if (!definition) return { status: 'blocked', reason: 'mapped_bedrock_native_skill_not_registered',
+        targetSkillId: plan.targetSkillId };
+      if (definition.mode === 'read_only' && definition.observationPrimitive)
+        return executeBedrockNativeObservation(this, plan.targetSkillId, args);
+      if (plan.executable !== true)
+        return { ...plan, status: 'blocked', reason: plan.targetSkillReason ?? 'native_skill_preflight_blocked',
+          dispatchAllowed: false };
+      if (plan.targetSkillId === 'wood_gathering' || plan.targetSkillId === 'stone_gathering')
+        return this.startResourceGather(plan.targetSkillId, args.position, raw.confirmed === true);
+      const started = startBedrockNativeSkill(this, evaluateCapabilities(this), learningEngineFor(this),
+        plan.targetSkillId, { confirmed: raw.confirmed === true });
+      return { ...started, compatibilityRoute: 'addon_command', sourceAddon: plan.source,
+        requestedCommand: plan.command, targetSkillId: plan.targetSkillId };
     }
     if (raw.action === 'native_skill_start') {
       const definition = NATIVE_SKILL_DEFINITIONS.find(item => item.id === raw.skillId);
@@ -2368,6 +2538,8 @@ class BedrockGameplayBridge {
       const owner = this.missionCoordinator?.snapshot?.()?.active?.owner;
       if (owner === 'voyager' || owner === 'odyssey')
         return this.missionCoordinator.stop(this, 'learning_user_stopped');
+      if (this.automaticMode?.snapshot?.()?.enabled)
+        this.automaticMode.stop('learning_stop_requested');
       const workflowStopped = cancelBedrockOdysseyDependencyWorkflow(this, 'learning_user_stopped');
       const legacyWorkflowStopped = workflowStopped ? false :
         cancelBedrockOdysseyCraftWorkflow(this, 'learning_user_stopped');
@@ -2376,7 +2548,21 @@ class BedrockGameplayBridge {
         ? { status: 'accepted', reason: 'odyssey_workflow_cancelled' }
         : learningResult;
     }
+    if (raw.action === 'automatic_mode_start') {
+      const engine = learningEngineFor(this);
+      if (engine?.activeRun && engine.activeRun.owner !== 'autopilot')
+        return { status: 'rejected', reason: 'manual_learning_task_active' };
+      if (this.autonomy?.snapshot?.()?.active)
+        return { status: 'rejected', reason: 'follow_autonomy_busy' };
+      stopLocalAutopilot(this, 'automatic_mode_preempted');
+      return this.automaticMode.start(this, { confirmed: raw.confirmed });
+    }
+    if (raw.action === 'automatic_mode_stop') {
+      return this.automaticMode.stop('user_disabled_automatic_mode');
+    }
     if (raw.action === 'learning_autopilot_start') {
+      if (this.automaticMode?.snapshot?.()?.enabled)
+        return { status: 'rejected', reason: 'automatic_mode_active_stop_first' };
       return startLocalAutopilot(this, { confirmed: raw.confirmed });
     }
     if (raw.action === 'learning_autopilot_stop') {
@@ -2393,6 +2579,7 @@ class BedrockGameplayBridge {
         ?? {status:'rejected',reason:'block_break_unavailable'};
     }
     if(raw.action === 'autonomy_stop') {
+      this.automaticMode?.stop('user_stopped');
       this.gameplayAgent?.stop?.('user_stopped');
       this.autonomy?.stop('user_stopped');
       return {status:'ok',reason:'autonomy_stopped'};
@@ -2547,6 +2734,7 @@ class BedrockGameplayBridge {
     }
     if (raw.action === 'stop_movement') {
       this.missionCoordinator?.stop?.(this, 'user_stop');
+      this.automaticMode?.stop('user_stop');
       this.cancelPendingBlockPlacement('user_stop');
       this.gameplayAgent?.stop?.('user_stop');
       this.layerOne?.stop();
@@ -2786,10 +2974,8 @@ class BedrockGameplayBridge {
           const observation = this.terrain.blockObservation(this.dimension, x, y, z, maxAgeMs);
           if (observation?.fresh !== true || typeof observation.name !== 'string')
             continue;
-          const isTarget = resource === 'wood'
-            ? /^minecraft:(?:stripped_)?[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(observation.name) &&
-              (typeof options.blockName !== 'string' || observation.name === options.blockName)
-            : observation.name === 'minecraft:stone';
+          const isTarget = this.resourceDropCandidates(resource, observation.name) !== null &&
+            (typeof options.blockName !== 'string' || observation.name === options.blockName);
           if (!isTarget) continue;
           const distance = Math.hypot(x + 0.5 - center.x, y + 0.5 - center.y, z + 0.5 - center.z);
           if (!Number.isFinite(distance) || distance > 4.5) continue;
@@ -2826,13 +3012,32 @@ class BedrockGameplayBridge {
     if (this.closed || !this.spawned || !this.position || this.dimension == null ||
         !this.positionUsable())
       return { status: 'rejected', reason: 'fresh_authenticated_bedrock_position_required' };
+    if (this.pendingResourceGatherIntent)
+      return { status: 'rejected', reason: 'resource_gather_tool_selection_pending' };
     if (this.pendingResourceGather || this.blockBreaker?.snapshot?.()?.active)
       return { status: 'rejected', reason: 'resource_gathering_busy' };
     if (this.autonomy?.snapshot?.()?.active || this.gameplayAgent?.snapshot?.()?.active)
       return { status: 'rejected', reason: 'autonomous_movement_busy' };
-    if (!position || !['x','y','z'].every(key => Number.isInteger(position[key])))
+    let targetPosition = position;
+    let targetSource = 'explicit_block_position';
+    if (targetPosition == null) {
+      targetPosition = this.findNearbyResourceTarget(resource, { radius: 4, maxAgeMs: 5000 });
+      targetSource = 'fresh_nearby_decoded_terrain';
+      if (!targetPosition)
+        return { status: 'rejected', reason: 'no_fresh_nearby_resource_target_observed',
+          targetSelection: 'bounded_scan_requires_recent_decoded_block_observations' };
+    } else if (!['x','y','z'].every(key => Number.isInteger(targetPosition[key]))) {
       return { status: 'rejected', reason: 'integer_block_position_required' };
-    const blockName = this.terrain?.blockName?.(this.dimension, position.x, position.y, position.z);
+    }
+    const blockName = this.terrain?.blockName?.(this.dimension,
+      targetPosition.x, targetPosition.y, targetPosition.z);
+    const targetObservation = this.terrain?.blockObservation?.(
+      this.dimension, targetPosition.x, targetPosition.y, targetPosition.z, 5000
+    );
+    if (typeof this.terrain?.blockObservation === 'function' &&
+        (targetObservation?.fresh !== true || targetObservation.name !== blockName))
+      return { status: 'rejected', reason: 'fresh_server_observed_resource_target_required',
+        observedBlock: blockName ?? null };
     const candidates = this.resourceDropCandidates(resource, blockName);
     if (!candidates) return { status: 'rejected', reason: 'selected_block_is_not_a_supported_resource_target',
       observedBlock: blockName ?? null };
@@ -2856,16 +3061,31 @@ class BedrockGameplayBridge {
       this.selectedHotbarSlot === this.lastHotbarSelection.slot;
     if (resource === 'stone' && !heldPickaxeVerified) {
       const selection = this.selectHotbarTool('equipPickaxe');
+      if (selection.status === 'accepted' && this.pendingHotbarSelection) {
+        const selected = this.pendingHotbarSelection;
+        this.pendingResourceGatherIntent = {
+          skillId, resource, blockName, position: { ...targetPosition }, targetSource,
+          requestedAt: this.clock(), deadline: selected.requestedAt + 5000,
+          expectedSlot: selected.slot, expectedNetworkId: selected.networkId
+        };
+        this.lastResourceGather = {
+          status: 'awaiting_tool_confirmation', reason: 'pickaxe_selection_sent_waiting_server_equipment',
+          resource, blockName, position: { ...targetPosition }, targetSource,
+          tool: selected.itemName, toolSlot: selected.slot, awaitingServerConfirmation: true
+        };
+        return { status: 'accepted',
+          reason: 'pickaxe_selection_sent_gather_will_resume_after_server_equipment_confirmation',
+          resource, blockName, position: { ...targetPosition }, targetSource,
+          toolSelection: selection, awaitingServerConfirmation: true, autoResume: true };
+      }
       return { status: 'blocked',
-        reason: selection.status === 'accepted'
-          ? 'pickaxe_selection_sent_wait_for_server_confirmation_then_retry'
-          : selection.reason ?? 'server_confirmed_pickaxe_selection_required',
+        reason: selection.reason ?? 'server_confirmed_pickaxe_selection_required',
         toolSelection: selection };
     }
-    const started = this.blockBreaker?.start(this, position, true);
+    const started = this.blockBreaker?.start(this, targetPosition, true);
     if (started?.status !== 'accepted') return started ?? { status: 'rejected', reason: 'block_break_unavailable' };
     const pending = {
-      resource, blockName, position: { ...position }, candidates,
+      resource, blockName, position: { ...targetPosition }, targetSource, candidates,
       baseline: Object.fromEntries(candidates.map(name => [name, sumItem(inventory, name)])),
       inventoryRevision: inventory.revision, inventoryGeneration: inventory.generation,
       startedAt: this.clock(), blockChanged: false, timer: null
@@ -2880,10 +3100,10 @@ class BedrockGameplayBridge {
     this.pendingResourceGather = pending;
     this.lastResourceGather = {
       status: 'awaiting_server_confirmation', resource, blockName,
-      position: { ...position }, blockChanged: false, inventoryVerified: false
+      position: { ...targetPosition }, targetSource, blockChanged: false, inventoryVerified: false
     };
     return { status: 'accepted', reason: 'single_block_resource_gather_started_waiting_for_server_evidence',
-      resource, blockName, position: { ...position }, awaitingServerConfirmation: true };
+      resource, blockName, position: { ...targetPosition }, targetSource, awaitingServerConfirmation: true };
   }
 
   observePendingResourceBlock(packet) {
@@ -2942,8 +3162,11 @@ class BedrockGameplayBridge {
   }
 
   cancelResourceGather(reason = 'cancelled') {
-    if (!this.pendingResourceGather) return false;
-    return this.finishResourceGather('stopped', reason);
+    if (!this.pendingResourceGather)
+      return this.failPendingResourceGatherIntent(reason, 'stopped');
+    const stopped = this.finishResourceGather('stopped', reason);
+    this.pendingResourceGatherIntent = null;
+    return stopped;
   }
 
   selectHotbarItem(itemName) {
@@ -3431,19 +3654,7 @@ class BedrockGameplayBridge {
     // runner has its own request correlation and only advances on server proof.
     let failed = false;
     try { tickBedrockSkillEcosystem(this); } catch { failed = true; }
-    let dependencyOwnsTableTick = false;
-    try {
-      const dependencyBeforeTick = snapshotBedrockOdysseyDependencyWorkflow(this);
-      tickBedrockOdysseyDependencyWorkflow(this);
-      dependencyOwnsTableTick = dependencyBeforeTick?.status === 'running' &&
-        dependencyBeforeTick?.activeStep?.skillId === 'prepare_crafting_table_session';
-    } catch { failed = true; }
-    // The dependency engine advances the setup machine itself while it owns
-    // this step. Direct setup runs are advanced here only when no dependency
-    // step already ticked it, preventing two transitions in one control cycle.
-    if (!dependencyOwnsTableTick) {
-      try { this.tickCraftingTableSetup(); } catch { failed = true; }
-    }
+    try { this.automaticMode?.tick?.(); } catch { failed = true; }
     this.learningTickStatus = failed
       ? { state: 'error', reason: 'learning_or_odyssey_tick_failed' }
       : { state: 'healthy', reason: 'runtime_tick_ok' };
@@ -3816,6 +4027,15 @@ class BedrockGameplayBridge {
         ...(Number.isInteger(result.selectedSlot) ? { selectedSlot: result.selectedSlot } : {}),
         awaitingServerConfirmation: result.awaitingServerConfirmation === true
       } : {}),
+      ...(command?.action === 'addon_compatibility' ? { addonCommand: {
+        sourceAddon: typeof command.sourceAddon === 'string' ? command.sourceAddon : null,
+        command: typeof command.command === 'string' ? command.command : null,
+        targetSkillId: typeof result.targetSkillId === 'string' ? result.targetSkillId : null,
+        compatibility: result.compatible === true,
+        status: typeof result.status === 'string' ? result.status : 'unknown',
+        reason: typeof result.reason === 'string' ? result.reason.slice(0, 120) : null,
+        dispatchAccepted: result.accepted === true || result.status === 'accepted' || result.status === 'ok'
+      } } : {}),
       ...(command?.action === 'odyssey_observe' && result.status === 'ok' ? {
         primitive: result.primitive, result: result.result, observedAt: result.observedAt,
         verifiedBy: result.verifiedBy, readOnly: true, executed: false
@@ -3992,6 +4212,7 @@ class BedrockGameplayBridge {
     this.containerOpenExecutor?.close?.('session_closed');
     this.pendingGameplayTransactionCompletions.clear();
     this.closed = true;
+    this.automaticMode?.stop('session_closed');
     stopLocalAutopilot(this, 'session_closed');
     if (this.watch) this.clearInterval(this.watch);
     if (this.controlWatch) this.clearInterval(this.controlWatch);

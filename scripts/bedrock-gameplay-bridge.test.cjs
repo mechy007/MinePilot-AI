@@ -36,6 +36,42 @@ function initialized(client, bridge) {
   // later tests assert zero unsolicited *gameplay* input packets.
   client.sent.length = 0;
 }
+test('automatic mode start and stop commands reach the session controller', () => {
+  const client = new Client();
+  const calls = [];
+  let enabled = false;
+  const automaticMode = {
+    snapshot() { return { enabled }; },
+    start(world, options) {
+      calls.push({ action: 'start', world, options });
+      enabled = true;
+      return { status: 'accepted', reason: 'automatic_survival_mode_started' };
+    },
+    stop(reason) {
+      calls.push({ action: 'stop', reason });
+      enabled = false;
+      return { status: 'ok', reason: 'automatic_mode_stopped' };
+    }
+  };
+  const bridge = new BedrockGameplayBridge(client, { automaticMode });
+  const started = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'automatic-mode-start',
+    action: 'automatic_mode_start', confirmed: true
+  });
+  assert.equal(started.status, 'accepted');
+  assert.equal(calls[0].action, 'start');
+  assert.equal(calls[0].world, bridge);
+  assert.deepEqual(calls[0].options, { confirmed: true });
+
+  const stopped = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'automatic-mode-stop',
+    action: 'automatic_mode_stop'
+  });
+  assert.equal(stopped.status, 'ok');
+  assert.deepEqual(calls[1], { action: 'stop', reason: 'user_disabled_automatic_mode' });
+  bridge.stop();
+});
+
 test('odyssey dropItem dispatches through the shared confirmed inventory transaction executor', () => {
   const client = new Client();
   const calls = [];
@@ -255,6 +291,135 @@ test('nearby resource discovery separates fresh wood logs from fresh stone block
   assert.deepEqual(bridge.findNearbyResourceTarget('stone'), { x: 8, y: 63, z: 10 });
   bridge.position = null;
   assert.equal(bridge.findNearbyResourceTarget('wood'), null);
+  bridge.stop();
+});
+
+
+test('confirmed resource gathering automatically chooses the nearest fresh decoded block when no position is supplied', () => {
+  let now = 1000;
+  const target = { x: 5, y: 64, z: 6 };
+  const starts = [];
+  let breakerActive = false;
+  const inventory = { known: true, fresh: true, fullSnapshotFresh: true,
+    registryKnown: true, unresolvedItemCount: 0, revision: 1, generation: 1,
+    observedAt: now, items: [] };
+  const terrain = {
+    reset() {},
+    blockObservation(_dimension, x, y, z, maxAgeMs) {
+      assert.equal(maxAgeMs, 5000);
+      return x === target.x && y === target.y && z === target.z
+        ? { fresh: true, name: 'minecraft:oak_log' }
+        : { fresh: false, name: 'minecraft:oak_log' };
+    },
+    blockName(_dimension, x, y, z) {
+      return x === target.x && y === target.y && z === target.z
+        ? 'minecraft:oak_log' : 'minecraft:air';
+    }
+  };
+  const blockBreaker = {
+    start(_world, position, confirmed) {
+      starts.push({ position: { ...position }, confirmed });
+      breakerActive = true;
+      return { status: 'accepted' };
+    },
+    snapshot() { return { active: breakerActive }; },
+    abort() { breakerActive = false; }
+  };
+  const bridge = new BedrockGameplayBridge(new Client(), {
+    clock: () => now, terrain, blockBreaker,
+    inventoryLedger: { playerInventory: () => inventory },
+    movement: { snapshot: () => ({ active: false, presenceActive: true }), stop() {}, stopPresence() {} }
+  });
+  bridge.spawned = true;
+  bridge.position = { x: 5.5, y: 64, z: 5.5 };
+  bridge.dimension = 0;
+  bridge.positionUsable = () => true;
+
+  const result = bridge.startResourceGather('wood_gathering', undefined, true);
+  assert.equal(result.status, 'accepted');
+  assert.equal(result.targetSource, 'fresh_nearby_decoded_terrain');
+  assert.deepEqual(result.position, target);
+  assert.deepEqual(starts, [{ position: target, confirmed: true }]);
+  assert.equal(bridge.pendingResourceGather.targetSource, 'fresh_nearby_decoded_terrain');
+  bridge.stop();
+});
+
+
+test('confirmed resource gathering automatically chooses the nearest fresh decoded block when no position is supplied', () => {
+  let now = 1000;
+  const target = { x: 5, y: 64, z: 6 };
+  const starts = [];
+  let breakerActive = false;
+  const inventory = { known: true, fresh: true, fullSnapshotFresh: true,
+    registryKnown: true, unresolvedItemCount: 0, revision: 1, generation: 1,
+    observedAt: now, items: [] };
+  const terrain = {
+    reset() {},
+    blockObservation(_dimension, x, y, z, maxAgeMs) {
+      assert.equal(maxAgeMs, 5000);
+      return x === target.x && y === target.y && z === target.z
+        ? { fresh: true, name: 'minecraft:oak_log' }
+        : { fresh: false, name: 'minecraft:oak_log' };
+    },
+    blockName(_dimension, x, y, z) {
+      return x === target.x && y === target.y && z === target.z
+        ? 'minecraft:oak_log' : 'minecraft:air';
+    }
+  };
+  const blockBreaker = {
+    start(_world, position, confirmed) {
+      starts.push({ position: { ...position }, confirmed });
+      breakerActive = true;
+      return { status: 'accepted' };
+    },
+    snapshot() { return { active: breakerActive }; },
+    abort() { breakerActive = false; }
+  };
+  const bridge = new BedrockGameplayBridge(new Client(), {
+    clock: () => now, terrain, blockBreaker,
+    inventoryLedger: { playerInventory: () => inventory },
+    movement: { snapshot: () => ({ active: false, presenceActive: true }), stop() {}, stopPresence() {} }
+  });
+  bridge.spawned = true;
+  bridge.position = { x: 5.5, y: 64, z: 5.5 };
+  bridge.dimension = 0;
+  bridge.positionUsable = () => true;
+
+  const result = bridge.startResourceGather('wood_gathering', undefined, true);
+  assert.equal(result.status, 'accepted');
+  assert.equal(result.targetSource, 'fresh_nearby_decoded_terrain');
+  assert.deepEqual(result.position, target);
+  assert.deepEqual(starts, [{ position: target, confirmed: true }]);
+  assert.equal(bridge.pendingResourceGather.targetSource, 'fresh_nearby_decoded_terrain');
+  bridge.stop();
+});
+
+
+test('add-on compatibility routes read-only world and threat observations without gameplay packets', () => {
+  const client = new Client();
+  const bridge = new BedrockGameplayBridge(client, { lifeSenses: {
+    reset() {}, snapshot: () => ({ state: 'exploring_ready', nearbyEntities: [], hostilesNearby: 0 })
+  } }).start();
+  initialized(client, bridge);
+  bridge.layerEight = null;
+  const beforePackets = client.sent.length;
+  const world = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'addon-inspect-world',
+    action: 'addon_compatibility', sourceAddon: 'AI Player+ v3.0',
+    command: 'inspect_world', args: {}
+  });
+  const threats = bridge.execute({
+    version: 'minepilot.gameplay.v1', requestId: 'addon-inspect-threats',
+    action: 'addon_compatibility', sourceAddon: 'AI Multiplayer 1.9',
+    command: 'inspect_threats', args: {}
+  });
+  assert.equal(world.status, 'ok');
+  assert.equal(world.readOnly, true);
+  assert.equal(world.world.spawned, true);
+  assert.equal(threats.status, 'ok');
+  assert.equal(threats.readOnly, true);
+  assert.ok(Array.isArray(threats.threats));
+  assert.equal(client.sent.length, beforePackets, 'observations must not send gameplay packets');
   bridge.stop();
 });
 
@@ -2175,7 +2340,7 @@ test('stone gathering verifies the fresh item in the currently selected hotbar s
   const bridge = new BedrockGameplayBridge(client, {
     clock: () => now, terrain,
     layerThree: { reset() {}, hotbarItems: () => held },
-    inventoryLedger: { reset() {}, playerInventory: () => inventory },
+    inventoryLedger: { reset() {}, snapshot: () => ({}), playerInventory: () => inventory },
     blockBreaker: { start: () => { breakCalls++; return { status: 'accepted' }; },
       snapshot: () => ({}), abort() {} },
     movement: { stop() {}, stopPresence() {}, snapshot() { return { active: false, presenceActive: true }; } }
@@ -2187,22 +2352,22 @@ test('stone gathering verifies the fresh item in the currently selected hotbar s
     networkId: 7, slot: 1 };
   bridge.selectedHotbarSlot = 1;
   const reselect = bridge.startResourceGather('stone_gathering', { x: 8, y: 64, z: 10 }, true);
-  assert.equal(reselect.status, 'blocked');
-  assert.equal(reselect.reason, 'pickaxe_selection_sent_wait_for_server_confirmation_then_retry');
+  assert.equal(reselect.status, 'accepted');
+  assert.equal(reselect.autoResume, true);
   assert.equal(breakCalls, 0);
   assert.deepEqual(client.sent.at(-1), { packet: 'player_hotbar',
     value: { selected_slot: 2, window_id: 0, select_slot: true } });
 
-  // Only a matching fresh hotbar observation plus the server equipment ack unlocks mining.
+  // The matching server equipment acknowledgement now resumes mining automatically.
   held = { known: true, observedAt: ++now, slots: [
     { slot: 1, itemName: 'minecraft:stone', count: 1, networkId: 9 },
     { slot: 2, itemName: 'minecraft:iron_pickaxe', count: 1, networkId: 7 }
   ] };
   client.emit('mob_equipment', { runtime_entity_id: 123n, selected_slot: 2, slot: 2,
     item: { network_id: 7, count: 1 } });
-  const started = bridge.startResourceGather('stone_gathering', { x: 8, y: 64, z: 10 }, true);
-  assert.equal(started.status, 'accepted');
   assert.equal(breakCalls, 1);
+  assert.equal(bridge.pendingResourceGather?.position.x, 8);
+  assert.equal(bridge.lastResourceGather.resumedAfterToolSelection, true);
   bridge.stop();
 });
 
@@ -2675,3 +2840,118 @@ test('a command exception produces a failed receipt without terminating the IPC 
  bridge.stop();
  rmSync(directory,{recursive:true,force:true});
 });
+
+test('stone gathering automatically resumes after the server confirms the selected pickaxe', () => {
+  let now = 1000;
+  const client = new Client();
+  const target = { x: 8, y: 64, z: 10 };
+  const inventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now, items: []
+  };
+  const layerThree = {
+    reset() {}, snapshot() { return {}; },
+    hotbarItems() {
+      return { known: true, observedAt: now, slots: [
+        { slot: 2, itemName: 'minecraft:wooden_pickaxe', count: 1, networkId: 42 }
+      ] };
+    }
+  };
+  const terrain = {
+    reset() {}, levelChunk() {}, snapshot() { return { decodedSections: 1 }; },
+    blockName() { return 'minecraft:stone'; },
+    blockObservation() { return { fresh: true, name: 'minecraft:stone' }; },
+    kind() { return 'solid'; },
+    blockId() { return 11; }
+  };
+  const breaks = [];
+  let active = false;
+  const blockBreaker = {
+    start(_world, position, confirmed) {
+      breaks.push({ position: { ...position }, confirmed });
+      active = true;
+      return { status: 'accepted', reason: 'break_intent_started' };
+    },
+    snapshot() { return { active, status: active ? 'in_progress' : 'idle' }; },
+    abort() { active = false; }
+  };
+  const movement = {
+    snapshot() { return { active: false, presenceActive: true }; },
+    stop() {}, stopPresence() {}
+  };
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now, terrain, blockBreaker, movement, layerThree,
+    inventoryLedger: { reset() {}, snapshot: () => ({}), playerInventory: () => inventory }
+  }).start();
+  initialized(client, bridge);
+
+  const request = bridge.startResourceGather('stone_gathering', target, true);
+  assert.equal(request.status, 'accepted');
+  assert.equal(request.autoResume, true);
+  assert.equal(request.awaitingServerConfirmation, true);
+  assert.equal(breaks.length, 0);
+  assert.equal(bridge.snapshot().resourceGathering.state, 'awaiting_tool_confirmation');
+
+  // A different entity's equipment packet must never trigger the queued task.
+  bridge.equipment({ runtime_entity_id: 999n, selected_slot: 2, item: { network_id: 42 } });
+  assert.equal(breaks.length, 0);
+  // An unrelated item/slot does not satisfy the selected tool's identity.
+  bridge.equipment({ runtime_entity_id: 123n, selected_slot: 1, item: { network_id: 99 } });
+  assert.equal(breaks.length, 0);
+  assert.ok(bridge.pendingResourceGatherIntent);
+
+  // Only the authenticated player's matching equipment acknowledgement resumes mining.
+  bridge.equipment({ runtime_entity_id: 123n, selected_slot: 2, item: { network_id: 42 } });
+  assert.equal(breaks.length, 1);
+  assert.deepEqual(breaks[0], { position: target, confirmed: true });
+  assert.equal(bridge.pendingResourceGatherIntent, null);
+  assert.equal(bridge.pendingResourceGather.position.x, target.x);
+  assert.equal(bridge.lastResourceGather.resumedAfterToolSelection, true);
+  bridge.stop();
+});
+
+test('cancelling a stone gather while its pickaxe selection is pending prevents automatic resume', () => {
+  let now = 1000;
+  const client = new Client();
+  const inventory = {
+    known: true, fresh: true, fullSnapshotFresh: true, registryKnown: true,
+    unresolvedItemCount: 0, revision: 1, generation: 1, observedAt: now, items: []
+  };
+  let breaks = 0;
+  const layerThree = {
+    reset() {}, snapshot() { return {}; },
+    hotbarItems() {
+      return { known: true, observedAt: now, slots: [
+        { slot: 2, itemName: 'minecraft:stone_pickaxe', count: 1, networkId: 51 }
+      ] };
+    }
+  };
+  const bridge = new BedrockGameplayBridge(client, {
+    clock: () => now,
+    terrain: {
+      reset() {}, levelChunk() {}, snapshot() { return { decodedSections: 1 }; },
+      blockName() { return 'minecraft:stone'; },
+      blockObservation() { return { fresh: true, name: 'minecraft:stone' }; }
+    },
+    blockBreaker: {
+      start() { breaks++; return { status: 'accepted' }; },
+      snapshot() { return { active: false }; },
+      abort() {}
+    },
+    movement: { snapshot: () => ({ active: false, presenceActive: true }), stop() {}, stopPresence() {} },
+    layerThree,
+    inventoryLedger: { reset() {}, snapshot: () => ({}), playerInventory: () => inventory }
+  }).start();
+  initialized(client, bridge);
+
+  const request = bridge.startResourceGather('stone_gathering', { x: 8, y: 64, z: 10 }, true);
+  assert.equal(request.status, 'accepted');
+  assert.ok(bridge.pendingResourceGatherIntent);
+  assert.equal(bridge.cancelResourceGather('user_stop'), true);
+  assert.equal(bridge.pendingResourceGatherIntent, null);
+  bridge.equipment({ runtime_entity_id: 123n, selected_slot: 2, item: { network_id: 51 } });
+  assert.equal(breaks, 0);
+  assert.equal(bridge.lastResourceGather.status, 'stopped');
+  bridge.stop();
+});
+

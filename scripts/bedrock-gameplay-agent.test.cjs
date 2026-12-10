@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {BedrockGameplayAgent}=require('./bedrock-gameplay-agent.cjs');
+const {BedrockGameplayAgent,BedrockAutomaticMode}=require('./bedrock-gameplay-agent.cjs');
 const {MinePilotIntelligence}=require('./bedrock-intelligence-core.cjs');
 const {BedrockGameplayBridge}=require('./bedrock-gameplay-bridge.cjs');
 const {EventEmitter}=require('node:events');
@@ -465,4 +465,106 @@ test('gameplay agent preserves sprint-jump only when final route confirms both f
   assert.equal(f.sent[0].options.sprint,true);
   assert.equal(f.sent[0].options.sprintJump,true);
   f.agent.stop('test_cleanup');
+});
+
+
+function automaticModeWorld(options = {}) {
+  let active = false, reason = 'not_enabled', verified = 0, attempted = 0;
+  const calls = [];
+  const agent = {
+    readiness: () => options.readinessReason ?? null,
+    start(_world, request) {
+      calls.push({ ...request });
+      if (options.startResult) return options.startResult;
+      active = true; reason = 'running'; verified = 0; attempted = 0;
+      return { status: 'accepted' };
+    },
+    stop(stopReason) { active = false; reason = stopReason; return { status: 'ok' }; },
+    snapshot() { return { active, phase: active ? 'moving' : 'idle', reason,
+      serverVerifiedSteps: verified, attemptedSteps: attempted }; },
+    finish(nextReason, nextVerified, nextAttempted = 40) {
+      active = false; reason = nextReason; verified = nextVerified; attempted = nextAttempted;
+    }
+  };
+  let safetyHold = options.safetyHold === true;
+  let manualOverride = options.manualOverride === true;
+  const world = {
+    closed: false, spawned: true, dimension: 0,
+    respawnRecovery: { state: 'alive' },
+    gameplayWorld: () => ({ safetyHold }),
+    movement: { snapshot: () => ({ manualOverrideActive: manualOverride }) },
+    gameplayAgent: agent,
+    autonomy: { snapshot: () => ({ active: false }) }
+  };
+  return { world, agent, calls, setSafetyHold: value => { safetyHold = value; },
+    setManualOverride: value => { manualOverride = value; } };
+}
+
+test('automatic mode requires one explicit enable and then starts the autonomous goal itself', () => {
+  let now = 1000;
+  const fixture = automaticModeWorld();
+  const mode = new BedrockAutomaticMode({ clock: () => now });
+  assert.equal(mode.start(fixture.world, { confirmed: false }).reason, 'confirmation_required');
+  assert.equal(fixture.calls.length, 0);
+  const started = mode.start(fixture.world, { confirmed: true });
+  assert.equal(started.status, 'accepted');
+  assert.equal(started.reason, 'automatic_survival_mode_started');
+  assert.deepEqual(fixture.calls, [{ confirmed: true, goal: 'auto' }]);
+  assert.equal(mode.snapshot().enabled, true);
+  mode.tick();
+  assert.equal(fixture.calls.length, 1, 'normal ticks must not require another player command');
+  mode.stop();
+  assert.equal(fixture.agent.snapshot().active, false);
+});
+
+test('automatic mode restarts only after a bounded cycle has enough verified progress', () => {
+  let now = 1000;
+  const fixture = automaticModeWorld();
+  const mode = new BedrockAutomaticMode({ clock: () => now });
+  assert.equal(mode.start(fixture.world, { confirmed: true }).status, 'accepted');
+  fixture.agent.finish('gameplay_run_budget_exhausted', 4);
+  mode.tick();
+  assert.equal(mode.snapshot().enabled, true);
+  assert.equal(mode.snapshot().phase, 'cooldown');
+  assert.equal(mode.snapshot().cyclesCompleted, 1);
+  assert.equal(mode.snapshot().totalVerifiedSteps, 4);
+  now += 1499; mode.tick();
+  assert.equal(fixture.calls.length, 1);
+  now += 1; mode.tick();
+  assert.equal(fixture.calls.length, 2, 'the next cycle starts without another command');
+  assert.equal(mode.snapshot().cyclesStarted, 2);
+});
+
+test('automatic mode stops after an unverified or unexpected terminal cycle', () => {
+  const fixture = automaticModeWorld();
+  const mode = new BedrockAutomaticMode({ clock: () => 1000 });
+  assert.equal(mode.start(fixture.world, { confirmed: true }).status, 'accepted');
+  fixture.agent.finish('server_movement_not_confirmed', 0, 1);
+  mode.tick();
+  assert.equal(mode.snapshot().enabled, false);
+  assert.equal(mode.snapshot().reason, 'automatic_cycle_stopped_server_movement_not_confirmed');
+  assert.equal(fixture.calls.length, 1, 'unverified cycles must not be retried');
+});
+
+test('automatic mode waits for manual control and safety gates, then resumes on its own', () => {
+  let now = 1000;
+  const fixture = automaticModeWorld({ manualOverride: true });
+  const mode = new BedrockAutomaticMode({ clock: () => now });
+  assert.equal(mode.start(fixture.world, { confirmed: true }).status, 'accepted');
+  assert.equal(mode.snapshot().phase, 'waiting');
+  assert.equal(fixture.calls.length, 0);
+  fixture.setManualOverride(false);
+  now += 1000; mode.tick();
+  assert.equal(fixture.calls.length, 1);
+  mode.stop();
+
+  const unsafe = automaticModeWorld({ safetyHold: true });
+  const second = new BedrockAutomaticMode({ clock: () => now });
+  assert.equal(second.start(unsafe.world, { confirmed: true }).status, 'accepted');
+  assert.equal(second.snapshot().phase, 'waiting');
+  assert.equal(unsafe.calls.length, 0);
+  unsafe.setSafetyHold(false);
+  now += 1000; second.tick();
+  assert.equal(unsafe.calls.length, 1);
+  second.stop();
 });
