@@ -17,7 +17,8 @@ const SAFE_KEYS = new Set([
 'item','count','stepCount','routeLength','decision','latencyClass','requiresServerVerificationForFollowup','confidence',
 'confidenceLevel','observedAt','verified','accepted','rejected','attempts','verifiedSuccesses','failureCount',
 'sourceSession','sourceSequence','patternId','candidateId','kind','category','reasonCode','modelStatus',
-'modelLatencyMs','inferenceMs','captureFps','thermalStatus','batteryPercent','memoryBytes'
+'modelLatencyMs','inferenceMs','captureFps','thermalStatus','batteryPercent','memoryBytes',
+'gridWidth','gridHeight','grid','categories','summary','regions','fraction','cells'
 ]);
 const NESTED_KEYS = new Set(['position','playerPosition','positionBefore','positionAfter','worldPosition','box','decision','detections']);
 const CRITICAL_TYPES = new Set(['action_command','action_result','session_closed']);
