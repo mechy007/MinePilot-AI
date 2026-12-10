@@ -54,6 +54,7 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
     private ImageReader reader;
     private ScreenVisionProcessor visionProcessor;
     private ScreenSceneSegmenter sceneSegmenter;
+    private ExperienceFrameArchive experienceFrameArchive;
     private volatile Listener listener;
     private long lastFrameAt;
     private long frameCount;
@@ -85,6 +86,7 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
         worker = new Handler(thread.getLooper());
         visionProcessor = new ScreenVisionProcessor(this, this);
         sceneSegmenter = new ScreenSceneSegmenter(this, this);
+        experienceFrameArchive = new ExperienceFrameArchive(this);
         createChannel();
         registerThermalMonitor();
     }
@@ -102,6 +104,17 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
     }
 
     public void setCapturePaused(boolean paused) { capturePaused = paused; }
+
+    public void setExperienceFrameCaptureEnabled(boolean enabled) {
+        if (experienceFrameArchive != null) experienceFrameArchive.setEnabled(enabled);
+        notifyState(enabled
+                ? "Visual dataset recording ON · local-only · one frame per 5 seconds · 96 MB limit"
+                : "Visual dataset recording OFF");
+    }
+
+    public String experienceFrameArchiveStatus() {
+        return experienceFrameArchive == null ? "unavailable" : experienceFrameArchive.status();
+    }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || ACTION_STOP.equals(intent.getAction())) {
@@ -247,6 +260,8 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
             // The detector takes its own bounded bitmap copy. The frame itself is
             // never written to disk, passed to Node, or uploaded.
             long capturedAtMs = System.currentTimeMillis();
+            if (experienceFrameArchive != null)
+                experienceFrameArchive.submit(frame, capturedAtMs, frameCount);
             if (visionProcessor != null) visionProcessor.submitFrame(frame, capturedAtMs);
             if (sceneSegmenter != null) sceneSegmenter.submitFrame(frame, capturedAtMs, frameCount);
             Listener current = listener;
@@ -377,6 +392,7 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
     private void stopCapture() {
         if (stopping) return;
         stopping = true;
+        if (experienceFrameArchive != null) experienceFrameArchive.setEnabled(false);
         if (reader != null) {
             reader.setOnImageAvailableListener(null, null);
             reader.close();
@@ -405,6 +421,7 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
         }
         if (visionProcessor != null) visionProcessor.close();
         if (sceneSegmenter != null) sceneSegmenter.close();
+        if (experienceFrameArchive != null) experienceFrameArchive.close();
         if (thread != null) thread.quitSafely();
         super.onDestroy();
     }
