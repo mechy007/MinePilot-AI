@@ -246,11 +246,9 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
 
             // The detector takes its own bounded bitmap copy. The frame itself is
             // never written to disk, passed to Node, or uploaded.
-            if (visionProcessor != null) {
-                long capturedAtMs = System.currentTimeMillis();
-                visionProcessor.submitFrame(frame, capturedAtMs);
-                if (sceneSegmenter != null) sceneSegmenter.submitFrame(frame, capturedAtMs, frameCount);
-            }
+            long capturedAtMs = System.currentTimeMillis();
+            if (visionProcessor != null) visionProcessor.submitFrame(frame, capturedAtMs);
+            if (sceneSegmenter != null) sceneSegmenter.submitFrame(frame, capturedAtMs, frameCount);
             Listener current = listener;
             if (current != null) {
                 current.onFrame(frame, metrics);
