@@ -576,6 +576,16 @@ public final class DashboardActivity extends Activity {
         addImmediateRespawnButton(session);
         body.addView(session, panelLayout(10));
 
+        LinearLayout screenPerception = card();
+        screenPerception.addView(text("SCREEN PERCEPTION · LIVE VIEW", 11, GRASS, true));
+        screenPerception.addView(text("Capture the Minecraft PE display with Android screen-sharing consent. Frames stay on this device; no screenshots are uploaded to an AI API.", 12, MUTED, false));
+        Button openScreenView = actionButton("Open screen perception", true, () -> {
+            try { startActivity(new Intent(this, ScreenPerceptionActivity.class)); }
+            catch (SecurityException unavailable) { showStatus("Android screen capture is unavailable on this device."); }
+        });
+        screenPerception.addView(openScreenView, panelLayout(0));
+        body.addView(screenPerception, panelLayout(10));
+
         LinearLayout vitals = new LinearLayout(this);
         worldHealth = addVital(vitals, "Health", 8);
         worldHunger = addVital(vitals, "Hunger", 0);
@@ -608,6 +618,16 @@ public final class DashboardActivity extends Activity {
         session.addView(worldDetail);
         addImmediateRespawnButton(session);
         body.addView(session, panelLayout(10));
+
+        LinearLayout screenPerception = card();
+        screenPerception.addView(text("SCREEN PERCEPTION · LIVE VIEW", 11, GRASS, true));
+        screenPerception.addView(text("Capture the Minecraft PE display with Android screen-sharing consent. Frames stay on this device; no screenshots are uploaded to an AI API.", 12, MUTED, false));
+        Button openScreenView = actionButton("Open screen perception", true, () -> {
+            try { startActivity(new Intent(this, ScreenPerceptionActivity.class)); }
+            catch (SecurityException unavailable) { showStatus("Android screen capture is unavailable on this device."); }
+        });
+        screenPerception.addView(openScreenView, panelLayout(0));
+        body.addView(screenPerception, panelLayout(10));
 
         LinearLayout vitals = new LinearLayout(this);
         worldHealth = addVital(vitals, "Health", 8);
