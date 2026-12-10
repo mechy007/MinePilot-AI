@@ -7,7 +7,7 @@ const path = require('node:path');
 const { ExperienceRecorder, SCHEMA } = require('../experience/recorder.cjs');
 const { ExperienceLearner, analyzeExperienceEvents } = require('../experience/learner.cjs');
 const { createRuntimeExtensions } = require('../index.cjs');
-const { createDatasetManifest } = require('../../../experience-to-code.cjs');
+const { createDatasetManifest, main: runExperienceAnalysis } = require('../../../experience-to-code.cjs');
 
 test('persistent experience recorder writes bounded JSONL and redacts unapproved fields', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'minepilot-experience-'));
@@ -161,4 +161,30 @@ test('dataset manifest records relative file paths and SHA-256 checksums', async
   assert.equal(manifest.files[0].path, 'sessions/session-1/events-0001.jsonl');
   assert.match(manifest.files[0].sha256, /^[a-f0-9]{64}$/);
   assert.equal(manifest.rawScreenshotsIncluded, false);
+});
+
+test('experience analysis CLI writes a checksummed report and safe codegen request', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'minepilot-experience-cli-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const session = path.join(root, 'sessions', 'cli-session');
+  const output = path.join(root, 'analysis-output');
+  await fs.mkdir(session, { recursive: true });
+  const records = [1, 2, 3].map(sequence => ({
+    schema: SCHEMA, sessionId: 'cli-session', sequence, at: sequence,
+    type: 'action_result', data: {
+      operation: 'craft_table', status: 'ok',
+      serverAcknowledged: true, postconditionVerified: true
+    }
+  }));
+  await fs.writeFile(path.join(session, 'events-0001.jsonl'),
+    records.map(record => JSON.stringify(record)).join(String.fromCharCode(10)) + String.fromCharCode(10));
+  runExperienceAnalysis([root, output]);
+  const dataset = JSON.parse(await fs.readFile(path.join(output, 'dataset-manifest.json'), 'utf8'));
+  const report = JSON.parse(await fs.readFile(path.join(output, 'learning-report.json'), 'utf8'));
+  const request = JSON.parse(await fs.readFile(path.join(output, 'codegen-request.json'), 'utf8'));
+  assert.equal(dataset.totals.validEvents, 3);
+  assert.equal(dataset.integrity, 'sha256-per-file');
+  assert.ok(report.candidates.some(candidate => candidate.operation === 'craft_table'));
+  assert.equal(request.status, 'review_required');
+  assert.ok(request.instructions.some(item => /Never merge/.test(item)));
 });
