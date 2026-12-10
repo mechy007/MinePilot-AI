@@ -33,8 +33,8 @@ import java.nio.ByteBuffer;
 
 /**
  * User-consented, local-only screen capture. Pixels never leave this process;
- * only bounded object-detection metadata may enter the existing private
- * Bedrock friend-world session IPC.
+ * only bounded object-detection metadata and an optional compact scene-category
+ * grid may enter the existing private Bedrock friend-world session IPC.
  */
 public final class ScreenCaptureService extends Service implements ScreenVisionProcessor.Listener, ScreenSceneSegmenter.Listener {
     public static final String ACTION_START = "ai.minepilot.screen.START";
