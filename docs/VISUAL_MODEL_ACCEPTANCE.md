@@ -31,6 +31,10 @@ Suggested categories: air/sky, walkable_ground, solid_wall, water, lava, fire, f
 
 See [Bedrock Dataset Pipeline](MINECRAFT_BEDROCK_DATASET_PIPELINE.md) for data partitioning, provenance and labelling requirements.
 
+## Opt-in visual dataset collection
+
+The Android UI provides a default-OFF visual dataset switch. When enabled, the app records at most one JPEG every five seconds, with a hard cap of 300 images and 96 MiB. A warning explains that images may contain chat, player names, coordinates or other Minecraft UI. Images remain in app-private storage and are included only in a user-triggered ZIP export. Sidecar rows contain timestamps, dimensions, relative path, SHA-256 and `unlabelled_needs_annotation`. There is no automatic pixel-label generation or cloud upload.
+
 ## Evaluation gates before gameplay use
 
 - Dataset, code, model and checkpoint licences reviewed independently.
