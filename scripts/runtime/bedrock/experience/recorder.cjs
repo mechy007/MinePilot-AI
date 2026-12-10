@@ -26,7 +26,7 @@ function safeSessionId(value) {
   const text = typeof value === 'string' ? value : '';
   return /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(text) ? text : randomUUID();
 }
-function cleanValue(value, depth = 0) {
+function cleanValue(value, depth = 0, arrayLimit = 64) {
   if (depth > 4 || value == null) return value == null ? null : undefined;
   if (typeof value === 'boolean') return value;
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
@@ -34,12 +34,13 @@ function cleanValue(value, depth = 0) {
     if (value.length > 160 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) return undefined;
     return value;
   }
-  if (Array.isArray(value)) return value.slice(0,64).map(item=>cleanValue(item,depth+1)).filter(item=>item!==undefined);
+  if (Array.isArray(value)) return value.slice(0,arrayLimit).map(item=>cleanValue(item,depth+1,64)).filter(item=>item!==undefined);
   if (typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return undefined;
   const out={};
   for (const [key,item] of Object.entries(value)) {
     if (!SAFE_KEYS.has(key)) continue;
-    const cleaned=cleanValue(item,depth+1);
+    const arrayLimit = key === 'grid' ? 576 : key === 'categories' ? 32 : key === 'detections' ? 32 : 64;
+    const cleaned=cleanValue(item,depth+1,arrayLimit);
     if (cleaned!==undefined) out[key]=cleaned;
   }
   return out;
