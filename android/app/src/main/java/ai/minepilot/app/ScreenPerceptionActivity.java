@@ -20,12 +20,18 @@ import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import java.nio.file.Path;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 
 public final class ScreenPerceptionActivity extends Activity implements ScreenCaptureService.Listener {
     private static final int REQUEST_CAPTURE = 7401;
     private static final int REQUEST_MODEL = 7404;
+    private static final int REQUEST_EXPERIENCE_EXPORT = 7405;
+    private static final long MAX_EXPERIENCE_EXPORT_BYTES = 256L * 1024L * 1024L;
     private static final long MAX_MODEL_BYTES = 32L * 1024L * 1024L;
     private ImageView preview;
     private ScreenDetectionOverlay detectionOverlay;
@@ -91,6 +97,10 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
         importModel.setText("Import Minecraft .tflite model");
         importModel.setOnClickListener(v -> requestModel());
         root.addView(importModel);
+        Button exportExperience = new Button(this);
+        exportExperience.setText("Export MinePilot experience data (ZIP)");
+        exportExperience.setOnClickListener(v -> requestExperienceExport());
+        root.addView(exportExperience);
         Button start = new Button(this);
         start.setText("Start screen capture");
         start.setOnClickListener(v -> requestCapture());
@@ -170,6 +180,59 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
         }
     }
 
+    private void requestExperienceExport() {
+        Path root = getFilesDir().toPath().resolve("minepilot-experience");
+        if (!Files.isDirectory(root)) {
+            state.setText("No MinePilot experience data exists yet. Join a Bedrock world and use the bot first.");
+            return;
+        }
+        Intent choose = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        choose.addCategory(Intent.CATEGORY_OPENABLE);
+        choose.setType("application/zip");
+        choose.putExtra(Intent.EXTRA_TITLE, "MinePilot-experience-data.zip");
+        try { startActivityForResult(choose, REQUEST_EXPERIENCE_EXPORT); }
+        catch (RuntimeException error) { state.setText("The Android file picker is unavailable."); }
+    }
+
+    private void exportExperienceZip(Uri destination) {
+        Path root = getFilesDir().toPath().resolve("minepilot-experience");
+        state.setText("Preparing experience export…");
+        new Thread(() -> {
+            try (OutputStream raw = getContentResolver().openOutputStream(destination, "w")) {
+                if (raw == null) throw new IllegalStateException("Export destination unavailable");
+                try (ZipOutputStream zip = new ZipOutputStream(raw);
+                     java.util.stream.Stream<Path> paths = Files.walk(root)) {
+                    byte[] buffer = new byte[32 * 1024];
+                    long total = 0;
+                    java.util.Iterator<Path> iterator = paths.iterator();
+                    while (iterator.hasNext()) {
+                        Path file = iterator.next();
+                        if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) continue;
+                        String name = file.getFileName().toString();
+                        if (!(name.endsWith(".json") || name.endsWith(".jsonl") ||
+                                name.endsWith(".csv") || name.endsWith(".md"))) continue;
+                        long size = Files.size(file);
+                        if (size <= 0) continue;
+                        total += size;
+                        if (total > MAX_EXPERIENCE_EXPORT_BYTES)
+                            throw new IllegalStateException("Experience export exceeds the 256 MiB safety limit");
+                        String entryName = root.relativize(file).toString().replace(File.separatorChar, '/');
+                        zip.putNextEntry(new ZipEntry(entryName));
+                        try (InputStream input = Files.newInputStream(file)) {
+                            int count;
+                            while ((count = input.read(buffer)) != -1) zip.write(buffer, 0, count);
+                        }
+                        zip.closeEntry();
+                    }
+                    zip.finish();
+                }
+                runOnUiThread(() -> state.setText("Experience data exported. The ZIP contains structured events and learning reports, not screenshots."));
+            } catch (Exception error) {
+                runOnUiThread(() -> state.setText("Experience export failed: " + error.getClass().getSimpleName()));
+            }
+        }, "minepilot-experience-export").start();
+    }
+
     private void requestCapture() {
         if (waiting) return;
         MediaProjectionManager manager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
@@ -186,6 +249,10 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
         super.onActivityResult(request, result, data);
         if (request == REQUEST_MODEL) {
             if (result == RESULT_OK && data != null && data.getData() != null) importModel(data.getData());
+            return;
+        }
+        if (request == REQUEST_EXPERIENCE_EXPORT) {
+            if (result == RESULT_OK && data != null && data.getData() != null) exportExperienceZip(data.getData());
             return;
         }
         if (request != REQUEST_CAPTURE) return;
