@@ -26,7 +26,7 @@ The test suite now includes coverage for:
 4. Rotation-only, normal-position, and teleport/reset `MovePlayer` packet handling.
 5. Android-style command inbox dispatch through the gameplay bridge, including execution receipts and manual release.
 6. Missing-subchunk retry around predicted chunk coordinates with a five-second per-column cooldown.
-7. Bounded autonomy continuing only when local physics predicts progress in the absence of a server correction, and stopping when neither source reports progress.
+7. Bounded autonomy continuing only when local physics predicts progress in the absence of a server correction, and stopping when neither source reports progress.\n8. Android joystick terminal-touch policy: tracked `ACTION_UP` and `ACTION_CANCEL` both end tracking with one neutral release; inactive touches do not emit duplicate releases.
 
 ## Required Android acceptance test
 
@@ -46,7 +46,7 @@ Record the APK version, Android version, world host version, whether each check 
 
 ### Stop-button and touch-interruption acceptance
 
-Normal joystick finger-up is a movement release, not a silent pointer cancellation. The Android view must emit one neutral vector on a tracked `ACTION_UP`, which cancels the held runtime input and repeat pulse. Emergency STOP and lifecycle cancellation remain silent at the child-view level and emit one owner-level stop after all pointers and buttons are cleared.
+A tracked normal joystick `ACTION_UP` and a system-delivered `ACTION_CANCEL` are both movement releases: each must emit exactly one neutral vector to cancel the held runtime input and repeat pulse. Emergency STOP and explicit lifecycle cancellation remain silent at the child-view level and emit one owner-level stop after all held controls are cleared. Emergency STOP and lifecycle cancellation remain silent at the child-view level and emit one owner-level stop after all pointers and buttons are cleared.
 
 10. Drag the joystick and lift the finger normally. The manual input should become neutral immediately; the repeat pulse must stop and the bot must not continue moving from the old vector.
 11. Hold the joystick in a movement direction. Without lifting that finger, press **STOP** with a second finger.
