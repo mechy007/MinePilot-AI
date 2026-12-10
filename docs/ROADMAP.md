@@ -13,9 +13,10 @@ The current `main` branch includes the Bedrock gameplay foundation plus the foll
 - PR #165 — Android MediaProjection capture foundation.
 - PR #166 — local visual-intelligence runtime, bounded object detection/model import, tracking, Bedrock correlation and stop-only safety decisions.
 - PR #167 — persistent experience recorder, verified-outcome learning, optional local visual samples, downloadable archives, semantic-segmentation integration and reviewed dataset preparation.
+- PR #161 — allowlisted Bedrock add-on behaviour adapter, guarded automatic survival mode, server-confirmed resource gathering/tool selection and manual-control priority.
 - PR #162 was closed as superseded; its unique interrupted-touch safeguards were consolidated into #160.
 
-PR #161 (Bedrock add-on behavior compatibility) remains open and is undergoing CI after a three-way integration with the merged main branch.
+PR #161 (Bedrock add-on behavior compatibility) is merged after its combined bridge, compatibility modules, staged SDK contract tests, Android APK and ARM64 packaging checks passed.
 
 **The merged code foundations are not proof of a fully autonomous Minecraft player.** No Minecraft-specific detector or segmenter weights are included. Metric depth, complete 3D reconstruction, runtime instance segmentation, automated model training/deployment and fully autonomous combat are not complete. The experience learner generates reviewable patterns and code proposals; it does not rewrite or deploy its own code. The NVIDIA endpoint is not configured or called in this validation, and no local AI planner fallback is enabled.
 
