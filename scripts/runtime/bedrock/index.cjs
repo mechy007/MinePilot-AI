@@ -42,6 +42,20 @@ function createRuntimeExtensions(options={}) {
  function recordExperience(type,payload,priority){
   const event=experienceRecorder.record(type,payload,{priority});
   if(event)experienceLearner.ingest(event);
+  if(type==='action_result' && payload?.status==='ok' &&
+      payload.serverAcknowledged===true && payload.postconditionVerified===true &&
+      typeof payload.skillId==='string'){
+   const curriculumResult=curriculum.recordOutcome(payload.skillId,{
+    status:'succeeded',serverObservedSuccess:true
+   });
+   if(curriculumResult.status==='recorded'){
+    experienceRecorder.record('learning_candidate',{
+     kind:'curriculum_skill_verified',skillId:payload.skillId,
+     verifiedSuccesses:curriculumResult.verifiedCount,status:'recorded',
+     automaticExecution:false
+    });
+   }
+  }
   return event;
  }
  const world=new WorldKnowledgeStore({clock,...(options.worldLimits??{})});
@@ -112,7 +126,12 @@ function createRuntimeExtensions(options={}) {
   const tracked=actionRecovery.begin({requestId:command.requestId,action,timeoutMs,
    preconditionFingerprint:fingerprint});
   if(tracked){
-   pendingOperationByRequestId.set(command.requestId,action);
+   pendingOperationByRequestId.set(command.requestId,{
+    operation:action,
+    skillId:typeof command.skillId==='string'?command.skillId:
+     typeof command.args?.skillId==='string'?command.args.skillId:
+     curriculum.skills.some(skill=>skill.id===operation)?operation:null
+   });
    while(pendingOperationByRequestId.size>128)
     pendingOperationByRequestId.delete(pendingOperationByRequestId.keys().next().value);
   }
@@ -135,8 +154,8 @@ function createRuntimeExtensions(options={}) {
    actionRecovery.acknowledge(detail.requestId,true,ackAt);
    const verified=actionRecovery.verify(detail.requestId,{serverObserved:true,postconditionVerified:true,
     observedAt:Number.isFinite(detail.postconditionVerifiedAt)?detail.postconditionVerifiedAt:ackAt});
-   recordExperience('action_result',{requestId:detail.requestId,operation:detail.operation??detail.skillId??detail.primitive??pendingOperationByRequestId.get(detail.requestId)??'unknown',
-    skillId:detail.skillId,status:'ok',outcome:'verified_success',serverAcknowledged:true,postconditionVerified:true,
+   recordExperience('action_result',{requestId:detail.requestId,operation:detail.operation??detail.skillId??detail.primitive??pendingOperationByRequestId.get(detail.requestId)?.operation??'unknown',
+    skillId:detail.skillId??pendingOperationByRequestId.get(detail.requestId)?.skillId??undefined,status:'ok',outcome:'verified_success',serverAcknowledged:true,postconditionVerified:true,
     serverObservedSuccess:true,serverAckAt:ackAt,postconditionVerifiedAt:Number.isFinite(detail.postconditionVerifiedAt)?detail.postconditionVerifiedAt:ackAt,
     inputReceivedAt:Number.isFinite(detail.inputReceivedAt)?detail.inputReceivedAt:undefined,
     dispatchedAt:Number.isFinite(detail.dispatchedAt)?detail.dispatchedAt:undefined,
@@ -149,10 +168,11 @@ function createRuntimeExtensions(options={}) {
   }
   const failed=actionRecovery.fail(detail.requestId,{reason:detail.reason??'server_postcondition_not_verified',
    delivery:detail.notDispatched===true?'not_sent':'unknown'});
-  const operation=pendingOperationByRequestId.get(detail.requestId);
+  const pendingOperation=pendingOperationByRequestId.get(detail.requestId);
+  const operation=pendingOperation?.operation??pendingOperation;
   pendingOperationByRequestId.delete(detail.requestId);
   recordExperience('action_result',{requestId:detail.requestId,operation:detail.operation??detail.skillId??detail.primitive??operation??'unknown',
-   skillId:detail.skillId,status:['blocked','rejected','failed','timeout','expired'].includes(detail.status)?detail.status:'unverified',
+   skillId:detail.skillId??pendingOperation?.skillId??undefined,status:['blocked','rejected','failed','timeout','expired'].includes(detail.status)?detail.status:'unverified',
    outcome:'not_verified',serverAcknowledged:detail.serverAcknowledged===true,postconditionVerified:detail.postconditionVerified===true,
    serverObservedSuccess:false,delivery:detail.notDispatched===true?'not_sent':'unknown',reason:detail.reason??'server_postcondition_not_verified',
    inputReceivedAt:Number.isFinite(detail.inputReceivedAt)?detail.inputReceivedAt:undefined,
