@@ -147,7 +147,7 @@ function createRuntimeExtensions(options={}) {
    delivery:detail.notDispatched===true?'not_sent':'unknown'});
   const operation=pendingOperationByRequestId.get(detail.requestId);
   pendingOperationByRequestId.delete(detail.requestId);
-  recordExperience('action_result',{requestId:detail.requestId,operation:detail.operation??detail.skillId??detail.primitive??'unknown',
+  recordExperience('action_result',{requestId:detail.requestId,operation:detail.operation??detail.skillId??detail.primitive??operation??'unknown',
    skillId:detail.skillId,status:['blocked','rejected','failed','timeout','expired'].includes(detail.status)?detail.status:'unverified',
    outcome:'not_verified',serverAcknowledged:detail.serverAcknowledged===true,postconditionVerified:detail.postconditionVerified===true,
    serverObservedSuccess:false,delivery:detail.notDispatched===true?'not_sent':'unknown',reason:detail.reason??'server_postcondition_not_verified',
