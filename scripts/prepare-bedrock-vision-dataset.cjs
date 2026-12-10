@@ -79,7 +79,8 @@ function prepareDataset(rootArg, annotationArg, outputArg) {
     if (sample?.schema !== 'minepilot.visual-sample.v1' || typeof sample.path !== 'string' ||
         !Number.isInteger(sample.width) || sample.width < 1 ||
         !Number.isInteger(sample.height) || sample.height < 1 ||
-        !/^[a-f0-9]{64}$/.test(sample.sha256 || '')) continue;
+        !/^[a-f0-9]{64}$/.test(sample.sha256 || '') ||
+        !Number.isFinite(sample.capturedAtMs) || !/\\.(?:jpg|jpeg)$/i.test(sample.path)) continue;
     if (byPath.has(sample.path)) throw new Error('Duplicate sample metadata path.');
     const file = safeFile(root, sample.path);
     if (digest(file) !== sample.sha256) throw new Error('Sample checksum mismatch: ' + sample.path);
@@ -140,7 +141,7 @@ function prepareDataset(rootArg, annotationArg, outputArg) {
         w * entry.sample.width, h * entry.sample.height];
       coco.annotations.push({
         id: annotationId++, image_id: imageId, category_id: id + 1,
-        bbox, area: bbox[2] * bbox[3], iscrowd: 0, segmentation,
+        bbox, area: obj.polygon ? polygonArea(obj.polygon, entry.sample.width, entry.sample.height) : bbox[2] * bbox[3], iscrowd: 0, segmentation,
         ...(obj.polygon ? { polygon_area: polygonArea(obj.polygon, entry.sample.width, entry.sample.height) } : {})
       });
     }
