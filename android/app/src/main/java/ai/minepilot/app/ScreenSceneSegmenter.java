@@ -136,14 +136,28 @@ final class ScreenSceneSegmenter implements AutoCloseable {
     }
 
     void submitFrame(Bitmap frame, long capturedAtMs, long frameNumber) {
-        if (closed || segmenter == null || frame == null || frame.isRecycled() ||
-                frameNumber % SAMPLE_EVERY_FRAMES != 0 || !inFlight.compareAndSet(false, true)) return;
-        Bitmap owned = null;
+        if (closed || frame == null || frame.isRecycled() ||
+                frameNumber % SAMPLE_EVERY_FRAMES != 0) return;
+        final Bitmap owned;
+        try {
+            owned = frame.copy(Bitmap.Config.ARGB_8888, false);
+            if (owned == null) return;
+        } catch (RuntimeException error) {
+            return;
+        }
+        // All MediaPipe task access is serialized on this worker. This prevents
+        // a model reload from closing the task between the in-flight check and dispatch.
+        handler.post(() -> submitOwnedFrame(owned, capturedAtMs));
+    }
+
+    private void submitOwnedFrame(Bitmap owned, long capturedAtMs) {
+        if (closed || segmenter == null || !inFlight.compareAndSet(false, true)) {
+            if (owned != null && !owned.isRecycled()) owned.recycle();
+            return;
+        }
         MPImage image = null;
         long timestamp = SystemClock.uptimeMillis();
         try {
-            owned = frame.copy(Bitmap.Config.ARGB_8888, false);
-            if (owned == null) throw new IllegalStateException("Frame copy unavailable");
             image = new BitmapImageBuilder(owned).build();
             synchronized (wallClockByTimestamp) {
                 wallClockByTimestamp.put(timestamp, capturedAtMs);
@@ -159,7 +173,7 @@ final class ScreenSceneSegmenter implements AutoCloseable {
                 imageByTimestamp.remove(timestamp);
             }
             if (image != null) try { image.close(); } catch (RuntimeException ignored) {}
-            if (owned != null && !owned.isRecycled()) owned.recycle();
+            if (!owned.isRecycled()) owned.recycle();
             inFlight.set(false);
             state = "Scene segmentation skipped a frame";
             notifyState();
@@ -246,8 +260,11 @@ final class ScreenSceneSegmenter implements AutoCloseable {
     private static String normalizeLabel(String raw) {
         if (raw == null) return "";
         String label = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if (label.startsWith("minecraft:")) label = label.substring("minecraft:".length());
         int slash = label.lastIndexOf('/');
         if (slash >= 0 && slash + 1 < label.length()) label = label.substring(slash + 1);
+        int colon = label.lastIndexOf(':');
+        if (colon >= 0 && colon + 1 < label.length()) label = label.substring(colon + 1);
         label = label.replaceAll("[^a-z0-9_ -]", "").replace(' ', '_');
         return label.length() > 40 ? "" : label;
     }
