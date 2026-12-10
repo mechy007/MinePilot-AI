@@ -137,22 +137,27 @@ final class ScreenSceneSegmenter implements AutoCloseable {
 
     void submitFrame(Bitmap frame, long capturedAtMs, long frameNumber) {
         if (closed || frame == null || frame.isRecycled() ||
-                frameNumber % SAMPLE_EVERY_FRAMES != 0) return;
+                frameNumber % SAMPLE_EVERY_FRAMES != 0 || !inFlight.compareAndSet(false, true)) return;
         final Bitmap owned;
         try {
             owned = frame.copy(Bitmap.Config.ARGB_8888, false);
-            if (owned == null) return;
+            if (owned == null) {
+                inFlight.set(false);
+                return;
+            }
         } catch (RuntimeException error) {
+            inFlight.set(false);
             return;
         }
-        // All MediaPipe task access is serialized on this worker. This prevents
-        // a model reload from closing the task between the in-flight check and dispatch.
+        // The in-flight lease is acquired before posting, so slow inference cannot
+        // accumulate a queue of retained bitmaps on the worker thread.
         handler.post(() -> submitOwnedFrame(owned, capturedAtMs));
     }
 
     private void submitOwnedFrame(Bitmap owned, long capturedAtMs) {
-        if (closed || segmenter == null || !inFlight.compareAndSet(false, true)) {
+        if (closed || segmenter == null) {
             if (owned != null && !owned.isRecycled()) owned.recycle();
+            inFlight.set(false);
             return;
         }
         MPImage image = null;
