@@ -8,6 +8,8 @@ const MAX_BYTES = 128 * 1024 * 1024;
 const MAX_SAMPLES = 300;
 const MAX_OBJECTS = 100;
 const MAX_MASK_PIXELS = 1024 * 1024;
+const MAX_IMAGE_DIMENSION = 8192;
+const MAX_IMAGE_PIXELS = 16 * 1024 * 1024;
 const MAX_CLASSES = 254;
 
 function readJsonl(file) {
@@ -169,10 +171,14 @@ function prepareDataset(rootArg, annotationArg, outputArg) {
   const byPath = new Map();
   for (const sample of samples) {
     if (sample?.schema !== 'minepilot.visual-sample.v1' || typeof sample.path !== 'string' ||
-        !Number.isInteger(sample.width) || sample.width < 1 ||
-        !Number.isInteger(sample.height) || sample.height < 1 ||
         !/^[a-f0-9]{64}$/.test(sample.sha256 || '') ||
         !Number.isFinite(sample.capturedAtMs) || !/\.(?:jpg|jpeg)$/i.test(sample.path)) continue;
+    if (!Number.isInteger(sample.width) || !Number.isInteger(sample.height) ||
+        sample.width < 1 || sample.height < 1 ||
+        sample.width > MAX_IMAGE_DIMENSION || sample.height > MAX_IMAGE_DIMENSION ||
+        sample.width * sample.height > MAX_IMAGE_PIXELS) {
+      throw new Error('Sample dimensions exceed supported image limits.');
+    }
     if (byPath.has(sample.path)) throw new Error('Duplicate sample metadata path.');
     const file = safeFile(root, sample.path);
     if (digest(file) !== sample.sha256) throw new Error('Sample checksum mismatch: ' + sample.path);
