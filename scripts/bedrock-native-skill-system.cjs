@@ -10,6 +10,7 @@ const { executeBedrockObservation, isValidInventoryCounts } = require('./bedrock
 const { evaluateBedrockSkillWorkflow, startBedrockSkillWorkflow } = require('./bedrock-skill-ecosystem.cjs');
 const { getBedrockSkillCoordinator } = require('./bedrock-skill-coordinator.cjs');
 const { planBedrockResourceProgression } = require('./bedrock-resource-progression.cjs');
+const { inspectBedrockVisualScene } = require('./bedrock-visual-skill-observation.cjs');
 const { summarizeBedrockNativeOdysseyCatalog, planBedrockNativeOdysseySkill } = require('./bedrock-odyssey-native-integration.cjs');
 
 const VERSION = 'minepilot.bedrock-skills.v5';
@@ -39,6 +40,9 @@ const DEFINITIONS = Object.freeze([
   { id: 'recipe_guide', progressionId: 'recipe_knowledge', title: 'Wood and stone crafting recipes', family: 'crafting',
     description: 'Read curated Bedrock recipe layouts and distinguish player-grid recipes, crafting-table recipes and unsupported smelting automation.',
     mode: 'read_only', taskId: null, observationPrimitive: 'getRecipeGuide' },
+  { id: 'inspect_visual_scene', progressionId: 'visual_observation', title: 'Inspect visual scene', family: 'observation',
+    description: 'Read fresh, bounded local Bedrock visual detections. Detector-only coordinates are never treated as world coordinates.',
+    mode: 'read_only', taskId: null, observationPrimitive: 'inspectVisualScene' },
   { id: 'plan_resource_progression', progressionId: 'resource_progression', title: 'Plan resource progression', family: 'workflow',
     description: 'Build one dependency-aware Bedrock plan linking wood gathering, planks, sticks, crafting-table prerequisites, pickaxe selection, mining targets and verified inventory deltas.',
     mode: 'read_only', taskId: null, observationPrimitive: 'planResourceProgression' },
@@ -136,6 +140,18 @@ function evaluateBedrockSkill(definition, world, manifest, engine = null) {
   }
   if (definition.workflowId)
     return evaluateBedrockSkillWorkflow(world, manifest, definition.workflowId, engine);
+  if (definition.observationPrimitive === 'inspectVisualScene') {
+    try {
+      const snapshot = world.visualPerception?.snapshot?.();
+      const now = typeof world.clock === 'function' ? world.clock() : Date.now();
+      const result = inspectBedrockVisualScene(snapshot, now);
+      return result.status === 'ok'
+        ? { status: 'ready', reason: 'fresh_local_bedrock_visual_observation', canStart: true, readOnly: true }
+        : { status: 'blocked', reason: result.reason, canStart: false };
+    } catch (_) {
+      return { status: 'blocked', reason: 'visual_observation_unavailable', canStart: false };
+    }
+  }
   if (definition.id === 'inspect_world') {
     return { status: 'ready', reason: 'authenticated_bedrock_world_snapshot_available', canStart: true };
   }
@@ -271,7 +287,13 @@ function executeBedrockNativeObservation(bridge, skillId, args = {}) {
   if (definition.mode !== 'read_only' || typeof definition.observationPrimitive !== 'string')
     return { status: 'rejected', reason: 'skill_is_not_a_read_only_observation', executable: false };
   let result;
-  if (definition.observationPrimitive === 'planResourceProgression') {
+  if (definition.observationPrimitive === 'inspectVisualScene') {
+    let snapshot;
+    try { snapshot = bridge.visualPerception?.snapshot?.(); }
+    catch (_) { snapshot = null; }
+    const now = typeof bridge.clock === 'function' ? bridge.clock() : Date.now();
+    result = inspectBedrockVisualScene(snapshot, now);
+  } else if (definition.observationPrimitive === 'planResourceProgression') {
     result = planBedrockResourceProgression(bridge, args.goalId ?? args.goal, args);
   } else if (definition.observationPrimitive === 'getRecipeGuide') {
     const snapshot = bridge.recipeCatalog?.snapshot?.(64) ?? {};
