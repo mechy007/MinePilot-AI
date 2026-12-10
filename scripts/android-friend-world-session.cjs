@@ -572,6 +572,8 @@ if (require.main === module) {
         receiptPath: path.join(__dirname, 'gameplay-receipt.json'),
         manualInputPath: path.join(__dirname, 'manual-input-state.json'),
         visualObservationPath: path.join(__dirname, 'vision-observation.json'),
+        experienceDirectory: typeof config.experienceDirectory === 'string' ? config.experienceDirectory : null,
+        experienceSessionId: 'session-' + Date.now().toString(36) + '-' + process.pid,
         layerOneFactory: () => new LayerOneController(),
         layerTwoFactory: () => new LayerTwoPlanner(),
         layerThreeFactory: () => new LayerThreePlanner(),
