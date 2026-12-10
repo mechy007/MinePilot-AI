@@ -36,7 +36,7 @@ test('persistent experience recorder writes bounded JSONL and redacts unapproved
   assert.doesNotMatch(log, /must-not-be-recorded|private text|123456789|secret/);
   const manifest = JSON.parse(await fs.readFile(path.join(session, 'manifest.json'), 'utf8'));
   assert.equal(manifest.status, 'closed');
-  assert.equal(manifest.privacy.screenshotsStored, false);
+  assert.equal(manifest.privacy.screenshotsStoredByDefault, false);
   assert.equal(manifest.privacy.credentialsRecorded, false);
 });
 
