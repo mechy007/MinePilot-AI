@@ -50,7 +50,8 @@ function sanitizePayload(input) {
   const out={};
   for (const [key,value] of Object.entries(input)) {
     if (!SAFE_KEYS.has(key)) continue;
-    const cleaned=cleanValue(value,NESTED_KEYS.has(key)?1:0);
+    const arrayLimit = key === 'grid' ? 576 : key === 'categories' ? 32 : key === 'detections' ? 32 : 64;
+    const cleaned=cleanValue(value,NESTED_KEYS.has(key)?1:0,arrayLimit);
     if (cleaned!==undefined) out[key]=cleaned;
   }
   return out;
