@@ -17,6 +17,7 @@ import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Switch;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -38,6 +39,7 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
     private ScreenDetectionOverlay detectionOverlay;
     private TextView state;
     private TextView metrics;
+    private Switch datasetRecordingToggle;
     private ScreenCaptureService service;
     private boolean bound;
     private boolean waiting;
@@ -49,6 +51,7 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
             bound = true;
             service.setListener(ScreenPerceptionActivity.this);
             service.setCapturePaused(true);
+            service.setExperienceFrameCaptureEnabled(datasetRecordingToggle != null && datasetRecordingToggle.isChecked());
         }
         @Override public void onServiceDisconnected(android.content.ComponentName name) {
             bound = false;
@@ -94,6 +97,23 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
         privacy.setTextSize(12);
         privacy.setText("Screen sharing requires Android consent for each session. Pixels stay in memory and are never uploaded or automatically saved. Only bounded detection metadata and an optional 32×18 labelled scene grid enter the private Bedrock session. Scene segmentation requires a Minecraft-specific .tflite model with category-label metadata; unrelated generic models are not substituted. Capture is capped at 2 fps and 960 px on the long edge. On Android 14+, choose the Minecraft app window when offered. On older Android, return to Minecraft after starting; MinePilot pauses capture while this app is in the foreground to prevent preview feedback.");
         root.addView(privacy);
+        TextView datasetWarning = new TextView(this);
+        datasetWarning.setTextColor(0xffffc078);
+        datasetWarning.setTextSize(12);
+        datasetWarning.setText("Optional visual dataset: saved screenshots may contain Minecraft chat, player names, coordinates or other private UI. Recording is OFF by default. Enable only when you are comfortable storing those images locally. Nothing is uploaded. Samples are unlabelled and need annotation before model training.");
+        datasetWarning.setPadding(0, 10, 0, 4);
+        root.addView(datasetWarning);
+        datasetRecordingToggle = new Switch(this);
+        datasetRecordingToggle.setText("Opt in: save one visual sample every 5 seconds");
+        datasetRecordingToggle.setTextColor(0xffd5e0eb);
+        datasetRecordingToggle.setChecked(false);
+        datasetRecordingToggle.setOnCheckedChangeListener((button, checked) -> {
+            if (service != null) service.setExperienceFrameCaptureEnabled(checked);
+            if (state != null) state.setText(checked
+                    ? "Visual dataset recording enabled · local-only · 96 MB / 300 sample limit"
+                    : "Visual dataset recording disabled");
+        });
+        root.addView(datasetRecordingToggle);
         Button importModel = new Button(this);
         importModel.setText("Import Minecraft .tflite model");
         importModel.setOnClickListener(v -> requestModel());
@@ -215,7 +235,8 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
                         if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) continue;
                         String name = file.getFileName().toString();
                         if (!(name.endsWith(".json") || name.endsWith(".jsonl") ||
-                                name.endsWith(".csv") || name.endsWith(".md"))) continue;
+                                name.endsWith(".csv") || name.endsWith(".md") ||
+                                name.endsWith(".jpg") || name.endsWith(".jpeg"))) continue;
                         long size = Files.size(file);
                         if (size <= 0) continue;
                         total += size;
@@ -341,6 +362,7 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
         catch (RuntimeException ignored) {}
         preview.setImageDrawable(null);
         if (detectionOverlay != null) detectionOverlay.clear();
+        if (datasetRecordingToggle != null) datasetRecordingToggle.setChecked(false);
         state.setText("Capture stopped.");
     }
 
@@ -388,6 +410,7 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
 
     @Override protected void onDestroy() {
         if (bound) {
+            service.setExperienceFrameCaptureEnabled(false);
             service.setListener(null);
             unbindService(connection);
             bound = false;
