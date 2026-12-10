@@ -104,6 +104,9 @@ final class ExperienceFrameArchive implements AutoCloseable {
     }
 
     private void writeSample(Bitmap bitmap, long capturedAtMs, long sequence) {
+        Path target = null;
+        Path temporary = null;
+        boolean metadataWritten = false;
         try {
             if (closed || !enabled || sampleCount >= MAX_SAMPLES || totalBytes >= MAX_BYTES) return;
             Files.createDirectories(samples);
@@ -111,17 +114,11 @@ final class ExperienceFrameArchive implements AutoCloseable {
             if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, bytes))
                 throw new IllegalStateException("JPEG compression failed");
             byte[] image = bytes.toByteArray();
-            if (image.length == 0 || totalBytes + image.length > MAX_BYTES) return;
+            if (image.length == 0) return;
             String digest = sha256(image);
             String name = String.format(Locale.ROOT, "frame-%06d-%d.jpg", sampleCount + 1, sequence);
-            Path target = samples.resolve(name);
-            Path temporary = samples.resolve(name + ".tmp");
-            Files.write(temporary, image, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            try {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
-            } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
-                Files.move(temporary, target);
-            }
+            target = samples.resolve(name);
+            temporary = samples.resolve(name + ".tmp");
             long now = System.currentTimeMillis();
             String row = new org.json.JSONObject()
                     .put("schema", "minepilot.visual-sample.v1")
@@ -135,13 +132,28 @@ final class ExperienceFrameArchive implements AutoCloseable {
                     .put("jpegQuality", JPEG_QUALITY)
                     .put("labels", "unlabelled_needs_annotation")
                     .toString() + "\n";
-            Files.write(metadata, row.getBytes(StandardCharsets.UTF_8),
+            byte[] metadataRow = row.getBytes(StandardCharsets.UTF_8);
+            if (totalBytes + image.length + metadataRow.length > MAX_BYTES) return;
+            Files.write(temporary, image, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                Files.move(temporary, target);
+            }
+            Files.write(metadata, metadataRow,
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
-            totalBytes += image.length;
+            metadataWritten = true;
+            totalBytes += image.length + metadataRow.length;
             sampleCount++;
         } catch (Exception ignored) {
             // Dataset sampling is optional; failures never block screen capture or Bedrock.
         } finally {
+            if (!metadataWritten && target != null) {
+                try { Files.deleteIfExists(target); } catch (Exception ignored) {}
+            }
+            if (temporary != null) {
+                try { Files.deleteIfExists(temporary); } catch (Exception ignored) {}
+            }
             if (!bitmap.isRecycled()) bitmap.recycle();
             inFlight.set(false);
         }
