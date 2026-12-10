@@ -7,6 +7,8 @@ const {ActionRecoveryCoordinator}=require('./recovery/action-coordinator.cjs');
 const {StuckRecovery}=require('./navigation/stuck-recovery.cjs');
 const {createWorldPerception}=require('./world/perception.cjs');
 const {createVisualIntelligence}=require('./vision/index.cjs');
+const {ExperienceRecorder}=require('./experience/recorder.cjs');
+const {ExperienceLearner}=require('./experience/learner.cjs');
 const {TaskExecutionCoordinator}=require('./tasks/execution-coordinator.cjs');
 const {ActionEnvelope}=require('./actions/envelope.cjs');
 const {OutcomeVerifier}=require('./actions/outcomes.cjs');
@@ -34,6 +36,28 @@ function createRuntimeExtensions(options={}) {
  const envelope=new ActionEnvelope(),outcomes=new OutcomeVerifier({clock}),obtain=new BedrockObtainPlanner({clock});
  const safety=new SurvivalPolicy(),tasks=new BoundedTaskRunner({clock}),curriculum=new VerifiedCurriculum({clock});
  const recorder=new RuntimeRecorder({clock}),events=new RuntimeEventBus({clock});
+ const experienceRecorder=new ExperienceRecorder({clock,rootDirectory:options.experienceDirectory,sessionId:options.experienceSessionId});
+ const experienceLearner=new ExperienceLearner({clock,rootDirectory:options.experienceDirectory,sessionId:experienceRecorder.sessionId,recorder:experienceRecorder});
+ let lastExperienceWorldSampleAt=0;
+ function recordExperience(type,payload,priority){
+  const event=experienceRecorder.record(type,payload,{priority});
+  if(event)experienceLearner.ingest(event);
+  if(type==='action_result' && payload?.status==='ok' &&
+      payload.serverAcknowledged===true && payload.postconditionVerified===true &&
+      typeof payload.skillId==='string'){
+   const curriculumResult=curriculum.recordOutcome(payload.skillId,{
+    status:'succeeded',serverObservedSuccess:true
+   });
+   if(curriculumResult.status==='recorded'){
+    experienceRecorder.record('learning_candidate',{
+     kind:'curriculum_skill_verified',skillId:payload.skillId,
+     verifiedSuccesses:curriculumResult.verifiedCount,status:'recorded',
+     automaticExecution:false
+    });
+   }
+  }
+  return event;
+ }
  const world=new WorldKnowledgeStore({clock,...(options.worldLimits??{})});
  const capabilities=new CapabilityRecoveryEngine({clock}),actionRecovery=new ActionRecoveryCoordinator({clock}),stuckRecovery=new StuckRecovery({clock}),perception=createWorldPerception(world,{clock});
  const visual=createVisualIntelligence({clock});
@@ -41,6 +65,7 @@ function createRuntimeExtensions(options={}) {
  const plugins=new ReadOnlyPluginRegistry(options.pluginLimits);
  let lastCapabilityAssessment=null,lastStuckAssessment=null,lastCorrectionCount=0;
  let lastWorldAwareness=null,lastWorldAwarenessAt=0;
+ const pendingOperationByRequestId=new Map();
  function observeBridge(bridge) {
   if(closed||!bridge)return null;
   actionRecovery.expire();
@@ -98,8 +123,19 @@ function createRuntimeExtensions(options={}) {
    typeof command.args?.skillId==='string'?command.args.skillId:'default';
   const action=command.action==='odyssey_execute'?command.action+':'+operation:command.action;
   const timeoutMs=command.action==='odyssey_execute'?120000:command.action==='manual_move'?15000:12000;
-  return actionRecovery.begin({requestId:command.requestId,action,timeoutMs,
+  const tracked=actionRecovery.begin({requestId:command.requestId,action,timeoutMs,
    preconditionFingerprint:fingerprint});
+  if(tracked){
+   pendingOperationByRequestId.set(command.requestId,{
+    operation:action,
+    skillId:typeof command.skillId==='string'?command.skillId:
+     typeof command.args?.skillId==='string'?command.args.skillId:
+     curriculum.skills.some(skill=>skill.id===operation)?operation:null
+   });
+   while(pendingOperationByRequestId.size>128)
+    pendingOperationByRequestId.delete(pendingOperationByRequestId.keys().next().value);
+  }
+  return tracked;
  }
  function recordActionDispatch(command,result) {
   const id=command?.requestId;
@@ -116,17 +152,45 @@ function createRuntimeExtensions(options={}) {
     Number.isFinite(detail.postconditionVerifiedAt)?detail.postconditionVerifiedAt:
     Number.isFinite(detail.completedAt)?detail.completedAt:clock();
    actionRecovery.acknowledge(detail.requestId,true,ackAt);
-   return actionRecovery.verify(detail.requestId,{serverObserved:true,postconditionVerified:true,
+   const verified=actionRecovery.verify(detail.requestId,{serverObserved:true,postconditionVerified:true,
     observedAt:Number.isFinite(detail.postconditionVerifiedAt)?detail.postconditionVerifiedAt:ackAt});
+   recordExperience('action_result',{requestId:detail.requestId,operation:detail.operation??detail.skillId??detail.primitive??pendingOperationByRequestId.get(detail.requestId)?.operation??'unknown',
+    skillId:detail.skillId??pendingOperationByRequestId.get(detail.requestId)?.skillId??undefined,status:'ok',outcome:'verified_success',serverAcknowledged:true,postconditionVerified:true,
+    serverObservedSuccess:true,serverAckAt:ackAt,postconditionVerifiedAt:Number.isFinite(detail.postconditionVerifiedAt)?detail.postconditionVerifiedAt:ackAt,
+    inputReceivedAt:Number.isFinite(detail.inputReceivedAt)?detail.inputReceivedAt:undefined,
+    dispatchedAt:Number.isFinite(detail.dispatchedAt)?detail.dispatchedAt:undefined,
+    completedAt:Number.isFinite(detail.completedAt)?detail.completedAt:ackAt,
+    durationMs:Number.isFinite(detail.durationMs)?detail.durationMs:undefined,
+    latencyClass:detail.latencyClass,phase:detail.phase,source:detail.source,
+    reason:'server_postcondition_verified'},{priority:'critical'});
+   pendingOperationByRequestId.delete(detail.requestId);
+   return verified;
   }
-  return actionRecovery.fail(detail.requestId,{reason:detail.reason??'server_postcondition_not_verified',
+  const failed=actionRecovery.fail(detail.requestId,{reason:detail.reason??'server_postcondition_not_verified',
    delivery:detail.notDispatched===true?'not_sent':'unknown'});
+  const pendingOperation=pendingOperationByRequestId.get(detail.requestId);
+  const operation=pendingOperation?.operation??pendingOperation;
+  pendingOperationByRequestId.delete(detail.requestId);
+  recordExperience('action_result',{requestId:detail.requestId,operation:detail.operation??detail.skillId??detail.primitive??operation??'unknown',
+   skillId:detail.skillId??pendingOperation?.skillId??undefined,status:['blocked','rejected','failed','timeout','expired'].includes(detail.status)?detail.status:'unverified',
+   outcome:'not_verified',serverAcknowledged:detail.serverAcknowledged===true,postconditionVerified:detail.postconditionVerified===true,
+   serverObservedSuccess:false,delivery:detail.notDispatched===true?'not_sent':'unknown',reason:detail.reason??'server_postcondition_not_verified',
+   inputReceivedAt:Number.isFinite(detail.inputReceivedAt)?detail.inputReceivedAt:undefined,
+   dispatchedAt:Number.isFinite(detail.dispatchedAt)?detail.dispatchedAt:undefined,
+   completedAt:Number.isFinite(detail.completedAt)?detail.completedAt:clock(),
+   durationMs:Number.isFinite(detail.durationMs)?detail.durationMs:undefined,
+   latencyClass:detail.latencyClass,phase:detail.phase,source:detail.source},
+   {priority:'critical'});
+  return failed;
  }
  function observePacket(name,packet,bridge) {
   if(closed)return null;
   const projection=normalizePacket(name,packet,bridge,clock());
   if(!projection)return null;
   world.apply(projection);events.emit(projection.type,projection);plugins.publish(projection);
+  recordExperience('world_observation',{eventName:projection.type,observedAt:projection.at,
+   dimension:projection.dimension,position:projection.position,entityType:projection.entityType,
+   blockName:projection.blockName,source:'bedrock_protocol'});
   return projection;
  }
  function planTerrainRoute(bridge,args={}) {
@@ -147,9 +211,35 @@ function createRuntimeExtensions(options={}) {
      executable:false,waypoint:route.waypoint,jump:route.jump,waypointMode:route.waypointMode}
    :{status:'unverified',reason:route.reason,path:[],cost:null,expanded:route.expanded,executable:false};
  }
+ function ingestSegmentationBatch(batch){
+  const result=visual.ingestSegmentation(batch);
+  if(result?.status==='accepted'){
+   const snapshot=result.snapshot;
+   recordExperience('visual_observation',{sequence:snapshot.sequence,capturedAtMs:snapshot.capturedAtMs,
+    width:snapshot.width,height:snapshot.height,gridWidth:snapshot.gridWidth,gridHeight:snapshot.gridHeight,
+    categories:snapshot.categories,grid:snapshot.grid,source:'minecraft_scene_segmentation'});
+  }else if(result?.status==='rejected'){
+   recordExperience('system_event',{eventName:'scene_segmentation_rejected',reason:result.reason});
+  }
+  return result;
+ }
+ function ingestVisualBatch(batch,context){
+  const result=visual.ingest(batch,context);
+  if(result?.status==='accepted'){
+   const snapshot=result.snapshot;
+   recordExperience('visual_observation',{sequence:snapshot.sequence,capturedAtMs:snapshot.capturedAtMs,
+    processedAtMs:snapshot.processedAtMs,frameAgeMs:snapshot.frameAgeMs,width:snapshot.width,height:snapshot.height,
+    detections:(snapshot.detections??[]).map(item=>({label:item.label,score:item.score,trackId:item.trackId,
+     serverCorroborated:item.serverCorroborated,serverEntityId:item.serverEntityId,
+     relativeScreenDegrees:item.relativeScreenDegrees,serverDistance:item.serverDistance,box:item.box}))});
+  }else if(result?.status==='rejected'){
+   recordExperience('system_event',{eventName:'visual_observation_rejected',reason:result.reason});
+  }
+  return result;
+ }
  return {
-  envelope,outcomes,obtain,safety,tasks,curriculum,recorder,inventory,capabilities,actionRecovery,stuckRecovery,perception,taskExecution,
-  visual,ingestVisualBatch:(batch,context)=>visual.ingest(batch,context),visualSnapshot:()=>visual.snapshot(),
+  envelope,outcomes,obtain,safety,tasks,curriculum,recorder,experienceRecorder,experienceLearner,inventory,capabilities,actionRecovery,stuckRecovery,perception,taskExecution,
+  visual,ingestVisualBatch,ingestSegmentationBatch,visualSnapshot:()=>visual.snapshot(),recordExperience,
   detectCompatibility,
   events,world,plugins,registryAdapter,protocol,navigationGoals,navigationCosts,
   observeMovementSample:(sample)=>stuckRecovery.observe(sample),
@@ -164,9 +254,22 @@ function createRuntimeExtensions(options={}) {
   recordCommand:(command,result)=>{
    recorder.recordCommand(command,result);
    recordActionDispatch(command,result);
+   recordExperience('action_command',{action:command?.action,operation:command?.primitive??command?.skillId??command?.action,
+    primitive:command?.primitive,skillId:command?.skillId,taskId:command?.taskId,requestId:command?.requestId,
+    decision:command?.decision,source:command?.source,direction:command?.direction,phase:command?.phase,
+    inputReceivedAt:result?.inputReceivedAt,dispatchedAt:result?.dispatchedAt,
+    status:result?.status,reason:result?.reason,latencyClass:result?.latencyClass,
+    dispatchAttempted:result?.serverDispatchAttempted===true,
+    notDispatched:result?.notDispatched===true},{priority:'critical'});
   },
-  recordPacket:(direction,type,summary)=>recorder.recordPacket(direction,type,summary),
-  recordSystem:(event,details)=>recorder.recordSystem(event,details),
+  recordPacket:(direction,type,summary)=>{
+   recorder.recordPacket(direction,type,summary);
+   recordExperience('packet_observation',{direction,packetType:type,...(summary??{})});
+  },
+  recordSystem:(event,details)=>{
+   recorder.recordSystem(event,details);
+   recordExperience('system_event',{eventName:event,phase:details?.phase,reason:details?.reason});
+  },
   sourceCatalog,
   snapshot:()=>({
    version:VERSION,targetGameVersion:TARGET_GAME_VERSION,targetVersionVerified:false,
@@ -181,14 +284,18 @@ function createRuntimeExtensions(options={}) {
    safety:{policy:'observation_only',emitsPackets:false},
    inventory:{containerAndClickPlans:'preview_only'},
    planners:{gridAStar:'preview_only',voxelAStar:'preview_only',terrainRoute:'preview_only',goap:'preview_only',obtain:'preview_only'},
+   experience:{recorder:experienceRecorder.snapshot(),learning:experienceLearner.snapshot()},
    integrations:{events:events.snapshot(),world:world.snapshot(),plugins:plugins.snapshot(),
     sources:sourceCatalog().length,protocolComparison:'fixture_only_no_live_codec_override',
     externalRegistries:'cross_check_only'}
   }),
   close:(reason='session_closed')=>{
-   if(closed)return;closed=true;tasks.cancel(reason);stuckRecovery.reset();capabilities.reset();actionRecovery.clear(reason);outcomes.clear();
+   if(closed)return experienceRecorder.flush();
+   closed=true;tasks.cancel(reason);stuckRecovery.reset();capabilities.reset();actionRecovery.clear(reason);outcomes.clear();
    plugins.close(reason);events.close();world.close();visual.close();lastCapabilityAssessment=null;lastStuckAssessment=null;
    lastWorldAwareness=null;lastWorldAwarenessAt=0;recorder.recordSystem('session_closed',{reason});
+   recordExperience('system_event',{eventName:'session_closed',reason});
+   return (async()=>{await experienceRecorder.flush();await experienceLearner.close();return experienceRecorder.close();})();
   }
  };
 }

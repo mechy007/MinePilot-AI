@@ -52,6 +52,14 @@ public final class WorldSessionProvider extends ContentProvider {
             return result;
         }
 
+        if ("segmentation".equals(method)) {
+            if (!id.isEmpty() && id.equals(sessionId) && status != null &&
+                    !Files.exists(status.resolveSibling("stop-session"))) {
+                writeSceneSegmentation(status.getParent(), extras, result);
+            }
+            return result;
+        }
+
         if ("gameplay".equals(method)) {
             if (!id.isEmpty() && id.equals(sessionId) && status != null &&
                     !Files.exists(status.resolveSibling("stop-session"))) {
@@ -1155,6 +1163,65 @@ public final class WorldSessionProvider extends ContentProvider {
             result.putInt("detections", safe.length());
         } catch (Exception ignored) {
             // Invalid observations are discarded without affecting Bedrock gameplay.
+        } finally {
+            try { Files.deleteIfExists(temporary); } catch (IOException ignored) {}
+        }
+    }
+
+    private static void writeSceneSegmentation(Path directory, Bundle extras, Bundle result) {
+        if (directory == null || extras == null) return;
+        String raw = extras.getString("segmentation_json", "");
+        if (raw.isEmpty() || raw.length() > 12 * 1024) return;
+        Path temporary = directory.resolve("scene-segmentation-" + UUID.randomUUID() + ".tmp");
+        try {
+            JSONObject input = new JSONObject(raw);
+            if (!"minepilot.segmentation.v1".equals(input.optString("schema"))) return;
+            long sequence = input.optLong("sequence", -1);
+            long capturedAt = input.optLong("capturedAtMs", -1);
+            int width = input.optInt("width", 0);
+            int height = input.optInt("height", 0);
+            int gridWidth = input.optInt("gridWidth", 0);
+            int gridHeight = input.optInt("gridHeight", 0);
+            long now = System.currentTimeMillis();
+            if (sequence <= 0 || capturedAt < now - 4500 || capturedAt > now + 250 ||
+                    width < 64 || width > 8192 || height < 64 || height > 8192 ||
+                    gridWidth != 32 || gridHeight != 18) return;
+            JSONArray sourceCategories = input.optJSONArray("categories");
+            JSONArray sourceGrid = input.optJSONArray("grid");
+            if (sourceCategories == null || sourceCategories.length() < 2 ||
+                    sourceCategories.length() > 32 || sourceGrid == null ||
+                    sourceGrid.length() != gridWidth * gridHeight) return;
+            JSONArray categories = new JSONArray();
+            for (int i = 0; i < sourceCategories.length(); i++) {
+                String label = sourceCategories.optString(i, "").trim();
+                if (!label.matches("[a-zA-Z0-9 _:-]{1,40}")) return;
+                categories.put(label);
+            }
+            JSONArray grid = new JSONArray();
+            for (int i = 0; i < sourceGrid.length(); i++) {
+                int category = sourceGrid.optInt(i, -1);
+                if (category < 0 || category >= categories.length()) return;
+                grid.put(category);
+            }
+            JSONObject output = new JSONObject().put("schema", "minepilot.segmentation.v1")
+                    .put("sequence", sequence).put("capturedAtMs", capturedAt)
+                    .put("width", width).put("height", height)
+                    .put("gridWidth", gridWidth).put("gridHeight", gridHeight)
+                    .put("categories", categories).put("grid", grid);
+            Files.write(temporary, output.toString().getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            Path destination = directory.resolve("scene-segmentation.json");
+            try {
+                Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
+            }
+            result.putBoolean("accepted", true);
+            result.putLong("sequence", sequence);
+            result.putInt("grid_cells", grid.length());
+        } catch (Exception ignored) {
+            // A malformed or stale segmentation result must never interrupt the Bedrock session.
         } finally {
             try { Files.deleteIfExists(temporary); } catch (IOException ignored) {}
         }

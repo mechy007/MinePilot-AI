@@ -279,6 +279,9 @@ async function observeSession(client, publish, signal, getStage, timeoutMs = ATT
     receiptPath: gameplayOptions.receiptPath,
     manualInputPath: gameplayOptions.manualInputPath,
     visualObservationPath: gameplayOptions.visualObservationPath,
+    segmentationObservationPath: gameplayOptions.segmentationObservationPath,
+    experienceDirectory: gameplayOptions.experienceDirectory,
+    experienceSessionId: gameplayOptions.experienceSessionId,
     movement,
     blockBreaker,
     layerOne: gameplayOptions.layerOneFactory?.() ?? null,
@@ -327,7 +330,7 @@ async function observeSession(client, publish, signal, getStage, timeoutMs = ATT
       finished = true;
       clearTimeout(timeout);
       clearInterval(heartbeat);
-      gameplay?.stop();
+      const gameplayShutdown = gameplay?.stop();
       signal.removeEventListener('abort', stop);
       client.removeListener('close', closed);
       client.removeListener('start_game', onStartGame);
@@ -345,7 +348,9 @@ async function observeSession(client, publish, signal, getStage, timeoutMs = ATT
       try {
         client.close();
       } finally {
-        resolve({ phase: reason, stage: connectionStage ?? getStage(), ...details });
+        Promise.resolve(gameplayShutdown).catch(() => {}).then(() => {
+          resolve({ phase: reason, stage: connectionStage ?? getStage(), ...details });
+        });
       }
     }
     const stop = () => finish('stopped');
@@ -570,6 +575,9 @@ if (require.main === module) {
         receiptPath: path.join(__dirname, 'gameplay-receipt.json'),
         manualInputPath: path.join(__dirname, 'manual-input-state.json'),
         visualObservationPath: path.join(__dirname, 'vision-observation.json'),
+        segmentationObservationPath: path.join(__dirname, 'scene-segmentation.json'),
+        experienceDirectory: typeof config.experienceDirectory === 'string' ? config.experienceDirectory : null,
+        experienceSessionId: 'session-' + Date.now().toString(36) + '-' + process.pid,
         layerOneFactory: () => new LayerOneController(),
         layerTwoFactory: () => new LayerTwoPlanner(),
         layerThreeFactory: () => new LayerThreePlanner(),

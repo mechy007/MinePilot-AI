@@ -33,10 +33,10 @@ import java.nio.ByteBuffer;
 
 /**
  * User-consented, local-only screen capture. Pixels never leave this process;
- * only bounded object-detection metadata may enter the existing private
- * Bedrock friend-world session IPC.
+ * only bounded object-detection metadata and an optional compact scene-category
+ * grid may enter the existing private Bedrock friend-world session IPC.
  */
-public final class ScreenCaptureService extends Service implements ScreenVisionProcessor.Listener {
+public final class ScreenCaptureService extends Service implements ScreenVisionProcessor.Listener, ScreenSceneSegmenter.Listener {
     public static final String ACTION_START = "ai.minepilot.screen.START";
     public static final String ACTION_STOP = "ai.minepilot.screen.STOP";
     static final String EXTRA_RESULT_CODE = "projection_result_code";
@@ -53,6 +53,8 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
     private VirtualDisplay display;
     private ImageReader reader;
     private ScreenVisionProcessor visionProcessor;
+    private ScreenSceneSegmenter sceneSegmenter;
+    private ExperienceFrameArchive experienceFrameArchive;
     private volatile Listener listener;
     private long lastFrameAt;
     private long frameCount;
@@ -83,6 +85,8 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
         thread.start();
         worker = new Handler(thread.getLooper());
         visionProcessor = new ScreenVisionProcessor(this, this);
+        sceneSegmenter = new ScreenSceneSegmenter(this, this);
+        experienceFrameArchive = new ExperienceFrameArchive(this);
         createChannel();
         registerThermalMonitor();
     }
@@ -96,9 +100,31 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
 
     public void reloadVisionModel() {
         if (visionProcessor != null) visionProcessor.reloadModel();
+        if (sceneSegmenter != null) sceneSegmenter.reloadModel();
     }
 
     public void setCapturePaused(boolean paused) { capturePaused = paused; }
+
+    public void setExperienceFrameCaptureEnabled(boolean enabled) {
+        if (experienceFrameArchive != null) experienceFrameArchive.setEnabled(enabled);
+        notifyState(enabled
+                ? "Visual dataset recording ON · local-only · one frame per 5 seconds · 96 MB limit"
+                : "Visual dataset recording OFF");
+    }
+
+    public void flushExperienceFrameArchive(Runnable completion) {
+        if (experienceFrameArchive == null) {
+            if (completion != null) completion.run();
+            return;
+        }
+        experienceFrameArchive.flush(() -> {
+            if (completion != null) new Handler(getMainLooper()).post(completion);
+        });
+    }
+
+    public String experienceFrameArchiveStatus() {
+        return experienceFrameArchive == null ? "unavailable" : experienceFrameArchive.status();
+    }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || ACTION_STOP.equals(intent.getAction())) {
@@ -241,11 +267,14 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
                     frame, ++frameCount, previousLuma, elapsed);
             previousLuma = metrics.rawMeanLuma;
 
-            // The detector takes its own bounded bitmap copy. The frame itself is
-            // never written to disk, passed to Node, or uploaded.
-            if (visionProcessor != null) {
-                visionProcessor.submitFrame(frame, System.currentTimeMillis());
-            }
+            // Detection and segmentation receive their own bounded bitmap copies.
+            // The original frame is never passed to Node or uploaded. A separate,
+            // default-OFF user opt-in may retain sparse local JPEG samples.
+            long capturedAtMs = System.currentTimeMillis();
+            if (experienceFrameArchive != null)
+                experienceFrameArchive.submit(frame, capturedAtMs, frameCount);
+            if (visionProcessor != null) visionProcessor.submitFrame(frame, capturedAtMs);
+            if (sceneSegmenter != null) sceneSegmenter.submitFrame(frame, capturedAtMs, frameCount);
             Listener current = listener;
             if (current != null) {
                 current.onFrame(frame, metrics);
@@ -280,12 +309,37 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
         }
     }
 
+    @Override public void onSegmentationBatch(String json) {
+        if (stopping || projection == null || json == null || json.length() > 12 * 1024) return;
+        try {
+            ContentResolver resolver = getContentResolver();
+            Uri uri = Uri.parse("content://" + getPackageName() + ".world-session");
+            Bundle status = resolver.call(uri, "status", null, null);
+            String sessionId = status == null ? "" : status.getString("session_id", "");
+            if (sessionId.isEmpty() || !"spawned".equals(status.getString("phase"))) return;
+            Bundle extras = new Bundle();
+            extras.putString("segmentation_json", json);
+            Bundle accepted = resolver.call(uri, "segmentation", sessionId, extras);
+            if (accepted == null || !accepted.getBoolean("accepted", false)) {
+                notifyState("Scene segmentation ready · Bedrock session IPC unavailable");
+            }
+        } catch (RuntimeException ignored) {
+            // Segmentation is optional and must never interrupt the authenticated Bedrock session.
+        }
+    }
+
+    @Override public void onSegmentationState(String state) {
+        notifyState("Scene segmentation · " + state);
+    }
+
     @Override public void onVisionState(String state) {
         notifyState("Screen capture · " + state);
     }
 
     private String visionStatus() {
-        return visionProcessor == null ? "vision unavailable" : visionProcessor.status();
+        String detector = visionProcessor == null ? "detector unavailable" : visionProcessor.status();
+        String segmentation = sceneSegmenter == null ? "segmentation unavailable" : sceneSegmenter.status();
+        return detector + " · " + segmentation;
     }
 
     private String currentState() {
@@ -349,6 +403,7 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
     private void stopCapture() {
         if (stopping) return;
         stopping = true;
+        if (experienceFrameArchive != null) experienceFrameArchive.setEnabled(false);
         if (reader != null) {
             reader.setOnImageAvailableListener(null, null);
             reader.close();
@@ -376,6 +431,8 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
             try { powerManager.removeThermalStatusListener(thermalListener); } catch (RuntimeException ignored) {}
         }
         if (visionProcessor != null) visionProcessor.close();
+        if (sceneSegmenter != null) sceneSegmenter.close();
+        if (experienceFrameArchive != null) experienceFrameArchive.close();
         if (thread != null) thread.quitSafely();
         super.onDestroy();
     }

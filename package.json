@@ -7,7 +7,9 @@
     "test": "npm run build && node --test --test-concurrency=1 dist/tests/*.test.js scripts/*.test.cjs scripts/*.test.mjs && npm run test:runtime",
     "friend:join": "npm run build && node dist/src/connection/friend-world-cli.js",
     "friend:check": "npm run build && node dist/src/connection/friend-world-runtime-check-cli.js",
-    "test:runtime": "node --test scripts/runtime/bedrock/tests/runtime.test.cjs scripts/runtime/bedrock/tests/platform-integration.test.cjs scripts/runtime/bedrock/tests/recovery-capability.test.cjs scripts/runtime/bedrock/tests/vision.test.cjs"
+    "test:runtime": "node --test scripts/runtime/bedrock/tests/runtime.test.cjs scripts/runtime/bedrock/tests/platform-integration.test.cjs scripts/runtime/bedrock/tests/recovery-capability.test.cjs scripts/runtime/bedrock/tests/vision.test.cjs scripts/runtime/bedrock/tests/experience.test.cjs scripts/runtime/bedrock/tests/segmentation.test.cjs scripts/runtime/bedrock/tests/dataset-annotations.test.cjs",
+    "experience:analyze": "node scripts/experience-to-code.cjs",
+    "vision:prepare-dataset": "node scripts/prepare-bedrock-vision-dataset.cjs"
   },
   "devDependencies": {
     "typescript": "^5.7.3",

@@ -84,6 +84,8 @@ class BedrockGameplayBridge {
     this.receiptPath = options.receiptPath ?? null;
     this.manualInputPath = options.manualInputPath ?? null;
     this.visualObservationPath = options.visualObservationPath ?? null;
+    this.segmentationObservationPath = options.segmentationObservationPath ?? null;
+    this.lastSegmentationSequence = 0;
     this.lastVisualSequence = 0;
     this.lastVisualDecision = { action: 'none', reason: 'awaiting_visual_observation' };
     this.lastManualInputRequestId = null;
@@ -182,7 +184,11 @@ class BedrockGameplayBridge {
       onComplete: detail => this.recordGameplayTransactionCompletion(detail)
     });
     this.recipeCatalog = options.recipeCatalog ?? new BedrockRecipeCatalog({ clock: this.clock });
-    this.runtimeExtensions = options.runtimeExtensions ?? createRuntimeExtensions({ clock: this.clock });
+    this.runtimeExtensions = options.runtimeExtensions ?? createRuntimeExtensions({
+      clock: this.clock,
+      experienceDirectory: options.experienceDirectory,
+      experienceSessionId: options.experienceSessionId
+    });
     this.pendingCraft = null;
     this.lastCraft = null;
     this.pendingResourceGather = null;
@@ -3676,9 +3682,48 @@ class BedrockGameplayBridge {
     return result ?? null;
   }
 
+  pollSceneSegmentation() {
+    if (this.closed || !this.segmentationObservationPath ||
+        typeof this.runtimeExtensions?.ingestSegmentationBatch !== 'function') return null;
+    let raw;
+    try {
+      if (statSync(this.segmentationObservationPath).size > 12 * 1024) {
+        unlinkSync(this.segmentationObservationPath);
+        this.runtimeExtensions?.recordSystem?.('scene_segmentation_rejected', { reason: 'payload_too_large' });
+        return null;
+      }
+      raw = readFileSync(this.segmentationObservationPath, 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT')
+        this.runtimeExtensions?.recordSystem?.('scene_segmentation_error', { reason: 'read_failed' });
+      return null;
+    }
+    let batch;
+    try { batch = JSON.parse(raw); }
+    catch {
+      try { unlinkSync(this.segmentationObservationPath); } catch {}
+      this.runtimeExtensions?.recordSystem?.('scene_segmentation_rejected', { reason: 'invalid_json' });
+      return null;
+    }
+    if (!Number.isSafeInteger(batch?.sequence) || batch.sequence <= this.lastSegmentationSequence) return null;
+    this.lastSegmentationSequence = batch.sequence;
+    try {
+      const result = this.runtimeExtensions.ingestSegmentationBatch(batch);
+      if (result?.status !== 'accepted')
+        this.runtimeExtensions?.recordSystem?.('scene_segmentation_rejected', {
+          reason: String(result?.reason ?? 'unknown').slice(0, 64)
+        });
+      return result ?? null;
+    } catch {
+      this.runtimeExtensions?.recordSystem?.('scene_segmentation_error', { reason: 'ingest_failed' });
+      return null;
+    }
+  }
+
   poll() {
     if (this.closed) return;
     this.pollVisualObservation();
+    this.pollSceneSegmentation();
     this.pollManualInput();
     this.expirePendingManualMovement();
     if (!this.commandPath || !this.receiptPath) return;
@@ -3926,6 +3971,9 @@ class BedrockGameplayBridge {
     if (this.visualObservationPath) {
       try { unlinkSync(this.visualObservationPath); } catch {}
     }
+    if (this.segmentationObservationPath) {
+      try { unlinkSync(this.segmentationObservationPath); } catch {}
+    }
     this.movement?.releaseManual?.();
     if (this.manualActionLeaseToken) {
       getBedrockSkillCoordinator(this).releaseActionLease('manual_control', this.manualActionLeaseToken, 'session_closed');
@@ -3980,7 +4028,7 @@ class BedrockGameplayBridge {
     this.listeners = [];
     this.players.clear();
     this.receivedChunks.clear();
-    this.runtimeExtensions?.close?.('session_closed');
+    return this.runtimeExtensions?.close?.('session_closed');
   }
 }
 
