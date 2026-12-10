@@ -26,6 +26,17 @@ function normalizeLabel(value) {
   const raw = value.trim().toLowerCase().replace(/^minecraft:/, '').replace(/[_-]+/g, ' ');
   return LABEL_ALIASES[raw] ?? raw.replace(/\s+/g, '_').slice(0, 48);
 }
+const MINECRAFT_SCENE_LABELS = new Set([
+  'air','sky','void','ground','walkable_ground','solid_ground','wall','solid_wall',
+  'water','lava','fire','foliage','leaves','leaf','wood','log','ore','stone','dirt',
+  'grass','sand','snow','ice','cactus','magma','powder_snow','unknown','block',
+  'resource','structure','terrain','hazard','bedrock'
+]);
+function isMinecraftSceneLabel(value) {
+  const label = normalizeLabel(value);
+  return MINECRAFT_SCENE_LABELS.has(label) ||
+    /^(?:minecraft_)?(?:.*_(?:block|ore|log|leaves|grass|stone|dirt|sand|water|lava|fire|snow|ice|magma|cactus))$/.test(label);
+}
 function validBox(detection) {
   const values = [detection.left, detection.top, detection.right, detection.bottom];
   if (!values.every(finite)) return false;
@@ -98,6 +109,8 @@ function normalizeSegmentation(input, now = Date.now()) {
     categories.push(label);
   }
   if (categories.length < 2) return { status: 'rejected', reason: 'segmentation_labels_unavailable' };
+  if (categories.filter(isMinecraftSceneLabel).length < 2)
+    return { status: 'rejected', reason: 'non_minecraft_segmentation_label_map' };
   const grid = [];
   const counts = new Array(categories.length).fill(0);
   for (const raw of input.grid) {
@@ -361,7 +374,7 @@ class VisualPerception {
   }
 }
 module.exports = {
-  VisualPerception, normalizeBatch, normalizeSegmentation, normalizeLabel, intersectionOverUnion,
+  VisualPerception, normalizeBatch, normalizeSegmentation, normalizeLabel, isMinecraftSceneLabel, intersectionOverUnion,
   fuseDetections, HOSTILE, MAX_DETECTIONS, MAX_TRACKS, MAX_SEGMENTATION_AGE_MS,
   SEGMENTATION_GRID_WIDTH, SEGMENTATION_GRID_HEIGHT
 };
