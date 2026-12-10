@@ -2317,7 +2317,11 @@ test('crafting-table setup moves table to hotbar, selects it, places it and open
   bridge.positionUsable = () => true;
   bridge.playerGameMode = 'survival';
   bridge.itemStackNetManager = true;
-  const started = bridge.startCraftingTableSetup();
+  const unconfirmed = bridge.startCraftingTableSetup();
+  assert.equal(unconfirmed.status, 'rejected');
+  assert.equal(unconfirmed.reason, 'confirmation_required');
+  assert.equal(transferArgs, null, 'unconfirmed setup must not rearrange inventory');
+  const started = bridge.startCraftingTableSetup(true);
   assert.equal(started.status, 'accepted');
   assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_transfer');
   assert.equal(transferArgs[1].slot, 12);
@@ -2363,7 +2367,12 @@ test('crafting-table setup moves table to hotbar, selects it, places it and open
   const completed = bridge.craftingTableSetupSnapshot();
   assert.equal(completed.status, 'completed');
   assert.equal(completed.verified, true);
+  assert.equal(Object.hasOwn(completed, 'leaseToken'), false, 'internal action token must not escape in snapshots');
   assert.equal(bridge.hasOpenCraftingTable(), true);
+  const coordinator = bridge.snapshot().skillCoordinator;
+  assert.equal(coordinator.lease, null, 'verified completion must release action ownership');
+  assert.equal(coordinator.outcomes.setup_crafting_table.lastOutcome, 'verified');
+  assert.ok(coordinator.artifacts.some(item => item.key === 'crafting.table.open'));
   bridge.stop();
 });
 
@@ -2414,7 +2423,7 @@ test('crafting-table setup frees a hotbar slot without moving the server-selecte
   bridge.position = { x: 0.5, y: 64, z: 0.5 }; bridge.positionUsable = () => true;
   bridge.playerGameMode = 'survival'; bridge.itemStackNetManager = true;
   bridge.selectedHotbarSlot = 0; bridge.lastEquipmentAt = now;
-  const started = bridge.startCraftingTableSetup();
+  const started = bridge.startCraftingTableSetup(true);
   assert.equal(started.status, 'accepted');
   assert.equal(bridge.craftingTableSetup.phase, 'awaiting_hotbar_displacement');
   assert.equal(transfers.length, 1);
@@ -2490,6 +2499,35 @@ test('crafting-table setup failure cancels only its owned transfer, placement an
     ['placement', 'crafting_table_setup_timeout'],
     ['open', 'crafting_table_setup_timeout']
   ]);
+  bridge.stop();
+});
+
+test('registered crafting-table skill dispatches only after explicit confirmation', () => {
+  const bridge = new BedrockGameplayBridge(new Client());
+  let dispatched = 0;
+  bridge.startCraftingTableSetup = confirmed => {
+    assert.equal(confirmed, true);
+    dispatched++;
+    return { status: 'accepted', reason: 'table_setup_started' };
+  };
+  const rejected = bridge.execute({ version: 'minepilot.gameplay.v1', requestId: 'table-unconfirmed',
+    action: 'native_skill_start', skillId: 'setup_crafting_table', confirmed: false });
+  assert.equal(rejected.reason, 'confirmation_required');
+  assert.equal(dispatched, 0);
+  const accepted = bridge.execute({ version: 'minepilot.gameplay.v1', requestId: 'table-confirmed',
+    action: 'native_skill_start', skillId: 'setup_crafting_table', confirmed: true });
+  assert.equal(accepted.status, 'accepted');
+  assert.equal(dispatched, 1);
+  bridge.stop();
+});
+
+test('learning runtime tick advances the crafting-table state machine', () => {
+  const bridge = new BedrockGameplayBridge(new Client());
+  let ticks = 0;
+  bridge.tickCraftingTableSetup = () => { ticks++; };
+  bridge.tickLearning();
+  assert.equal(ticks, 1);
+  assert.equal(bridge.learningTickStatus.state, 'healthy');
   bridge.stop();
 });
 

@@ -282,7 +282,10 @@ test('dependency deadline cancels an owned crafting-table setup', () => {
   });
   let tableOpen = false;
   world.hasOpenCraftingTable = () => tableOpen;
-  world.startCraftingTableSetup = () => ({ status: 'accepted', reason: 'table_setup_started' });
+  world.startCraftingTableSetup = confirmed => {
+    assert.equal(confirmed, true);
+    return { status: 'accepted', reason: 'table_setup_started' };
+  };
   world.tickCraftingTableSetup = () => ({ status: 'blocked', reason: 'crafting_table_setup_timeout' });
   world.cancelCraftingTableSetup = reason => { world.cancelledSetup = reason; return true; };
   const started = startBedrockOdysseyDependencyWorkflow(
@@ -361,7 +364,10 @@ test('wooden-pickaxe plan can start verified table setup when every material pre
   });
 
   world.hasOpenCraftingTable = () => false;
-  world.startCraftingTableSetup = () => ({ status: 'accepted', reason: 'moving_table_to_hotbar' });
+  world.startCraftingTableSetup = confirmed => {
+    assert.equal(confirmed, true, 'the parent workflow carries explicit user confirmation');
+    return { status: 'accepted', reason: 'moving_table_to_hotbar' };
+  };
   const plan = planBedrockOdysseyDependencyWorkflow(world, 'craft_wooden_pickaxe');
   assert.equal(plan.canStart, true);
   assert.equal(plan.firstStep.skillId, 'prepare_crafting_table_session');
@@ -389,7 +395,10 @@ test('dependency scheduler waits for verified table placement and open before di
   let tableOpen = false;
   let setupTicks = 0;
   world.hasOpenCraftingTable = () => tableOpen;
-  world.startCraftingTableSetup = () => ({ status: 'accepted', reason: 'table_setup_started' });
+  world.startCraftingTableSetup = confirmed => {
+    assert.equal(confirmed, true);
+    return { status: 'accepted', reason: 'table_setup_started' };
+  };
   world.tickCraftingTableSetup = () => {
     setupTicks++;
     tableOpen = true;
@@ -458,7 +467,10 @@ test('crafting-table setup runs before static materials and skips already satisf
   let tableOpen = false;
   let setupTicks = 0;
   world.hasOpenCraftingTable = () => tableOpen;
-  world.startCraftingTableSetup = () => ({ status: 'accepted', reason: 'table_setup_started' });
+  world.startCraftingTableSetup = confirmed => {
+    assert.equal(confirmed, true);
+    return { status: 'accepted', reason: 'table_setup_started' };
+  };
   world.tickCraftingTableSetup = () => {
     setupTicks++;
     tableOpen = true;
@@ -501,7 +513,10 @@ test('after table setup only a recipe ingredient that became missing is schedule
   });
   let tableOpen = false;
   world.hasOpenCraftingTable = () => tableOpen;
-  world.startCraftingTableSetup = () => ({ status: 'accepted', reason: 'table_setup_started' });
+  world.startCraftingTableSetup = confirmed => {
+    assert.equal(confirmed, true);
+    return { status: 'accepted', reason: 'table_setup_started' };
+  };
   world.tickCraftingTableSetup = () => {
     tableOpen = true;
     world.setInventoryItems([
