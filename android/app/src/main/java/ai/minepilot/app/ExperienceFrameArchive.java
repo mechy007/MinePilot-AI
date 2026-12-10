@@ -100,7 +100,10 @@ final class ExperienceFrameArchive implements AutoCloseable {
             inFlight.set(false);
             return;
         }
-        handler.post(() -> writeSample(owned, capturedAtMs, sequence));
+        if (!handler.post(() -> writeSample(owned, capturedAtMs, sequence))) {
+            if (!owned.isRecycled()) owned.recycle();
+            inFlight.set(false);
+        }
     }
 
     private void writeSample(Bitmap bitmap, long capturedAtMs, long sequence) {
