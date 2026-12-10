@@ -110,3 +110,12 @@ npm run vision:prepare-dataset -- /path/to/extracted-experience /path/to/annotat
 ```
 
 The tool verifies source-image SHA-256 values and paths, accepts only `reviewed: true` and `annotator: "human"`, and writes COCO JSON (including polygon masks where supplied), YOLO bounding-box labels, `dataset.yaml`, class names and a dataset manifest. Group hashing assigns 80/10/10 train/validation/test partitions. Small collections can have empty splits; gather independent worlds/sessions before training. The tool prepares data only; it does not train or deploy models.
+
+
+## Semantic segmentation masks
+
+When a human-reviewed object annotation includes a polygon, the preparation tool writes a grayscale 8-bit PNG mask under `masks/<split>/`. Class index 0 is reserved for background; foreground classes are assigned 1–254 in sorted class-name order; 255 is the ignore/unlabelled index.
+
+By default, every pixel outside the supplied polygons is written as 255 (ignore), not assumed to be background. An annotation row may set `backgroundReviewed: true` only after a human has reviewed the entire image; then all pixels outside polygons are class 0. Polygon pixels are filled using the object's class index. For overlapping polygons, later annotations in the same row overwrite earlier labels, so annotate only visible pixel regions and order overlaps deliberately.
+
+This output is a starter semantic mask format, not a guarantee of complete masks. Training should use only samples with reviewed backgrounds and coverage appropriate for the target task. The tool caps each mask at 1 megapixel and the dataset at 254 foreground classes.
