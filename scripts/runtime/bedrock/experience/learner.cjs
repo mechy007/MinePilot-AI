@@ -17,7 +17,7 @@ function loadState(file){
     const p=JSON.parse(fs.readFileSync(file,'utf8'));
     if(p?.schema!==STATE_SCHEMA||!p.operations||typeof p.operations!=='object')return emptyState();
     return {schema:STATE_SCHEMA,updatedAt:Number.isFinite(p.updatedAt)?p.updatedAt:0,
-      operations:Object.fromEntries(Object.entries(p.operations).slice(0,256))};
+      operations:Object.fromEntries(Object.entries(p.operations).slice(0,128))};
   }catch{return emptyState();}
 }
 function normalizedActionResult(data={}){
@@ -93,7 +93,7 @@ class ExperienceLearner{
     const result=normalizedActionResult(event.data);
     let operation=this.state.operations[result.operation];
     if(!operation){
-      if(Object.keys(this.state.operations).length>=256)return false;
+      if(Object.keys(this.state.operations).length>=128)return false;
       operation={attempts:0,verifiedSuccesses:0,failures:{},lastSeenAt:null,recentSessions:[]};
       this.state.operations[result.operation]=operation;
     }
@@ -101,7 +101,7 @@ class ExperienceLearner{
     if(result.verifiedSuccess)operation.verifiedSuccesses=Math.min(1e9,(operation.verifiedSuccesses??0)+1);
     else if(result.failed){
       operation.failures??={};
-      if(!Object.prototype.hasOwnProperty.call(operation.failures,result.reason)&&Object.keys(operation.failures).length>=64)return false;
+      if(!Object.prototype.hasOwnProperty.call(operation.failures,result.reason)&&Object.keys(operation.failures).length>=32)return false;
       operation.failures[result.reason]=Math.min(1e9,(operation.failures[result.reason]??0)+1);
     }
     operation.lastSeenAt=Number.isFinite(event.at)?event.at:this.clock();
