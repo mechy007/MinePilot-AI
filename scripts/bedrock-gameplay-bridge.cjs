@@ -1139,7 +1139,7 @@ class BedrockGameplayBridge {
       typeof item?.itemName === 'string' && item.itemName.endsWith(suffix) &&
       item.count > 0 && Number.isInteger(item.networkId) && item.networkId > 0 &&
       Number.isInteger(item.slot) && item.slot >= 0 && item.slot <= 8) : null;
-    if (!candidate) return { status: 'rejected', reason: 'matching_verified_tool_not_in_hotbar' };
+    if (!candidate) return { status: 'rejected', reason: 'matching_tool_not_in_hotbar' };
     if (this.selectedHotbarSlot === candidate.slot &&
         this.lastHotbarSelection?.status === 'verified' &&
         this.lastHotbarSelection?.itemName === candidate.itemName)
