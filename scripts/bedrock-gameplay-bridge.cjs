@@ -181,7 +181,11 @@ class BedrockGameplayBridge {
       onComplete: detail => this.recordGameplayTransactionCompletion(detail)
     });
     this.recipeCatalog = options.recipeCatalog ?? new BedrockRecipeCatalog({ clock: this.clock });
-    this.runtimeExtensions = options.runtimeExtensions ?? createRuntimeExtensions({ clock: this.clock });
+    this.runtimeExtensions = options.runtimeExtensions ?? createRuntimeExtensions({
+      clock: this.clock,
+      experienceDirectory: options.experienceDirectory,
+      experienceSessionId: options.experienceSessionId
+    });
     this.pendingCraft = null;
     this.lastCraft = null;
     this.pendingResourceGather = null;
