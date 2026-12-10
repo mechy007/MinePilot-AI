@@ -279,6 +279,8 @@ async function observeSession(client, publish, signal, getStage, timeoutMs = ATT
     receiptPath: gameplayOptions.receiptPath,
     manualInputPath: gameplayOptions.manualInputPath,
     visualObservationPath: gameplayOptions.visualObservationPath,
+    experienceDirectory: gameplayOptions.experienceDirectory,
+    experienceSessionId: gameplayOptions.experienceSessionId,
     movement,
     blockBreaker,
     layerOne: gameplayOptions.layerOneFactory?.() ?? null,
