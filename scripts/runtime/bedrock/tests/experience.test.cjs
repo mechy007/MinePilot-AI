@@ -7,7 +7,7 @@ const path = require('node:path');
 const { ExperienceRecorder, SCHEMA } = require('../experience/recorder.cjs');
 const { ExperienceLearner, analyzeExperienceEvents } = require('../experience/learner.cjs');
 const { createRuntimeExtensions } = require('../index.cjs');
-const { createDatasetManifest, main: runExperienceAnalysis } = require('../../../experience-to-code.cjs');
+const { createDatasetManifest, findDatasetFiles, main: runExperienceAnalysis } = require('../../../experience-to-code.cjs');
 
 test('persistent experience recorder writes bounded JSONL and redacts unapproved fields', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'minepilot-experience-'));
@@ -155,11 +155,17 @@ test('dataset manifest records relative file paths and SHA-256 checksums', async
     type: 'action_result', data: { operation: 'mine', status: 'failed' }
   }) + '\n';
   await fs.writeFile(file, contents);
-  const manifest = createDatasetManifest(root, [file], [{}]);
-  assert.equal(manifest.totals.fileCount, 1);
+  const imageDirectory = path.join(root, 'visual-dataset', 'samples');
+  await fs.mkdir(imageDirectory, { recursive: true });
+  const image = path.join(imageDirectory, 'frame-000001.jpg');
+  await fs.writeFile(image, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  const datasetFiles = findDatasetFiles(root);
+  const manifest = createDatasetManifest(root, datasetFiles, [{}]);
+  assert.equal(manifest.totals.fileCount, 2);
   assert.equal(manifest.totals.validEvents, 1);
-  assert.equal(manifest.files[0].path, 'sessions/session-1/events-0001.jsonl');
-  assert.match(manifest.files[0].sha256, /^[a-f0-9]{64}$/);
+  assert.ok(manifest.files.some(item => item.path === 'sessions/session-1/events-0001.jsonl'));
+  const imageRecord = manifest.files.find(item => item.path === 'visual-dataset/samples/frame-000001.jpg');
+  assert.match(imageRecord.sha256, /^[a-f0-9]{64}$/);
   assert.equal(manifest.rawScreenshotsIncluded, false);
 });
 
@@ -178,12 +184,16 @@ test('experience analysis CLI writes a checksummed report and safe codegen reque
   }));
   await fs.writeFile(path.join(session, 'events-0001.jsonl'),
     records.map(record => JSON.stringify(record)).join(String.fromCharCode(10)) + String.fromCharCode(10));
+  const imageDirectory = path.join(root, 'visual-dataset', 'samples');
+  await fs.mkdir(imageDirectory, { recursive: true });
+  await fs.writeFile(path.join(imageDirectory, 'frame-000001.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
   runExperienceAnalysis([root, output]);
   const dataset = JSON.parse(await fs.readFile(path.join(output, 'dataset-manifest.json'), 'utf8'));
   const report = JSON.parse(await fs.readFile(path.join(output, 'learning-report.json'), 'utf8'));
   const request = JSON.parse(await fs.readFile(path.join(output, 'codegen-request.json'), 'utf8'));
   assert.equal(dataset.totals.validEvents, 3);
   assert.equal(dataset.integrity, 'sha256-per-file');
+  assert.ok(dataset.files.some(item => item.path.endsWith('frame-000001.jpg')));
   assert.ok(report.candidates.some(candidate => candidate.operation === 'craft_table'));
   assert.equal(request.status, 'review_required');
   assert.ok(request.instructions.some(item => /Never merge/.test(item)));
