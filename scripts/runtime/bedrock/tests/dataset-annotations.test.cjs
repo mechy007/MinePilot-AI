@@ -49,7 +49,7 @@ test('prepares only human-reviewed Bedrock annotations to COCO and YOLO formats'
   const split = report.files[0].split;
   const label = await fs.readFile(path.join(output, 'labels', split,
     path.basename(report.files[0].labelFile)), 'utf8');
-  assert.match(label, /^0 0\\.3 0\\.45 0\\.4 0\\.7$/);
+  assert.match(label, /^0 0\.3 0\.45 0\.4 0\.7$/);
   assert.ok(await fs.stat(path.join(output, 'images', split, path.basename(report.files[0].output))));
 });
 
