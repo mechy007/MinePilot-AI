@@ -209,9 +209,12 @@ final class ScreenSceneSegmenter implements AutoCloseable {
                 if (modelLabels.size() < 2 || modelLabels.size() > MAX_LABELS)
                     throw new IllegalStateException("Category labels missing");
                 ByteBuffer pixels = ByteBufferExtractor.extract(mask).duplicate();
+                pixels.position(0);
                 int maskWidth = mask.getWidth();
                 int maskHeight = mask.getHeight();
-                if (maskWidth < 1 || maskHeight < 1 || pixels.capacity() < maskWidth * maskHeight)
+                long expectedMaskBytes = (long) maskWidth * maskHeight;
+                if (maskWidth < 1 || maskHeight < 1 || expectedMaskBytes > Integer.MAX_VALUE ||
+                        pixels.remaining() < expectedMaskBytes)
                     throw new IllegalStateException("Category mask dimensions invalid");
 
                 JSONArray categories = new JSONArray();
