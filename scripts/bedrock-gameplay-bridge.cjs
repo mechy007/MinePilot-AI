@@ -31,16 +31,17 @@ const { BedrockTerrainCheck } = require('./bedrock-terrain-check.cjs');
 const { BedrockBlockBreakExecutor } = require('./bedrock-block-break.cjs');
 const { gameplaySkillManifest, tickLearningEngine, tickBedrockSkillEcosystem, startLearningTask, stopLearningTask, startLocalAutopilot, stopLocalAutopilot, proposeLearningSkill, learningEngineFor, evaluateCapabilities, odysseyCapabilityStates, startBedrockNativeSkill, executeBedrockNativeObservation, planBedrockNativeOdysseySkill } = require('./bedrock-skill-manifest.cjs');
 const { DEFINITIONS: NATIVE_SKILL_DEFINITIONS } = require('./bedrock-native-skill-system.cjs');
-const { resolveAddonCommand } = require('./bedrock-addon-command-compatibility.cjs');
 const { createRuntimeExtensions } = require('./runtime/bedrock/index.cjs');
 const { PositionFeedback } = require('./runtime/bedrock/navigation/position-feedback.cjs');
 const { BedrockNemotronStrategicPlanner } = require('./bedrock-nemotron-strategic-planner.cjs');
 const { BedrockMissionCoordinator } = require('./bedrock-mission-coordinator.cjs');
+const { resolveAddonCommand } = require('./bedrock-addon-command-compatibility.cjs');
 const { BedrockAutomaticMode } = require('./bedrock-gameplay-agent.cjs');
 
 const MAX_COMMAND_BYTES = 2048;
 const MAX_VISIBLE_PLAYERS = 64;
 const MAX_CHUNKS = 128;
+const COMMAND_ACTIONS = new Set(['status', 'inspect', 'wait', 'stay', 'set_home', 'plan_follow', 'plan_return', 'plan_collect', 'inspect_block', 'plan_food', 'plan_shelter', 'plan_craft_planks', 'plan_workflow', 'review_checkpoint', 'advisor_mode', 'advisor_review', 'nemotron_mode', 'nemotron_review', 'mission_start', 'mission_preview', 'mission_stop', 'stop_movement', 'manual_move', 'manual_stop', 'immediate_respawn', 'autonomy_follow', 'follow_player', 'autonomy_stop', 'agent_start', 'agent_stop', 'verified_step', 'experimental_break', 'learning_start', 'native_skill_start', 'learning_stop', 'learning_propose', 'learning_autopilot_start', 'learning_autopilot_stop', 'odyssey_observe', 'odyssey_execute', 'plan_obtain', 'addon_compatibility', 'automatic_mode_start', 'automatic_mode_stop']);
 const finitePosition = value => value && typeof value === 'object' &&
   ['x', 'y', 'z'].every(key => typeof value[key] === 'number' &&
     Number.isFinite(value[key]) && Math.abs(value[key]) <= 30_000_000);
@@ -131,13 +132,13 @@ class BedrockGameplayBridge {
     this.lifeSenses = options.lifeSenses ?? null;
     this.intelligence = options.intelligence ?? null;
     this.gameplayAgent = options.gameplayAgent ?? null;
+    this.automaticMode = options.automaticMode ?? new BedrockAutomaticMode({ clock: this.clock });
     this.nemotronPlanner = options.nemotronPlanner ?? (options.nemotronClient
       ? new BedrockNemotronStrategicPlanner({ client: options.nemotronClient, clock: this.clock }) : null);
     this.nemotronStartedAgent = false;
     this.nemotronStartedMission = null;
     this.missionCoordinator = options.missionCoordinator ?? new BedrockMissionCoordinator({ clock: this.clock });
     this.nemotronPlanner?.onDecision && (this.nemotronPlanner.onDecision = plan => this.applyNemotronDecision(plan));
-    this.automaticMode = options.automaticMode ?? new BedrockAutomaticMode({ clock: this.clock });
     this.setInterval = options.setInterval ?? setInterval;
     this.clearInterval = options.clearInterval ?? clearInterval;
     this.spawned = false;
@@ -194,7 +195,6 @@ class BedrockGameplayBridge {
     this.pendingCraft = null;
     this.lastCraft = null;
     this.pendingResourceGather = null;
-    this.pendingResourceGatherIntent = null;
     this.lastResourceGather = null;
     this.selectedHotbarSlot = null;
     this.lastEquipmentAt = null;
@@ -509,7 +509,6 @@ class BedrockGameplayBridge {
     this.lastEquipmentSlot = null;
     this.lastEquipmentNetworkId = null;
     this.pendingHotbarSelection = null;
-    this.pendingResourceGatherIntent = null;
     this.lastHotbarSelection = null;
     this.terrain?.reset(this.dimension);
     this.terrainCheck?.reset?.();
@@ -1069,7 +1068,6 @@ class BedrockGameplayBridge {
       this.lastHotbarSelection = { ...pending, status: 'verified',
         verifiedAt: this.clock(), reason: 'server_mob_equipment_confirmed' };
       this.pendingHotbarSelection = null;
-      this.resumePendingResourceGatherAfterToolSelection(this.lastHotbarSelection);
     }
   }
   hotbarSelectionSnapshot() {
@@ -1078,56 +1076,12 @@ class BedrockGameplayBridge {
       this.lastHotbarSelection = { ...pending, status: 'timed_out',
         reason: 'server_equipment_confirmation_timeout' };
       this.pendingHotbarSelection = null;
-      this.failPendingResourceGatherIntent('server_equipment_confirmation_timeout', 'incomplete');
     }
     return {
       selectedSlot: this.selectedHotbarSlot,
       pending: this.pendingHotbarSelection ? { ...this.pendingHotbarSelection } : null,
       last: this.lastHotbarSelection ? { ...this.lastHotbarSelection } : null
     };
-  }
-  failPendingResourceGatherIntent(reason, status = 'incomplete') {
-    const intent = this.pendingResourceGatherIntent;
-    if (!intent) return false;
-    this.pendingResourceGatherIntent = null;
-    this.lastResourceGather = {
-      status, reason, resource: intent.resource, blockName: intent.blockName,
-      position: { ...intent.position }, targetSource: intent.targetSource,
-      blockChanged: false, inventoryVerified: false, completedAt: this.clock()
-    };
-    return true;
-  }
-  resumePendingResourceGatherAfterToolSelection(selection) {
-    const intent = this.pendingResourceGatherIntent;
-    if (!intent || selection?.status !== 'verified' ||
-        selection.slot !== intent.expectedSlot ||
-        selection.networkId !== intent.expectedNetworkId) return false;
-    this.pendingResourceGatherIntent = null;
-    if (this.clock() > intent.deadline)
-      return this.failDetachedResourceGatherIntent(intent, 'server_equipment_confirmation_timeout');
-    const observation = this.terrain?.blockObservation?.(
-      this.dimension, intent.position.x, intent.position.y, intent.position.z, 5000
-    );
-    if (typeof this.terrain?.blockObservation === 'function' &&
-        (observation?.fresh !== true || observation.name !== intent.blockName)) {
-      return this.failDetachedResourceGatherIntent(intent, 'resource_target_changed_or_observation_stale_after_tool_selection');
-    }
-    const result = this.startResourceGather(intent.skillId, intent.position, true);
-    if (result?.status === 'accepted') {
-      this.lastResourceGather = { ...this.lastResourceGather, resumedAfterToolSelection: true };
-      return result;
-    }
-    return this.failDetachedResourceGatherIntent(intent,
-      result?.reason ?? 'resource_gather_resume_failed', result);
-  }
-  failDetachedResourceGatherIntent(intent, reason, result = null) {
-    this.lastResourceGather = {
-      status: 'incomplete', reason, resource: intent.resource, blockName: intent.blockName,
-      position: { ...intent.position }, targetSource: intent.targetSource,
-      blockChanged: false, inventoryVerified: false, completedAt: this.clock(),
-      ...(result ? { resumeResult: { status: result.status ?? null, reason: result.reason ?? null } } : {})
-    };
-    return false;
   }
   selectHotbarTool(primitive) {
     this.hotbarSelectionSnapshot();
@@ -2126,15 +2080,7 @@ class BedrockGameplayBridge {
         state: 'awaiting_server_confirmation', status: 'awaiting_server_confirmation',
         resource: this.pendingResourceGather.resource,
         blockName: this.pendingResourceGather.blockName, position: { ...this.pendingResourceGather.position },
-        targetSource: this.pendingResourceGather.targetSource,
         blockChanged: this.pendingResourceGather.blockChanged
-      } : this.pendingResourceGatherIntent ? {
-        state: 'awaiting_tool_confirmation', status: 'awaiting_tool_confirmation',
-        resource: this.pendingResourceGatherIntent.resource,
-        blockName: this.pendingResourceGatherIntent.blockName,
-        position: { ...this.pendingResourceGatherIntent.position },
-        expectedToolSlot: this.pendingResourceGatherIntent.expectedSlot,
-        deadline: this.pendingResourceGatherIntent.deadline
       } : this.lastResourceGather ? { ...this.lastResourceGather } : { state: 'idle' },
       ...(this.navigationRoute ? { navigationRoute: this.navigationRoute } : {}),
       ...(this.autonomy ? { autonomy: this.autonomy.snapshot() } : {}),
@@ -2247,6 +2193,12 @@ class BedrockGameplayBridge {
       return { status: 'rejected', reason: 'invalid_command' };
     }
     if (this.closed) return { status: 'rejected', reason: 'session_closed' };
+    const gameplayAgentBusy = this.gameplayAgent?.snapshot?.()?.active === true;
+    const missionBusy = this.missionCoordinator?.snapshot?.()?.active != null;
+    if ((gameplayAgentBusy || missionBusy) && ![
+      'status','inspect','agent_stop','autonomy_stop','stop_movement','manual_move','manual_stop',
+      'advisor_review','nemotron_mode','nemotron_review','mission_stop','mission_preview',
+      'learning_stop','learning_autopilot_stop','automatic_mode_stop','odyssey_observe'
     ].includes(raw.action))
       return { status: 'rejected', reason: missionBusy
         ? 'mission_owns_gameplay_stop_or_finish_first' : 'gameplay_agent_busy_stop_first' };
@@ -2535,11 +2487,11 @@ class BedrockGameplayBridge {
         raw.skillId, { confirmed: raw.confirmed });
     }
     if (raw.action === 'learning_stop') {
+      if (this.automaticMode?.snapshot?.()?.enabled)
+        this.automaticMode.stop('learning_stop_requested');
       const owner = this.missionCoordinator?.snapshot?.()?.active?.owner;
       if (owner === 'voyager' || owner === 'odyssey')
         return this.missionCoordinator.stop(this, 'learning_user_stopped');
-      if (this.automaticMode?.snapshot?.()?.enabled)
-        this.automaticMode.stop('learning_stop_requested');
       const workflowStopped = cancelBedrockOdysseyDependencyWorkflow(this, 'learning_user_stopped');
       const legacyWorkflowStopped = workflowStopped ? false :
         cancelBedrockOdysseyCraftWorkflow(this, 'learning_user_stopped');
@@ -2561,8 +2513,6 @@ class BedrockGameplayBridge {
       return this.automaticMode.stop('user_disabled_automatic_mode');
     }
     if (raw.action === 'learning_autopilot_start') {
-      if (this.automaticMode?.snapshot?.()?.enabled)
-        return { status: 'rejected', reason: 'automatic_mode_active_stop_first' };
       return startLocalAutopilot(this, { confirmed: raw.confirmed });
     }
     if (raw.action === 'learning_autopilot_stop') {
@@ -2733,8 +2683,8 @@ class BedrockGameplayBridge {
       return result;
     }
     if (raw.action === 'stop_movement') {
-      this.missionCoordinator?.stop?.(this, 'user_stop');
       this.automaticMode?.stop('user_stop');
+      this.missionCoordinator?.stop?.(this, 'user_stop');
       this.cancelPendingBlockPlacement('user_stop');
       this.gameplayAgent?.stop?.('user_stop');
       this.layerOne?.stop();
@@ -2974,8 +2924,10 @@ class BedrockGameplayBridge {
           const observation = this.terrain.blockObservation(this.dimension, x, y, z, maxAgeMs);
           if (observation?.fresh !== true || typeof observation.name !== 'string')
             continue;
-          const isTarget = this.resourceDropCandidates(resource, observation.name) !== null &&
-            (typeof options.blockName !== 'string' || observation.name === options.blockName);
+          const isTarget = resource === 'wood'
+            ? /^minecraft:(?:stripped_)?[a-z0-9_]+_(?:log|wood|stem|hyphae)$/.test(observation.name) &&
+              (typeof options.blockName !== 'string' || observation.name === options.blockName)
+            : observation.name === 'minecraft:stone';
           if (!isTarget) continue;
           const distance = Math.hypot(x + 0.5 - center.x, y + 0.5 - center.y, z + 0.5 - center.z);
           if (!Number.isFinite(distance) || distance > 4.5) continue;
@@ -3012,32 +2964,13 @@ class BedrockGameplayBridge {
     if (this.closed || !this.spawned || !this.position || this.dimension == null ||
         !this.positionUsable())
       return { status: 'rejected', reason: 'fresh_authenticated_bedrock_position_required' };
-    if (this.pendingResourceGatherIntent)
-      return { status: 'rejected', reason: 'resource_gather_tool_selection_pending' };
     if (this.pendingResourceGather || this.blockBreaker?.snapshot?.()?.active)
       return { status: 'rejected', reason: 'resource_gathering_busy' };
     if (this.autonomy?.snapshot?.()?.active || this.gameplayAgent?.snapshot?.()?.active)
       return { status: 'rejected', reason: 'autonomous_movement_busy' };
-    let targetPosition = position;
-    let targetSource = 'explicit_block_position';
-    if (targetPosition == null) {
-      targetPosition = this.findNearbyResourceTarget(resource, { radius: 4, maxAgeMs: 5000 });
-      targetSource = 'fresh_nearby_decoded_terrain';
-      if (!targetPosition)
-        return { status: 'rejected', reason: 'no_fresh_nearby_resource_target_observed',
-          targetSelection: 'bounded_scan_requires_recent_decoded_block_observations' };
-    } else if (!['x','y','z'].every(key => Number.isInteger(targetPosition[key]))) {
+    if (!position || !['x','y','z'].every(key => Number.isInteger(position[key])))
       return { status: 'rejected', reason: 'integer_block_position_required' };
-    }
-    const blockName = this.terrain?.blockName?.(this.dimension,
-      targetPosition.x, targetPosition.y, targetPosition.z);
-    const targetObservation = this.terrain?.blockObservation?.(
-      this.dimension, targetPosition.x, targetPosition.y, targetPosition.z, 5000
-    );
-    if (typeof this.terrain?.blockObservation === 'function' &&
-        (targetObservation?.fresh !== true || targetObservation.name !== blockName))
-      return { status: 'rejected', reason: 'fresh_server_observed_resource_target_required',
-        observedBlock: blockName ?? null };
+    const blockName = this.terrain?.blockName?.(this.dimension, position.x, position.y, position.z);
     const candidates = this.resourceDropCandidates(resource, blockName);
     if (!candidates) return { status: 'rejected', reason: 'selected_block_is_not_a_supported_resource_target',
       observedBlock: blockName ?? null };
@@ -3061,31 +2994,16 @@ class BedrockGameplayBridge {
       this.selectedHotbarSlot === this.lastHotbarSelection.slot;
     if (resource === 'stone' && !heldPickaxeVerified) {
       const selection = this.selectHotbarTool('equipPickaxe');
-      if (selection.status === 'accepted' && this.pendingHotbarSelection) {
-        const selected = this.pendingHotbarSelection;
-        this.pendingResourceGatherIntent = {
-          skillId, resource, blockName, position: { ...targetPosition }, targetSource,
-          requestedAt: this.clock(), deadline: selected.requestedAt + 5000,
-          expectedSlot: selected.slot, expectedNetworkId: selected.networkId
-        };
-        this.lastResourceGather = {
-          status: 'awaiting_tool_confirmation', reason: 'pickaxe_selection_sent_waiting_server_equipment',
-          resource, blockName, position: { ...targetPosition }, targetSource,
-          tool: selected.itemName, toolSlot: selected.slot, awaitingServerConfirmation: true
-        };
-        return { status: 'accepted',
-          reason: 'pickaxe_selection_sent_gather_will_resume_after_server_equipment_confirmation',
-          resource, blockName, position: { ...targetPosition }, targetSource,
-          toolSelection: selection, awaitingServerConfirmation: true, autoResume: true };
-      }
       return { status: 'blocked',
-        reason: selection.reason ?? 'server_confirmed_pickaxe_selection_required',
+        reason: selection.status === 'accepted'
+          ? 'pickaxe_selection_sent_wait_for_server_confirmation_then_retry'
+          : selection.reason ?? 'server_confirmed_pickaxe_selection_required',
         toolSelection: selection };
     }
-    const started = this.blockBreaker?.start(this, targetPosition, true);
+    const started = this.blockBreaker?.start(this, position, true);
     if (started?.status !== 'accepted') return started ?? { status: 'rejected', reason: 'block_break_unavailable' };
     const pending = {
-      resource, blockName, position: { ...targetPosition }, targetSource, candidates,
+      resource, blockName, position: { ...position }, candidates,
       baseline: Object.fromEntries(candidates.map(name => [name, sumItem(inventory, name)])),
       inventoryRevision: inventory.revision, inventoryGeneration: inventory.generation,
       startedAt: this.clock(), blockChanged: false, timer: null
@@ -3100,10 +3018,10 @@ class BedrockGameplayBridge {
     this.pendingResourceGather = pending;
     this.lastResourceGather = {
       status: 'awaiting_server_confirmation', resource, blockName,
-      position: { ...targetPosition }, targetSource, blockChanged: false, inventoryVerified: false
+      position: { ...position }, blockChanged: false, inventoryVerified: false
     };
     return { status: 'accepted', reason: 'single_block_resource_gather_started_waiting_for_server_evidence',
-      resource, blockName, position: { ...targetPosition }, targetSource, awaitingServerConfirmation: true };
+      resource, blockName, position: { ...position }, awaitingServerConfirmation: true };
   }
 
   observePendingResourceBlock(packet) {
@@ -3162,11 +3080,8 @@ class BedrockGameplayBridge {
   }
 
   cancelResourceGather(reason = 'cancelled') {
-    if (!this.pendingResourceGather)
-      return this.failPendingResourceGatherIntent(reason, 'stopped');
-    const stopped = this.finishResourceGather('stopped', reason);
-    this.pendingResourceGatherIntent = null;
-    return stopped;
+    if (!this.pendingResourceGather) return false;
+    return this.finishResourceGather('stopped', reason);
   }
 
   selectHotbarItem(itemName) {
@@ -3654,6 +3569,19 @@ class BedrockGameplayBridge {
     // runner has its own request correlation and only advances on server proof.
     let failed = false;
     try { tickBedrockSkillEcosystem(this); } catch { failed = true; }
+    let dependencyOwnsTableTick = false;
+    try {
+      const dependencyBeforeTick = snapshotBedrockOdysseyDependencyWorkflow(this);
+      tickBedrockOdysseyDependencyWorkflow(this);
+      dependencyOwnsTableTick = dependencyBeforeTick?.status === 'running' &&
+        dependencyBeforeTick?.activeStep?.skillId === 'prepare_crafting_table_session';
+    } catch { failed = true; }
+    // The dependency engine advances the setup machine itself while it owns
+    // this step. Direct setup runs are advanced here only when no dependency
+    // step already ticked it, preventing two transitions in one control cycle.
+    if (!dependencyOwnsTableTick) {
+      try { this.tickCraftingTableSetup(); } catch { failed = true; }
+    }
     try { this.automaticMode?.tick?.(); } catch { failed = true; }
     this.learningTickStatus = failed
       ? { state: 'error', reason: 'learning_or_odyssey_tick_failed' }
@@ -4027,15 +3955,6 @@ class BedrockGameplayBridge {
         ...(Number.isInteger(result.selectedSlot) ? { selectedSlot: result.selectedSlot } : {}),
         awaitingServerConfirmation: result.awaitingServerConfirmation === true
       } : {}),
-      ...(command?.action === 'addon_compatibility' ? { addonCommand: {
-        sourceAddon: typeof command.sourceAddon === 'string' ? command.sourceAddon : null,
-        command: typeof command.command === 'string' ? command.command : null,
-        targetSkillId: typeof result.targetSkillId === 'string' ? result.targetSkillId : null,
-        compatibility: result.compatible === true,
-        status: typeof result.status === 'string' ? result.status : 'unknown',
-        reason: typeof result.reason === 'string' ? result.reason.slice(0, 120) : null,
-        dispatchAccepted: result.accepted === true || result.status === 'accepted' || result.status === 'ok'
-      } } : {}),
       ...(command?.action === 'odyssey_observe' && result.status === 'ok' ? {
         primitive: result.primitive, result: result.result, observedAt: result.observedAt,
         verifiedBy: result.verifiedBy, readOnly: true, executed: false
