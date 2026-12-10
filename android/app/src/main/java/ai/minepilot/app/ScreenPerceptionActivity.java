@@ -31,6 +31,7 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
     private static final int REQUEST_CAPTURE = 7401;
     private static final int REQUEST_MODEL = 7404;
     private static final int REQUEST_EXPERIENCE_EXPORT = 7405;
+    private static final int REQUEST_SCENE_MODEL = 7406;
     private static final long MAX_EXPERIENCE_EXPORT_BYTES = 256L * 1024L * 1024L;
     private static final long MAX_MODEL_BYTES = 32L * 1024L * 1024L;
     private ImageView preview;
@@ -71,7 +72,7 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
         state = new TextView(this);
         state.setTextColor(0xffd5e0eb);
         state.setTextSize(14);
-        state.setText("No local Minecraft detector is installed.");
+        state.setText("No local Minecraft detector or scene-segmentation model is installed.");
         state.setPadding(0, 12, 0, 8);
         root.addView(state);
         FrameLayout previewFrame = new FrameLayout(this);
@@ -91,12 +92,16 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
         TextView privacy = new TextView(this);
         privacy.setTextColor(0xff9eafc2);
         privacy.setTextSize(12);
-        privacy.setText("Screen sharing requires Android consent for each session. Images stay in memory on this phone and are never uploaded or saved. Only bounded object labels, confidence scores and bounding boxes enter the existing private Bedrock session. Capture is capped at 2 fps and 960 px on the long edge. On Android 14+, choose the Minecraft app window when offered. On older Android, return to Minecraft after starting; MinePilot pauses capture while this app is in the foreground to prevent preview feedback.");
+        privacy.setText("Screen sharing requires Android consent for each session. Pixels stay in memory and are never uploaded or automatically saved. Only bounded detection metadata and an optional 32×18 labelled scene grid enter the private Bedrock session. Scene segmentation requires a Minecraft-specific .tflite model with category-label metadata; unrelated generic models are not substituted. Capture is capped at 2 fps and 960 px on the long edge. On Android 14+, choose the Minecraft app window when offered. On older Android, return to Minecraft after starting; MinePilot pauses capture while this app is in the foreground to prevent preview feedback.");
         root.addView(privacy);
         Button importModel = new Button(this);
         importModel.setText("Import Minecraft .tflite model");
         importModel.setOnClickListener(v -> requestModel());
         root.addView(importModel);
+        Button importSceneModel = new Button(this);
+        importSceneModel.setText("Import Minecraft scene-segmentation .tflite model");
+        importSceneModel.setOnClickListener(v -> requestSceneModel());
+        root.addView(importSceneModel);
         Button exportExperience = new Button(this);
         exportExperience.setText("Export MinePilot experience data (ZIP)");
         exportExperience.setOnClickListener(v -> requestExperienceExport());
@@ -233,6 +238,55 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
         }, "minepilot-experience-export").start();
     }
 
+    private void requestSceneModel() {
+        Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        choose.addCategory(Intent.CATEGORY_OPENABLE);
+        choose.setType("*/*");
+        choose.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/octet-stream", "application/x-tflite"});
+        try { startActivityForResult(choose, REQUEST_SCENE_MODEL); }
+        catch (RuntimeException error) { state.setText("Model picker is unavailable."); }
+    }
+
+    private void importSceneModel(Uri uri) {
+        String name = displayName(uri);
+        if (!name.toLowerCase().endsWith(".tflite")) {
+            state.setText("Choose a .tflite model with MediaPipe Image Segmenter metadata and labelled categories.");
+            return;
+        }
+        File target = new File(getFilesDir(), ScreenSceneSegmenter.MODEL_RELATIVE_PATH);
+        File parent = target.getParentFile();
+        if (parent == null || (!parent.exists() && !parent.mkdirs())) {
+            state.setText("Could not create private scene-model storage.");
+            return;
+        }
+        File temporary = new File(parent, "minecraft-scene-segmentation.importing");
+        long total = 0;
+        try (InputStream input = getContentResolver().openInputStream(uri);
+             FileOutputStream output = new FileOutputStream(temporary, false)) {
+            if (input == null) throw new IllegalStateException("File could not be opened");
+            byte[] buffer = new byte[16 * 1024];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                total += read;
+                if (total > MAX_MODEL_BYTES) throw new IllegalArgumentException("Model exceeds 32 MB limit");
+                output.write(buffer, 0, read);
+            }
+            output.getFD().sync();
+            if (total < 1024) throw new IllegalArgumentException("Model file is empty or truncated");
+            try {
+                Files.move(temporary.toPath(), target.toPath(),
+                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            if (service != null) service.reloadVisionModel();
+            state.setText("Scene model imported privately. It will be enabled only when MediaPipe validates its metadata and category labels.");
+        } catch (Exception error) {
+            try { Files.deleteIfExists(temporary.toPath()); } catch (Exception ignored) {}
+            state.setText("Scene model import failed: " + error.getClass().getSimpleName());
+        }
+    }
+
     private void requestCapture() {
         if (waiting) return;
         MediaProjectionManager manager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
@@ -253,6 +307,10 @@ public final class ScreenPerceptionActivity extends Activity implements ScreenCa
         }
         if (request == REQUEST_EXPERIENCE_EXPORT) {
             if (result == RESULT_OK && data != null && data.getData() != null) exportExperienceZip(data.getData());
+            return;
+        }
+        if (request == REQUEST_SCENE_MODEL) {
+            if (result == RESULT_OK && data != null && data.getData() != null) importSceneModel(data.getData());
             return;
         }
         if (request != REQUEST_CAPTURE) return;
