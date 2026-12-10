@@ -85,7 +85,7 @@ function createDatasetManifest(inputPath, files, events) {
     files: inventory,
     totals: { fileCount: files.length, bytes: totalBytes, validEvents: events.length },
     integrity: 'sha256-per-file',
-    rawScreenshotsIncluded: inventory.some(item => /\\.(?:jpg|jpeg)$/i.test(item.path))
+    rawScreenshotsIncluded: inventory.some(item => /\.(?:jpg|jpeg)$/i.test(item.path))
   };
 }
 
