@@ -44,7 +44,11 @@ test('recorder drops oversized low-priority events and preserves the close marke
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const recorder = new ExperienceRecorder({ rootDirectory: root, sessionId: 'bounded', maxLineBytes: 1024 });
   await recorder.ready;
-  assert.equal(recorder.record('visual_observation', { label: 'x'.repeat(4000) }), null);
+  const oversizedBatch = Array.from({ length: 12 }, () => ({
+    label: 'x'.repeat(160), trackId: 'y'.repeat(160), score: 0.99,
+    box: { left: 0.1, top: 0.2, right: 0.4, bottom: 0.9 }
+  }));
+  assert.equal(recorder.record('visual_observation', { detections: oversizedBatch }), null);
   assert.ok(recorder.dropped >= 1);
   await recorder.close();
   const log = await fs.readFile(path.join(root, 'sessions', 'bounded', 'events-0001.jsonl'), 'utf8');
