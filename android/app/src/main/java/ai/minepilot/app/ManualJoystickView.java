@@ -141,11 +141,13 @@ public final class ManualJoystickView extends View {
                 // A normal finger lift is a real input release. Unlike the
                 // emergency STOP path, it must emit a neutral vector so the
                 // runtime cancels its held movement instead of waiting for expiry.
-                ManualMovementInput.finishTrackedTouch(trackingTouch, this::endTracking);
+                if (ManualJoystickTouchRelease.shouldEndTrackingWithNeutralRelease(
+                        event.getActionMasked(), trackingTouch)) endTracking();
                 performClick();
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                if (trackingTouch) endTracking();
+                if (ManualJoystickTouchRelease.shouldEndTrackingWithNeutralRelease(
+                        event.getActionMasked(), trackingTouch)) endTracking();
                 return true;
             default:
                 return trackingTouch;
