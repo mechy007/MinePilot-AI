@@ -27,6 +27,26 @@ function findEventFiles(inputPath) {
   return files.sort();
 }
 
+function findDatasetFiles(inputPath) {
+  if (fs.statSync(inputPath).isFile()) return [inputPath];
+  const files = [];
+  const stack = [inputPath];
+  const allowed = /\.(?:json|jsonl|csv|md|jpg|jpeg)$/i;
+  while (stack.length && files.length < 8192) {
+    const current = stack.pop();
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== 'analysis' && entry.name !== 'minepilot-analysis' && !entry.name.startsWith('.')) stack.push(full);
+      } else if (entry.isFile() && allowed.test(entry.name)) {
+        files.push(full);
+      }
+    }
+  }
+  return files.sort();
+}
+
 function readExperienceEvents(files) {
   const events = [];
   let bytes = 0;
@@ -82,7 +102,8 @@ function main(argv = process.argv.slice(2)) {
   if (!files.length) throw new Error('No MinePilot events-####.jsonl files were found.');
   const events = readExperienceEvents(files);
   const analysis = analyzeExperienceEvents(events);
-  const datasetManifest = createDatasetManifest(inputPath, files, events);
+  const datasetFiles = findDatasetFiles(inputPath);
+  const datasetManifest = createDatasetManifest(inputPath, datasetFiles, events);
   const defaultOutput = fs.statSync(inputPath).isDirectory()
     ? path.join(inputPath, 'analysis') : path.join(path.dirname(inputPath), 'minepilot-analysis');
   const outputDirectory = path.resolve(argv[1] ?? defaultOutput);
@@ -127,4 +148,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { findEventFiles, readExperienceEvents, createDatasetManifest, main, MAX_INPUT_BYTES, MAX_EVENTS };
+module.exports = { findEventFiles, findDatasetFiles, readExperienceEvents, createDatasetManifest, main, MAX_INPUT_BYTES, MAX_EVENTS };
