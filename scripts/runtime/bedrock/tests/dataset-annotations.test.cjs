@@ -5,7 +5,30 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const { prepareDataset } = require('../../../prepare-bedrock-vision-dataset.cjs');
+
+function readGrayPng(file) {
+  const bytes = require('node:fs').readFileSync(file);
+  assert.deepEqual([...bytes.subarray(0, 8)], [137,80,78,71,13,10,26,10]);
+  let offset = 8, width = 0, height = 0;
+  const idat = [];
+  while (offset < bytes.length) {
+    const length = bytes.readUInt32BE(offset); offset += 4;
+    const type = bytes.toString('ascii', offset, offset + 4); offset += 4;
+    const data = bytes.subarray(offset, offset + length); offset += length + 4;
+    if (type === 'IHDR') { width = data.readUInt32BE(0); height = data.readUInt32BE(4); }
+    if (type === 'IDAT') idat.push(data);
+    if (type === 'IEND') break;
+  }
+  const decoded = zlib.inflateSync(Buffer.concat(idat));
+  const pixel = (x, y) => {
+    const row = y * (width + 1);
+    assert.equal(decoded[row], 0, 'test PNG uses the None row filter');
+    return decoded[row + 1 + x];
+  };
+  return { width, height, pixel };
+}
 
 async function makeFixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'minepilot-annotation-'));
@@ -51,6 +74,29 @@ test('prepares only human-reviewed Bedrock annotations to COCO and YOLO formats'
     path.basename(report.files[0].labelFile)), 'utf8');
   assert.equal(label.trim(), '0 0.3 0.45 0.4 0.7');
   assert.ok(await fs.stat(path.join(output, 'images', split, path.basename(report.files[0].output))));
+  assert.equal(report.semanticMasks, 1);
+  const maskRecord = report.masks[0];
+  const mask = readGrayPng(path.join(output, maskRecord.output));
+  assert.equal(mask.width, 960);
+  assert.equal(mask.height, 540);
+  assert.equal(maskRecord.ignoreIndex, 255);
+  assert.equal(mask.pixel(200, 200), 1, 'polygon interior maps to class index 1');
+  assert.equal(mask.pixel(700, 400), 255, 'unreviewed background remains ignore-index');
+
+  const reviewedOutput = path.join(root, 'prepared-background-reviewed');
+  await fs.writeFile(annotations, JSON.stringify({
+    schema: 'minepilot.annotation.v1', samplePath,
+    reviewed: true, annotator: 'human', groupId: 'world-seed-001',
+    backgroundReviewed: true,
+    objects: [{
+      class: 'Zombie', bbox: [0.1, 0.1, 0.5, 0.8],
+      polygon: [0.1, 0.1, 0.5, 0.1, 0.5, 0.8, 0.1, 0.8]
+    }]
+  }) + '\\n');
+  const reviewed = prepareDataset(root, annotations, reviewedOutput);
+  const reviewedMask = readGrayPng(path.join(reviewedOutput, reviewed.masks[0].output));
+  assert.equal(reviewed.masks[0].backgroundReviewed, true);
+  assert.equal(reviewedMask.pixel(700, 400), 0, 'explicitly reviewed background maps to index 0');
 });
 
 test('rejects bot predictions that are not explicitly human reviewed', async t => {
