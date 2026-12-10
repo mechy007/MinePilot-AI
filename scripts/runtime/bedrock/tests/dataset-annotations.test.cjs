@@ -92,7 +92,7 @@ test('prepares only human-reviewed Bedrock annotations to COCO and YOLO formats'
       class: 'Zombie', bbox: [0.1, 0.1, 0.5, 0.8],
       polygon: [0.1, 0.1, 0.5, 0.1, 0.5, 0.8, 0.1, 0.8]
     }]
-  }) + '\\n');
+  }) + '\n');
   const reviewed = prepareDataset(root, annotations, reviewedOutput);
   const reviewedMask = readGrayPng(path.join(reviewedOutput, reviewed.masks[0].output));
   assert.equal(reviewed.masks[0].backgroundReviewed, true);
