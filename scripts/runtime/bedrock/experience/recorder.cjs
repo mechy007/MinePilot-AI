@@ -156,7 +156,7 @@ class ExperienceRecorder {
     return {schema:'minepilot.experience.manifest.v1',sessionId:this.sessionId,status,
       createdAt:this.createdAt??this.clock(),updatedAt:this.clock(),eventSchema:SCHEMA,format:'jsonl',
       segments:this.segment,counts:{...this.counts},droppedEvents:this.dropped,writeFailures:this.writeFailures,
-      privacy:{screenshotsStored:false,screenshotsUploaded:false,chatRecorded:false,credentialsRecorded:false,
+      privacy:{screenshotsStoredByDefault:false,optionalVisualDataset:'user_opt_in_only',screenshotsUploaded:false,chatRecorded:false,credentialsRecorded:false,
         worldCoordinatesMayBeIncluded:true,userControlledExport:true}};
   }
   async writeManifest(status) {
