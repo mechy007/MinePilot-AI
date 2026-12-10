@@ -127,7 +127,7 @@ test('runtime integration persists correlated server-confirmed action outcomes a
 
   const sessionDirectory = path.join(root, 'sessions', 'runtime-integration');
   const log = await fs.readFile(path.join(sessionDirectory, 'events-0001.jsonl'), 'utf8');
-  const records = log.trim().split('\\n').map(line => JSON.parse(line));
+  const records = log.trim().split(/\\r?\\n/).map(line => JSON.parse(line));
   const result = records.find(item => item.type === 'action_result');
   assert.equal(result.data.operation, 'manual_move');
   assert.equal(result.data.serverAcknowledged, true);
