@@ -1,47 +1,57 @@
 # Android account sign-in and friend-world test
 
-## Current integration status — 2026-12-07
+# Android account sign-in and friend-world test
 
-The current `main` branch includes the shared Android-native Bedrock gameplay executor, per-cell terrain freshness, inventory validation, exception-safe native skill readiness, server-position feedback, manual movement diagnostics and held-touch cancellation (PRs #145, #147–#152 and #154–#156). The daily ODYSSEY audit (PR #146) is active for 03:00 Asia/Kolkata.
+## Current integration status — 2026-12-10
 
-The latest Node-enabled ARM64 debug artifact was produced by [Android Node Runtime Probe run #47779121835](https://github.com/mechy007/MinePilot-AI/actions/runs/47779121835), from the PR #156 head after the full SDK contract suite, APK build, APK-content checks and 16 KB alignment verification passed. Download the `minepilot-android-arm64-friend-world-debug` artifact from that run. This is a debug APK, not a signed production release.
+The current `main` branch includes the merged Android Bedrock gameplay foundation and the following integration work:
 
-PR #154, #155 and #156 were each merged after all five PR workflows passed. Fresh post-merge Engine CI, Bedrock SDK Smoke and Android Shell APK checks on `main` commit `8ba17cec` were triggered; inspect the Actions page for their final results.
+- PR #158: server-confirmed crafting-table setup workflow, including inventory transfer, hotbar selection, placement and container-open postconditions.
+- PR #160: joystick release handling for normal finger-up and interrupted touch cancellation; pure Android JVM regression tests are included in the APK workflow.
+- PR #163: shared Bedrock mission coordinator and Nemotron strategic-planning integration, with manual-control priority, one mission owner, confirmation gates and Android Keystore-backed NVIDIA key handling.
+- PR #164: fail-closed terrain observation handling when adapters throw or data is stale.
+- PR #165: Android MediaProjection capture foundation with explicit consent, bounded in-memory frames and foreground-service lifecycle.
+- PR #166: local MediaPipe object-detection pipeline, model-import path, bounded tracking, visual-to-Bedrock association and conservative stop-only hazard response.
+- PR #167: persistent experience recording, verified-outcome learning, optional local screenshots, export with a separate screenshot opt-in, semantic-segmentation integration and human-reviewed dataset preparation.
+- PR #162 was closed as superseded; its ACTION_CANCEL handling and JVM tests were incorporated into PR #160.
 
-No live Android Minecraft PE single-player/friend-world acceptance test has been performed as part of these CI runs. In particular, builds have not yet proven real joystick movement, camera independence, simultaneous movement and action-button input, STOP with a still-held joystick finger, tab/app lifecycle cancellation, authoritative position feedback, recovery/respawn, sustained-session stability or the three-second basic-action target. Do not interpret connection dry-run, packet tests or APK verification as live gameplay success.
+PR #161 (Bedrock add-on behavior compatibility) remains under validation and is not merged yet.
 
-The Android dashboard now distinguishes an IPC command queued for the runtime from runtime controller observations and authoritative server-position evidence. Manual touch cancellation now clears held pointers and queues a final neutral stop on STOP and lifecycle interruption, but its multi-touch behavior still needs the acceptance test in [Movement reliability validation](MOVEMENT-RELIABILITY-VALIDATION.md).
+## Important capability limits
 
-The runtime-enabled ARM64 debug APK opens MinePilot’s dashboard. The Xbox tab provides Microsoft sign-in, account switching, a friend gamertag or XUID field, and a join action. On a new account, MinePilot opens the Microsoft approval page with the code filled in, displays the code, and polls for approval. When a user starts a join before signing in, the same flow continues into world discovery and connection after Microsoft approval.
+The visual framework is integrated, but no Minecraft Bedrock-specific detector or segmentation weights are bundled. Importing a model only proves task-format compatibility; it does not prove recognition accuracy. Metric depth estimation, full 3D reconstruction and runtime instance segmentation are not complete. Bedrock packet data remains authoritative for position, inventory, entities and blocks.
 
+The experience learner records and analyses verified outcomes and creates review-only improvement/code-generation proposals. It is not unrestricted online reinforcement learning or an autonomous source-code deployment system. Screenshot recording is off by default, stored locally, bounded, and screenshots are excluded from ZIP exports unless a second explicit export option is enabled.
+
+Nemotron architecture is integrated, but the NVIDIA endpoint has not been configured or called in this validation. No local AI-planner fallback is enabled.
+
+## Validation and remaining device acceptance
+
+PR CI and APK packaging validate code contracts, SDK staging, tests, ARM64 packaging and alignment. Bedrock Connection Validation is a dry-run/synthetic responder; it is not a live-world test. No physical Android device or live Minecraft PE world acceptance test has been performed for these merged integrations in this validation cycle.
+
+Real-device testing must still verify MediaProjection behavior on the target Android build, imported-model accuracy and latency, visual segmentation, actual joystick movement, movement plus action-button input, STOP while a pointer is held, tab/app lifecycle cancellation, server-confirmed position feedback, recovery/respawn, sustained-session stability and the three-second basic-action target. Do not interpret CI or APK verification as live gameplay success.
 
 ## Install and try the connection
 
-1. Download the minepilot-android-arm64-friend-world-debug artifact from a successful [Android Node Runtime Probe run](https://github.com/mechy007/MinePilot-AI/actions/workflows/android-node-smoke.yml), extract the APK, and install it on the Vivo V2544.
-2. Open **MinePilot → Xbox**. Sign in with a separate Microsoft/Xbox account for the bot, or enter your friend’s gamertag/XUID and tap **Join friend’s world** to combine sign-in and joining.
-3. Approve MinePilot on Microsoft’s page. Leave MinePilot open while authentication and the join attempt continue.
+1. Download the `minepilot-android-arm64-friend-world-debug` artifact from a successful [Android Node Runtime Probe run](https://github.com/mechy007/MinePilot-AI/actions/workflows/android-node-smoke.yml), extract the APK and install it on a compatible ARM64 Android device.
+2. Open **MinePilot → Xbox**. Sign in with a separate Microsoft/Xbox account for the bot, or enter your friend's gamertag/XUID and tap **Join friend's world** to combine sign-in and joining.
+3. Approve MinePilot on Microsoft's page. Leave MinePilot open while authentication and the join attempt continue.
 4. Have the host open a Bedrock world with multiplayer enabled and permit the bot account to join.
-5. If the app reports **Bedrock spawn received**, ask the host to confirm the bot appears in the player list. Keep the session open for at least 10 minutes on the Vivo V2544, with the host using another device. Record duration, received chunk count and disconnect behavior, including when MinePilot is backgrounded or the phone is locked.
-6. Tap **Stop connection** and confirm the player leaves the host’s player list. Report the status and workflow commit without sharing codes, passwords or tokens.
+5. Confirm the bot appears in the host's player list. Record session duration, received chunk count and disconnect behavior, including when MinePilot is backgrounded or the phone is locked.
+6. Tap **Stop connection** and confirm the player leaves the host's player list. Report the status and workflow commit without sharing codes, passwords or tokens.
 
 ## What has been tested
 
-**Phase 0 (Android and networking) has been confirmed complete by the project owner.** Keep the steps above as regression coverage when authentication, friend discovery, transport or the Android runtime changes. The Node engine suite and packaged SDK checks remain useful automated safeguards, but they do not establish that the new Phase 1 gameplay movement system works.
+**Phase 0 (Android and networking) is owner-confirmed complete.** Keep the steps above as regression coverage when authentication, friend discovery, transport or the Android runtime changes. The Node engine suite and packaged SDK checks remain automated safeguards, but they do not establish that the current movement, visual or autonomous gameplay systems work in a live world.
 
-Friend discovery requires Xbox to expose the host’s joinable activity to the signed-in account. Presence, multiplayer permissions and title-service behavior affect visibility. The current build attempts one connection and reports its failing stage. A production background service, automatic reconnection and invitation support remain future work.
+Friend discovery requires Xbox to expose the host's joinable activity to the signed-in account. Presence, multiplayer permissions and title-service behavior affect visibility. The app reports the failing connection stage. A production background service, automatic reconnection and invitation support remain separate work.
 
 ## Phase 1 movement integration
 
-The active movement branch adds a Bedrock physics controller with a pinned
-collision dataset, server-tick PlayerAuthInput, terrain preflight and
-server-correction reconciliation. The Android joystick is now analog and
-supports turning, vertical look, jump, sprint and sneak. The former
-experimental movement toggle and fixed-step input writer are removed from the
-active runtime path. Automated tests and a real friend-world movement session
-must pass before Phase 1 is called complete.
+The movement runtime uses the Bedrock physics controller, server-tick PlayerAuthInput, loaded-terrain checks and server-correction reconciliation. The Android joystick supports analog movement and turning, vertical look, jump, sprint and sneak. Automated tests and an actual friend-world session must pass before Phase 1 is called complete.
 
 ## Identity and dependencies
 
-MinePilot holds the authenticated Xbox session in the isolated Android runtime. It encrypts the refresh token and gamertag with Android Keystore-backed storage. Runtime status reports contain the login stage and account identity. A private pipe carries the refreshed token directly to Android Keystore-backed encryption without writing it to a status file. The app suppresses screenshots while displaying a sign-in code, auto-opens only an allowlisted Microsoft HTTPS page, and offers a code-copy option. Ending the activity clears the authentication status. The next launch sweeps temporary runtime files.
+MinePilot holds the authenticated Xbox session in the isolated Android runtime. It encrypts the refresh token and gamertag with Android Keystore-backed storage. Runtime status reports contain the login stage and account identity, not credentials. A private pipe carries refreshed credentials directly to Keystore-backed encryption without writing them to a status file. The app suppresses screenshots while displaying a sign-in code, auto-opens only an allowlisted Microsoft HTTPS page, and offers a code-copy option.
 
-The build packages bedrock-protocol 3.61.0, Prismarine authentication and Xbox services, and the pure JavaScript Werift WebRTC backend. It uses the 1.26.60 codec for protocol 2225, which Mojang also lists for [Bedrock 1.26.66](https://mojang.github.io/bedrock-protocol-docs/changelog/#12666). The new physics movement controller and collision dataset still require validation on the exact 1.26.66.1 device build. See [ARM64 runtime packaging](ANDROID-RUNTIME-PACKAGING.md) for license notices and the runtime build.
+The build packages the Bedrock protocol and Android runtime dependencies listed by the repository's current SDK manifest. The exact protocol version and collision data must be validated against the connected Bedrock game version; a passing SDK build is not a substitute for that compatibility test. See [ARM64 runtime packaging](ANDROID-RUNTIME-PACKAGING.md) for license notices and the runtime build.
