@@ -267,8 +267,9 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
                     frame, ++frameCount, previousLuma, elapsed);
             previousLuma = metrics.rawMeanLuma;
 
-            // The detector takes its own bounded bitmap copy. The frame itself is
-            // never written to disk, passed to Node, or uploaded.
+            // Detection and segmentation receive their own bounded bitmap copies.
+            // The original frame is never passed to Node or uploaded. A separate,
+            // default-OFF user opt-in may retain sparse local JPEG samples.
             long capturedAtMs = System.currentTimeMillis();
             if (experienceFrameArchive != null)
                 experienceFrameArchive.submit(frame, capturedAtMs, frameCount);
