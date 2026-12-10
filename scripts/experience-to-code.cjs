@@ -83,7 +83,9 @@ function main(argv = process.argv.slice(2)) {
   const events = readExperienceEvents(files);
   const analysis = analyzeExperienceEvents(events);
   const datasetManifest = createDatasetManifest(inputPath, files, events);
-  const outputDirectory = path.resolve(argv[1] ?? path.join(inputPath, 'analysis'));
+  const defaultOutput = fs.statSync(inputPath).isDirectory()
+    ? path.join(inputPath, 'analysis') : path.join(path.dirname(inputPath), 'minepilot-analysis');
+  const outputDirectory = path.resolve(argv[1] ?? defaultOutput);
   fs.mkdirSync(outputDirectory, { recursive: true });
   const request = {
     schema: 'minepilot.codegen-request.v1',
