@@ -117,13 +117,22 @@ final class ScreenSceneSegmenter implements AutoCloseable {
                 notifyState();
                 return;
             }
+            int minecraftLabelCount = 0;
             for (String label : labels) {
-                if (normalizeLabel(label).isEmpty()) {
+                String normalized = normalizeLabel(label);
+                if (normalized.isEmpty()) {
                     candidate.close();
                     state = "Scene model rejected · invalid category label metadata";
                     notifyState();
                     return;
                 }
+                if (isMinecraftSceneLabel(normalized)) minecraftLabelCount++;
+            }
+            if (minecraftLabelCount < 2) {
+                candidate.close();
+                state = "Scene model rejected · category labels are not Minecraft terrain classes";
+                notifyState();
+                return;
             }
             segmenter = candidate;
             state = "Minecraft scene segmenter ready · " + labels.size() +
@@ -260,6 +269,24 @@ final class ScreenSceneSegmenter implements AutoCloseable {
             state = "Scene segmentation inference error · frame dropped";
             notifyState();
         });
+    }
+
+    private static boolean isMinecraftSceneLabel(String label) {
+        if (label == null) return false;
+        String[] exact = {"air", "sky", "void", "ground", "walkable_ground", "solid_ground",
+                "wall", "solid_wall", "water", "lava", "fire", "foliage", "leaves", "leaf",
+                "wood", "log", "ore", "stone", "dirt", "grass", "sand", "snow", "ice",
+                "cactus", "magma", "powder_snow", "unknown", "block", "resource", "structure",
+                "terrain", "hazard", "bedrock"};
+        for (String value : exact) if (value.equals(label)) return true;
+        return label.endsWith("_block") || label.endsWith("_ore") ||
+                label.endsWith("_log") || label.endsWith("_leaves") ||
+                label.endsWith("_grass") || label.endsWith("_stone") ||
+                label.endsWith("_dirt") || label.endsWith("_sand") ||
+                label.endsWith("_water") || label.endsWith("_lava") ||
+                label.endsWith("_fire") || label.endsWith("_snow") ||
+                label.endsWith("_ice") || label.endsWith("_magma") ||
+                label.endsWith("_cactus");
     }
 
     private static String normalizeLabel(String raw) {
