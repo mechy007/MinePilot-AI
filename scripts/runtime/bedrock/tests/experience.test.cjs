@@ -128,6 +128,16 @@ test('runtime integration persists correlated server-confirmed action outcomes a
     grid: Array.from({ length: 576 }, (_, index) => index % 2)
   });
   assert.equal(segmentation.status, 'accepted');
+  const skillCommand = { action: 'verified_step', skillId: 'inspect_world', requestId: 'request-skill-1' };
+  runtime.beginAction(skillCommand, null);
+  runtime.recordCommand(skillCommand, { status: 'accepted', serverDispatchAttempted: true });
+  now++;
+  runtime.completeAction({
+    requestId: skillCommand.requestId, status: 'ok', serverAcknowledged: true,
+    postconditionVerified: true, serverAckAt: now, completedAt: now
+  });
+  assert.ok(runtime.curriculum.snapshot().completedSkills.includes('inspect_world'));
+  assert.equal(runtime.curriculum.snapshot().autoStart, false);
   await runtime.close('test_complete');
 
   const sessionDirectory = path.join(root, 'sessions', 'runtime-integration');
