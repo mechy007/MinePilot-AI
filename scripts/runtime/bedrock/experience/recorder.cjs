@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const SCHEMA = 'minepilot.experience.v1';
 const EVENT_TYPES = new Set(['session_started','session_closed','action_command','action_result','visual_observation','world_observation','packet_observation','system_event','learning_candidate']);
 const ARTIFACT_NAMES = new Set(['manifest.json','learning-report.json','improvement-candidates.json','codegen-request.json']);
@@ -160,7 +160,29 @@ class ExperienceRecorder {
         worldCoordinatesMayBeIncluded:true,userControlledExport:true}};
   }
   async writeManifest(status) {
-    return this.writeArtifact('manifest.json',this.manifest(status));
+    await this.ready;
+    if(!this.enabled)return false;
+    const files=[];
+    for(let index=1;index<=this.segment;index++){
+      const file=this.filePath(index);
+      try{
+        const bytes=await fsp.readFile(file);
+        files.push({
+          name:path.basename(file),
+          sizeBytes:bytes.byteLength,
+          sha256:createHash('sha256').update(bytes).digest('hex')
+        });
+      }catch(error){
+        if(error?.code!=='ENOENT'){
+          this.writeFailures++;
+          this.lastError='manifest_hash_failed';
+        }
+      }
+    }
+    return this.writeArtifact('manifest.json',{
+      ...this.manifest(status),
+      segmentFiles:files
+    });
   }
   snapshot() {
     return {enabled:this.enabled,sessionId:this.sessionId,status:this.closed?'closed':this.enabled?'recording':'disabled',
