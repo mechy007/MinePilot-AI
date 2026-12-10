@@ -71,12 +71,23 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
   }
 
   const terrain = bridge.terrain;
-  if (!terrain || (terrain.snapshot?.().decodedSections ?? 0) < 1 ||
-      (terrain.snapshot?.().registryEntries ?? 0) < 1)
+  let terrainSnapshot;
+  try {
+    terrainSnapshot = terrain?.snapshot?.();
+  } catch (_) {
+    return { status: 'rejected', reason: 'terrain_observation_unavailable', executable: false };
+  }
+  if (!terrain || (terrainSnapshot?.decodedSections ?? 0) < 1 ||
+      (terrainSnapshot?.registryEntries ?? 0) < 1)
     return { status: 'rejected', reason: 'decoded_terrain_registry_unavailable', executable: false };
   const observeFreshBlock = (x, y, z) => {
     if (typeof terrain.blockObservation !== 'function') return { error: 'terrain_observation_freshness_unavailable' };
-    const observation = terrain.blockObservation(bridge.dimension, x, y, z, MAX_TERRAIN_AGE_MS);
+    let observation;
+    try {
+      observation = terrain.blockObservation(bridge.dimension, x, y, z, MAX_TERRAIN_AGE_MS);
+    } catch (_) {
+      return { error: 'terrain_observation_unavailable' };
+    }
     if (!observation?.known) return { error: 'block_not_observed' };
     if (observation.fresh !== true || !Number.isFinite(observation.ageMs) ||
         observation.ageMs < 0 || observation.ageMs > MAX_TERRAIN_AGE_MS)
