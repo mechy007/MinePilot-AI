@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { ExperienceRecorder, SCHEMA } = require('../experience/recorder.cjs');
 const { ExperienceLearner, analyzeExperienceEvents } = require('../experience/learner.cjs');
+const { createRuntimeExtensions } = require('../index.cjs');
 
 test('persistent experience recorder writes bounded JSONL and redacts unapproved fields', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'minepilot-experience-'));
@@ -94,4 +95,46 @@ test('analysis ignores unsupported schemas and unverified success claims', () =>
   assert.equal(report.totals.actionResults, 1);
   assert.equal(report.totals.verifiedSuccesses, 0);
   assert.equal(report.candidates.length, 0);
+});
+
+test('runtime integration persists correlated server-confirmed action outcomes and segmentation', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'minepilot-runtime-experience-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  let now = 20000;
+  const runtime = createRuntimeExtensions({
+    clock: () => now,
+    experienceDirectory: root,
+    experienceSessionId: 'runtime-integration'
+  });
+  await runtime.experienceRecorder.ready;
+  const command = { action: 'manual_move', requestId: 'request-verified-1' };
+  runtime.beginAction(command, null);
+  runtime.recordCommand(command, { status: 'accepted', serverDispatchAttempted: true });
+  now++;
+  const outcome = runtime.completeAction({
+    requestId: command.requestId, status: 'ok', serverAcknowledged: true,
+    postconditionVerified: true, serverAckAt: now, completedAt: now
+  });
+  assert.ok(outcome);
+  const segmentation = runtime.ingestSegmentationBatch({
+    schema: 'minepilot.segmentation.v1', sequence: 1, capturedAtMs: now,
+    width: 960, height: 540, gridWidth: 32, gridHeight: 18,
+    categories: ['air', 'lava'],
+    grid: Array.from({ length: 576 }, (_, index) => index % 2)
+  });
+  assert.equal(segmentation.status, 'accepted');
+  await runtime.close('test_complete');
+
+  const sessionDirectory = path.join(root, 'sessions', 'runtime-integration');
+  const log = await fs.readFile(path.join(sessionDirectory, 'events-0001.jsonl'), 'utf8');
+  const records = log.trim().split('\\n').map(line => JSON.parse(line));
+  const result = records.find(item => item.type === 'action_result');
+  assert.equal(result.data.operation, 'manual_move');
+  assert.equal(result.data.serverAcknowledged, true);
+  assert.equal(result.data.postconditionVerified, true);
+  const mask = records.find(item => item.type === 'visual_observation' &&
+    item.data.source === 'minecraft_scene_segmentation');
+  assert.equal(mask.data.grid.length, 576);
+  const manifest = JSON.parse(await fs.readFile(path.join(sessionDirectory, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.status, 'closed');
 });
