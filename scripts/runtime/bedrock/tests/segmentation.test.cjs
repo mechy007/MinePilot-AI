@@ -46,6 +46,10 @@ test('rejects stale, future, malformed and unsupported segmentation batches', ()
   duplicateLabels.categories = ['air', 'air', 'lava'];
   assert.equal(normalizeSegmentation(duplicateLabels, 10000).reason,
     'duplicate_or_invalid_segmentation_label');
+  const genericLabels = sample();
+  genericLabels.categories = ['background', 'person', 'cat'];
+  assert.equal(normalizeSegmentation(genericLabels, 10000).reason,
+    'non_minecraft_segmentation_label_map');
   assert.equal(normalizeSegmentation({ ...sample(), schema: 'other' }, 10000).reason,
     'unsupported_segmentation_schema');
 });
