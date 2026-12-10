@@ -309,3 +309,19 @@ test('resource progression is a read-only cross-skill plan and blocks mining unt
   assert.equal(world.skillCoordinator.read('resource.progression').status, 'ok');
   assert.ok(world.skillCoordinator.events.some(event => event.type === 'skill.progression.planned'));
 });
+
+test('visual scene is a read-only native Bedrock skill gated by fresh local perception', () => {
+  const { world, manifest } = fixture();
+  const definition = require('./bedrock-native-skill-system.cjs').DEFINITIONS
+    .find(item => item.id === 'inspect_visual_scene');
+  assert.equal(definition.mode, 'read_only');
+  assert.equal(evaluateBedrockSkill(definition, world, manifest).reason, 'visual_observation_unavailable');
+  world.visualPerception = { snapshot: () => ({ observedAt: 1000, frameSequence: 1,
+    detections: [{ label: 'creeper', confidence: 0.95, centerX: 0.5, centerY: 0.7 }] }) };
+  assert.equal(evaluateBedrockSkill(definition, world, manifest).status, 'ready');
+  world.clock = () => 1600;
+  assert.equal(evaluateBedrockSkill(definition, world, manifest).reason, 'fresh_visual_frame_required');
+  const result = executeBedrockNativeObservation(world, 'inspect_visual_scene');
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.executed, false);
+});
