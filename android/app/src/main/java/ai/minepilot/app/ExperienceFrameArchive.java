@@ -162,6 +162,14 @@ final class ExperienceFrameArchive implements AutoCloseable {
         }
     }
 
+    void flush(Runnable completion) {
+        if (closed || !handler.post(() -> {
+            if (completion != null) completion.run();
+        })) {
+            if (completion != null) completion.run();
+        }
+    }
+
     private static String sha256(byte[] bytes) throws Exception {
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
         StringBuilder out = new StringBuilder(digest.length * 2);
