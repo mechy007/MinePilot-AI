@@ -1,14 +1,19 @@
 # Android account sign-in and friend-world test
 
-## Current integration status — 2026-12-06
+## Current integration status — 2026-12-07
 
-The current main branch now includes the shared Android-native Bedrock gameplay executor, server-observed terrain freshness, inventory validation and exception-safe native skill readiness (PRs #145, #147, #150, #151 and #152). The daily ODYSSEY audit (PR #146) is active for 03:00 Asia/Kolkata.
+The current `main` branch includes the shared Android-native Bedrock gameplay executor, per-cell terrain freshness, inventory validation, exception-safe native skill readiness, server-position feedback, manual movement diagnostics and held-touch cancellation (PRs #145, #147–#152 and #154–#156). The daily ODYSSEY audit (PR #146) is active for 03:00 Asia/Kolkata.
 
-The latest full ARM64 debug artifact was produced by [Android Node Runtime Probe run #47633817661](https://github.com/mechy007/MinePilot-AI/actions/runs/47633817661). The build passed the SDK contract suite, APK content checks and 16 KB alignment verification. The post-merge checks on `main` commit `f9f8ae708583fa057d35218f9fd08343f5712d85` also passed Engine CI, Bedrock SDK Smoke and Android Shell APK. Download the `minepilot-android-arm64-friend-world-debug` artifact from that run. This is a debug APK, not a signed production release.
+The latest Node-enabled ARM64 debug artifact was produced by [Android Node Runtime Probe run #47779121835](https://github.com/mechy007/MinePilot-AI/actions/runs/47779121835), from the PR #156 head after the full SDK contract suite, APK build, APK-content checks and 16 KB alignment verification passed. Download the `minepilot-android-arm64-friend-world-debug` artifact from that run. This is a debug APK, not a signed production release.
 
-No live Android Minecraft PE single-player/friend-world acceptance test has been performed as part of these CI runs. In particular, the build has not yet proven real joystick movement, camera independence, simultaneous movement and action-button input, authoritative position feedback, recovery/respawn, sustained-session stability or the three-second basic-action target. Do not interpret connection dry-run, packet tests or APK verification as live gameplay success.
+PR #154, #155 and #156 were each merged after all five PR workflows passed. Fresh post-merge Engine CI, Bedrock SDK Smoke and Android Shell APK checks on `main` commit `8ba17cec` were triggered; inspect the Actions page for their final results.
+
+No live Android Minecraft PE single-player/friend-world acceptance test has been performed as part of these CI runs. In particular, builds have not yet proven real joystick movement, camera independence, simultaneous movement and action-button input, STOP with a still-held joystick finger, tab/app lifecycle cancellation, authoritative position feedback, recovery/respawn, sustained-session stability or the three-second basic-action target. Do not interpret connection dry-run, packet tests or APK verification as live gameplay success.
+
+The Android dashboard now distinguishes an IPC command queued for the runtime from runtime controller observations and authoritative server-position evidence. Manual touch cancellation now clears held pointers and queues a final neutral stop on STOP and lifecycle interruption, but its multi-touch behavior still needs the acceptance test in [Movement reliability validation](MOVEMENT-RELIABILITY-VALIDATION.md).
 
 The runtime-enabled ARM64 debug APK opens MinePilot’s dashboard. The Xbox tab provides Microsoft sign-in, account switching, a friend gamertag or XUID field, and a join action. On a new account, MinePilot opens the Microsoft approval page with the code filled in, displays the code, and polls for approval. When a user starts a join before signing in, the same flow continues into world discovery and connection after Microsoft approval.
+
 
 ## Install and try the connection
 
