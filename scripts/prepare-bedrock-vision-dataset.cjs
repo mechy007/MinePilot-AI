@@ -2,10 +2,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 
 const MAX_BYTES = 128 * 1024 * 1024;
 const MAX_SAMPLES = 300;
 const MAX_OBJECTS = 100;
+const MAX_MASK_PIXELS = 1024 * 1024;
+const MAX_CLASSES = 254;
 
 function readJsonl(file) {
   const stat = fs.statSync(file);
@@ -67,6 +70,92 @@ function polygonArea(points, width, height) {
   }
   return Math.abs(area) / 2;
 }
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let value = n;
+    for (let k = 0; k < 8; k++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    table[n] = value >>> 0;
+  }
+  return table;
+})();
+function crc32(buffer) {
+  let value = 0xffffffff;
+  for (const byte of buffer) value = CRC_TABLE[(value ^ byte) & 0xff] ^ (value >>> 8);
+  return (value ^ 0xffffffff) >>> 0;
+}
+function pngChunk(type, data) {
+  const typeBuffer = Buffer.from(type, 'ascii');
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE(crc32(Buffer.concat([typeBuffer, data])));
+  return Buffer.concat([length, typeBuffer, data, checksum]);
+}
+function encodeGrayscalePng(width, height, pixels) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) ||
+      width < 1 || height < 1 || width * height > MAX_MASK_PIXELS ||
+      !Buffer.isBuffer(pixels) || pixels.length !== width * height) {
+    throw new Error('Invalid semantic mask dimensions or pixel buffer.');
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 0; // grayscale, one byte per class index
+  const scanlines = Buffer.alloc((width + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const destination = y * (width + 1);
+    scanlines[destination] = 0; // PNG filter: None
+    pixels.copy(scanlines, destination + 1, y * width, (y + 1) * width);
+  }
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', zlib.deflateSync(scanlines)),
+    pngChunk('IEND', Buffer.alloc(0))
+  ]);
+}
+function pointInPolygon(x, y, polygon) {
+  let inside = false;
+  const count = polygon.length / 2;
+  for (let i = 0, j = count - 1; i < count; j = i++) {
+    const xi = polygon[i * 2], yi = polygon[i * 2 + 1];
+    const xj = polygon[j * 2], yj = polygon[j * 2 + 1];
+    const intersects = ((yi > y) !== (yj > y)) &&
+      (x < (xj - xi) * (y - yi) / ((yj - yi) || Number.EPSILON) + xi);
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+function rasterizeSemanticMask(width, height, objects, classIds, backgroundReviewed = false) {
+  if (width * height > MAX_MASK_PIXELS) throw new Error('Semantic mask exceeds the 1 megapixel limit.');
+  const pixels = Buffer.alloc(width * height, backgroundReviewed ? 0 : 255);
+  let polygonCount = 0;
+  for (const object of objects) {
+    if (!object.polygon) continue;
+    polygonCount++;
+    const xs = object.polygon.filter((_, index) => index % 2 === 0);
+    const ys = object.polygon.filter((_, index) => index % 2 === 1);
+    const left = Math.max(0, Math.floor(Math.min(...xs) * width));
+    const right = Math.min(width - 1, Math.ceil(Math.max(...xs) * width));
+    const top = Math.max(0, Math.floor(Math.min(...ys) * height));
+    const bottom = Math.min(height - 1, Math.ceil(Math.max(...ys) * height));
+    const classIndex = classIds.get(object.label);
+    if (!Number.isInteger(classIndex) || classIndex < 0 || classIndex >= MAX_CLASSES)
+      throw new Error('Semantic mask class index is outside supported range.');
+    const value = classIndex + 1;
+    for (let y = top; y <= bottom; y++) {
+      const normalizedY = (y + 0.5) / height;
+      for (let x = left; x <= right; x++) {
+        if (pointInPolygon((x + 0.5) / width, normalizedY, object.polygon))
+          pixels[y * width + x] = value;
+      }
+    }
+  }
+  return { pixels, polygonCount };
+}
+
 function prepareDataset(rootArg, annotationArg, outputArg) {
   const root = path.resolve(rootArg);
   const samplesPath = path.join(root, 'visual-dataset', 'samples.jsonl');
@@ -107,11 +196,14 @@ function prepareDataset(rootArg, annotationArg, outputArg) {
     prepared.push({ sample, groupId: row.groupId, split: splitForGroup(row.groupId), objects });
   }
   if (!prepared.length || !labels.size) throw new Error('No reviewed objects available for training.');
-  const classes = [...labels].sort(), classIds = new Map(classes.map((name, index) => [name, index]));
+  const classes = [...labels].sort();
+  if (classes.length > MAX_CLASSES) throw new Error('Semantic mask supports at most 254 foreground classes.');
+  const classIds = new Map(classes.map((name, index) => [name, index]));
   fs.mkdirSync(output, { recursive: true });
   for (const split of ['train', 'val', 'test']) {
     fs.mkdirSync(path.join(output, 'images', split), { recursive: true });
     fs.mkdirSync(path.join(output, 'labels', split), { recursive: true });
+    fs.mkdirSync(path.join(output, 'masks', split), { recursive: true });
   }
   const coco = {
     info: { description: 'Human-reviewed MinePilot Minecraft Bedrock dataset', version: '1.0' },
@@ -120,6 +212,7 @@ function prepareDataset(rootArg, annotationArg, outputArg) {
     images: [], annotations: []
   };
   const imageRecords = [];
+  const maskRecords = [];
   let imageId = 1, annotationId = 1;
   for (const entry of prepared) {
     const fileHash = entry.sample.sha256, stem = fileHash.slice(0, 24);
@@ -149,6 +242,22 @@ function prepareDataset(rootArg, annotationArg, outputArg) {
       });
     }
     fs.writeFileSync(path.join(output, labelRelative), yoloRows.join('\n') + (yoloRows.length ? '\n' : ''));
+    if (entry.objects.some(object => object.polygon)) {
+      const raster = rasterizeSemanticMask(
+        entry.sample.width, entry.sample.height, entry.objects, classIds,
+        entry.backgroundReviewed === true
+      );
+      const maskRelative = path.join('masks', entry.split, stem + '.png');
+      fs.writeFileSync(path.join(output, maskRelative),
+        encodeGrayscalePng(entry.sample.width, entry.sample.height, raster.pixels));
+      maskRecords.push({
+        source: entry.sample.path, output: maskRelative, width: entry.sample.width,
+        height: entry.sample.height, groupId: entry.groupId, split: entry.split,
+        polygons: raster.polygonCount,
+        backgroundReviewed: entry.backgroundReviewed === true,
+        ignoreIndex: entry.backgroundReviewed === true ? null : 255
+      });
+    }
     imageRecords.push({
       source: entry.sample.path, sha256: fileHash, output: imageRelative,
       labelFile: labelRelative, groupId: entry.groupId, split: entry.split, objects: entry.objects.length
@@ -168,6 +277,8 @@ function prepareDataset(rootArg, annotationArg, outputArg) {
     splitPolicy: 'stable_group_hash_80_10_10',
     images: imageRecords.length,
     objects: coco.annotations.length,
+    semanticMasks: maskRecords.length,
+    masks: maskRecords,
     classes,
     splitCounts: Object.fromEntries(['train', 'val', 'test'].map(split =>
       [split, imageRecords.filter(item => item.split === split).length])),
@@ -193,4 +304,4 @@ if (require.main === module) {
     }
   }
 }
-module.exports = { prepareDataset, validateObject, splitForGroup, safeFile, MAX_BYTES, MAX_SAMPLES, MAX_OBJECTS };
+module.exports = { prepareDataset, validateObject, splitForGroup, safeFile, rasterizeSemanticMask, encodeGrayscalePng, MAX_BYTES, MAX_SAMPLES, MAX_OBJECTS, MAX_MASK_PIXELS };
