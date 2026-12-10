@@ -20,7 +20,7 @@ This directory is deliberately outside the temporary Node/SDK session directory,
 
 - \`events-0001.jsonl\`: append-only, timestamped experience events.
 - \`events-0002.jsonl\` and later: bounded segment rotation when a segment reaches its configured size.
-- \`manifest.json\`: schema, counts, dropped-event count and privacy summary.
+- \`manifest.json\`: schema, counts, dropped-event count, privacy summary and SHA-256 checksums for each event segment.
 - \`learning-report.json\`: session pattern analysis.
 - \`improvement-candidates.json\`: repeated-skill and recurring-failure candidates.
 - \`codegen-request.json\`: review constraints and reproduction requirements for a coding agent.
