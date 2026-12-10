@@ -138,7 +138,11 @@ function createRuntimeExtensions(options={}) {
    recordExperience('action_result',{requestId:detail.requestId,operation:detail.operation??detail.skillId??detail.primitive??pendingOperationByRequestId.get(detail.requestId)??'unknown',
     skillId:detail.skillId,status:'ok',outcome:'verified_success',serverAcknowledged:true,postconditionVerified:true,
     serverObservedSuccess:true,serverAckAt:ackAt,postconditionVerifiedAt:Number.isFinite(detail.postconditionVerifiedAt)?detail.postconditionVerifiedAt:ackAt,
-    completedAt:Number.isFinite(detail.completedAt)?detail.completedAt:ackAt,durationMs:Number.isFinite(detail.durationMs)?detail.durationMs:undefined,
+    inputReceivedAt:Number.isFinite(detail.inputReceivedAt)?detail.inputReceivedAt:undefined,
+    dispatchedAt:Number.isFinite(detail.dispatchedAt)?detail.dispatchedAt:undefined,
+    completedAt:Number.isFinite(detail.completedAt)?detail.completedAt:ackAt,
+    durationMs:Number.isFinite(detail.durationMs)?detail.durationMs:undefined,
+    latencyClass:detail.latencyClass,phase:detail.phase,source:detail.source,
     reason:'server_postcondition_verified'},{priority:'critical'});
    pendingOperationByRequestId.delete(detail.requestId);
    return verified;
@@ -151,7 +155,11 @@ function createRuntimeExtensions(options={}) {
    skillId:detail.skillId,status:['blocked','rejected','failed','timeout','expired'].includes(detail.status)?detail.status:'unverified',
    outcome:'not_verified',serverAcknowledged:detail.serverAcknowledged===true,postconditionVerified:detail.postconditionVerified===true,
    serverObservedSuccess:false,delivery:detail.notDispatched===true?'not_sent':'unknown',reason:detail.reason??'server_postcondition_not_verified',
-   completedAt:Number.isFinite(detail.completedAt)?detail.completedAt:clock(),durationMs:Number.isFinite(detail.durationMs)?detail.durationMs:undefined},
+   inputReceivedAt:Number.isFinite(detail.inputReceivedAt)?detail.inputReceivedAt:undefined,
+   dispatchedAt:Number.isFinite(detail.dispatchedAt)?detail.dispatchedAt:undefined,
+   completedAt:Number.isFinite(detail.completedAt)?detail.completedAt:clock(),
+   durationMs:Number.isFinite(detail.durationMs)?detail.durationMs:undefined,
+   latencyClass:detail.latencyClass,phase:detail.phase,source:detail.source},
    {priority:'critical'});
   return failed;
  }
@@ -228,7 +236,10 @@ function createRuntimeExtensions(options={}) {
    recordActionDispatch(command,result);
    recordExperience('action_command',{action:command?.action,operation:command?.primitive??command?.skillId??command?.action,
     primitive:command?.primitive,skillId:command?.skillId,taskId:command?.taskId,requestId:command?.requestId,
-    status:result?.status,reason:result?.reason,dispatchAttempted:result?.serverDispatchAttempted===true,
+    decision:command?.decision,source:command?.source,direction:command?.direction,phase:command?.phase,
+    inputReceivedAt:result?.inputReceivedAt,dispatchedAt:result?.dispatchedAt,
+    status:result?.status,reason:result?.reason,latencyClass:result?.latencyClass,
+    dispatchAttempted:result?.serverDispatchAttempted===true,
     notDispatched:result?.notDispatched===true},{priority:'critical'});
   },
   recordPacket:(direction,type,summary)=>{
