@@ -92,10 +92,18 @@ class ExperienceLearner{
     if(this.closed||!event||event.type!=='action_result')return false;
     const result=normalizedActionResult(event.data);
     let operation=this.state.operations[result.operation];
-    if(!operation){operation={attempts:0,verifiedSuccesses:0,failures:{},lastSeenAt:null,recentSessions:[]};this.state.operations[result.operation]=operation;}
+    if(!operation){
+      if(Object.keys(this.state.operations).length>=256)return false;
+      operation={attempts:0,verifiedSuccesses:0,failures:{},lastSeenAt:null,recentSessions:[]};
+      this.state.operations[result.operation]=operation;
+    }
     operation.attempts=Math.min(1e9,(operation.attempts??0)+1);
     if(result.verifiedSuccess)operation.verifiedSuccesses=Math.min(1e9,(operation.verifiedSuccesses??0)+1);
-    else if(result.failed){operation.failures??={};operation.failures[result.reason]=Math.min(1e9,(operation.failures[result.reason]??0)+1);}
+    else if(result.failed){
+      operation.failures??={};
+      if(!Object.prototype.hasOwnProperty.call(operation.failures,result.reason)&&Object.keys(operation.failures).length>=64)return false;
+      operation.failures[result.reason]=Math.min(1e9,(operation.failures[result.reason]??0)+1);
+    }
     operation.lastSeenAt=Number.isFinite(event.at)?event.at:this.clock();
     operation.recentSessions=Array.isArray(operation.recentSessions)?operation.recentSessions:[];
     if(!operation.recentSessions.includes(this.sessionId))operation.recentSessions.push(this.sessionId);
@@ -106,6 +114,7 @@ class ExperienceLearner{
         postconditionVerified:event.data?.postconditionVerified===true,
         serverObservedSuccess:event.data?.serverObservedSuccess===true}});
     if(this.sessionResults.length>4096)this.sessionResults.shift();
+    if(operation.attempts%16===0)this.persistState();
     return true;
   }
   snapshot(){
