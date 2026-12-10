@@ -2771,8 +2771,6 @@ class BedrockGameplayBridge {
       if (raw.mode === 'vector' && (!Number.isFinite(raw.motionX) || !Number.isFinite(raw.motionY) ||
           Math.abs(raw.motionX) > 1 || Math.abs(raw.motionY) > 1))
         return { status: 'rejected', reason: 'invalid_analog_vector' };
-      if (this.blockBreaker?.snapshot()?.active)
-        return { status: 'rejected', reason: 'block_action_busy' };
       if (this.missionCoordinator?.snapshot?.()?.active?.owner === 'builder')
         this.missionCoordinator.stop(this, 'manual_control_preempted');
       if (this.layerOne?.snapshot()?.safetyHold)
@@ -2805,11 +2803,17 @@ class BedrockGameplayBridge {
       if (lease.status !== 'acquired')
         return { status: 'rejected', reason: lease.reason ?? 'manual_action_lease_unavailable' };
       this.manualActionLeaseToken = lease.lease.token;
-      this.cancelResourceGather('manual_control_preempted');
+      const breakingBeforeManual = this.blockBreaker?.snapshot?.()?.active === true;
+      const gatherCancelled = this.cancelResourceGather('manual_control_preempted');
+      if (breakingBeforeManual && !gatherCancelled)
+        this.blockBreaker?.abort?.('manual_control_preempted');
+      this.automaticMode?.stop('manual_control_preempted');
+      this.missionCoordinator?.stop?.(this, 'manual_control_preempted');
+      this.gameplayAgent?.stop?.('manual_control_preempted');
+      stopLocalAutopilot(this, 'manual_control_preempted');
       this.survivalPlacement?.cancel?.('manual_control_preempted');
       this.containerOpenExecutor?.cancel?.('manual_control_preempted');
-      if (this.autonomy?.snapshot?.()?.active)
-        this.autonomy.stop('manual_control_preempted');
+      this.autonomy?.stop?.('manual_control_preempted');
       // Every refresh updates the physics controller. One server-tick stream
       // carries simulated state until release or the UI keepalive expires.
       const result = this.movement.runManualHold(this, {
