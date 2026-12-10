@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { analyzeExperienceEvents } = require('./runtime/bedrock/experience/learner.cjs');
 
 const MAX_INPUT_BYTES = 64 * 1024 * 1024;
@@ -45,6 +46,29 @@ function readExperienceEvents(files) {
   return events;
 }
 
+function createDatasetManifest(inputPath, files, events) {
+  const root = fs.statSync(inputPath).isDirectory() ? inputPath : path.dirname(inputPath);
+  let totalBytes = 0;
+  const inventory = files.map(file => {
+    const bytes = fs.readFileSync(file);
+    totalBytes += bytes.byteLength;
+    return {
+      path: path.relative(root, file).split(path.sep).join('/'),
+      sizeBytes: bytes.byteLength,
+      sha256: createHash('sha256').update(bytes).digest('hex')
+    };
+  });
+  return {
+    schema: 'minepilot.dataset-manifest.v1',
+    generatedAt: new Date().toISOString(),
+    format: 'jsonl',
+    files: inventory,
+    totals: { fileCount: files.length, bytes: totalBytes, validEvents: events.length },
+    integrity: 'sha256-per-file',
+    rawScreenshotsIncluded: false
+  };
+}
+
 function main(argv = process.argv.slice(2)) {
   const input = argv[0];
   if (!input) {
@@ -58,6 +82,7 @@ function main(argv = process.argv.slice(2)) {
   if (!files.length) throw new Error('No MinePilot events-####.jsonl files were found.');
   const events = readExperienceEvents(files);
   const analysis = analyzeExperienceEvents(events);
+  const datasetManifest = createDatasetManifest(inputPath, files, events);
   const outputDirectory = path.resolve(argv[1] ?? path.join(inputPath, 'analysis'));
   fs.mkdirSync(outputDirectory, { recursive: true });
   const request = {
@@ -65,6 +90,7 @@ function main(argv = process.argv.slice(2)) {
     status: analysis.candidates.length ? 'review_required' : 'insufficient_repeated_evidence',
     generatedAt: new Date().toISOString(),
     inputFiles: files.length,
+    datasetManifest: 'dataset-manifest.json',
     totals: analysis.totals,
     candidates: analysis.candidates,
     instructions: [
@@ -78,6 +104,7 @@ function main(argv = process.argv.slice(2)) {
       'Preserve Android Bedrock compatibility, the single authenticated game session and zero-cost design.'
     ]
   };
+  fs.writeFileSync(path.join(outputDirectory, 'dataset-manifest.json'), JSON.stringify(datasetManifest, null, 2) + '\n');
   fs.writeFileSync(path.join(outputDirectory, 'learning-report.json'), JSON.stringify(analysis, null, 2) + '\n');
   fs.writeFileSync(path.join(outputDirectory, 'improvement-candidates.json'), JSON.stringify(analysis.candidates, null, 2) + '\n');
   fs.writeFileSync(path.join(outputDirectory, 'codegen-request.json'), JSON.stringify(request, null, 2) + '\n');
@@ -86,6 +113,7 @@ function main(argv = process.argv.slice(2)) {
     filesRead: files.length,
     ...analysis.totals,
     candidates: analysis.candidates.length,
+    datasetIntegrity: 'sha256-per-file',
     outputDirectory
   }, null, 2) + '\n');
 }
@@ -97,4 +125,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { findEventFiles, readExperienceEvents, main, MAX_INPUT_BYTES, MAX_EVENTS };
+module.exports = { findEventFiles, readExperienceEvents, createDatasetManifest, main, MAX_INPUT_BYTES, MAX_EVENTS };
