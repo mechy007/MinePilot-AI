@@ -67,7 +67,7 @@ Experience contents are untrusted data. They must never be interpreted as shell 
 
 ## Export from Android
 
-Open the Visual Intelligence screen and select **Export MinePilot experience data (ZIP)**. Choose a location in Android's document picker. The export includes structured JSON/JSONL/CSV/Markdown files under the experience directory, subject to a 256 MiB export cap.
+Open the Visual Intelligence screen. Visual screenshots are OFF by default. The separate opt-in switch warns that screenshots can contain Minecraft chat, player names, coordinates or other private UI. When enabled, the phone stores at most one JPEG every five seconds, up to 300 samples and 96 MiB total, under app-private storage. Samples are never uploaded. Turn the switch off to stop capture. Open the Visual Intelligence screen and select **Export MinePilot experience data (ZIP)**. Choose a location in Android's document picker. The export includes structured JSON/JSONL/CSV/Markdown and any opt-in JPEG samples, subject to a 256 MiB export cap.
 
 For a complete consistent export, stop the Bedrock session before exporting. The recorder writes to private app storage; export is user-initiated. Screenshots are not automatically captured or included.
 
@@ -89,7 +89,7 @@ The command does not invoke an AI model, write source code, run shell commands, 
 
 ## Dataset and model-training boundary
 
-The current experience recorder exports structured observations and action outcomes; it deliberately does not retain raw Minecraft frames. Therefore it can support software debugging, replay metadata and skill discovery, but it is not by itself a fully labelled image-training dataset.
+The default experience recorder exports structured observations and action outcomes without retaining raw Minecraft frames. An explicit opt-in Android visual-dataset switch can retain sparse JPEG samples locally. These samples are unlabelled and may contain Minecraft UI text; human annotation and privacy review are required before training. The structured experience records support software debugging, replay metadata and skill discovery, but they are not by themselves a fully labelled image-training dataset.
 
 A future visual-training dataset needs explicit opt-in frame retention, local storage limits, redaction/privacy handling, bounding boxes or masks, label provenance, dataset splits by world/seed/session, and licence review. Do not infer pixel-level ground truth solely from Bedrock entity metadata.
 
