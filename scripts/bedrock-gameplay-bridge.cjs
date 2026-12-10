@@ -1135,8 +1135,11 @@ class BedrockGameplayBridge {
       return { status: 'rejected', reason: 'fresh_hotbar_inventory_required' };
     if (this.pendingHotbarSelection && this.clock() - this.pendingHotbarSelection.requestedAt <= 5000)
       return { status: 'rejected', reason: 'hotbar_selection_pending' };
-    const candidate = inventory.slots.find(item => item.itemName.endsWith(suffix));
-    if (!candidate) return { status: 'rejected', reason: 'matching_tool_not_in_hotbar' };
+    const candidate = Array.isArray(inventory.slots) ? inventory.slots.find(item =>
+      typeof item?.itemName === 'string' && item.itemName.endsWith(suffix) &&
+      item.count > 0 && Number.isInteger(item.networkId) && item.networkId > 0 &&
+      Number.isInteger(item.slot) && item.slot >= 0 && item.slot <= 8) : null;
+    if (!candidate) return { status: 'rejected', reason: 'matching_verified_tool_not_in_hotbar' };
     if (this.selectedHotbarSlot === candidate.slot &&
         this.lastHotbarSelection?.status === 'verified' &&
         this.lastHotbarSelection?.itemName === candidate.itemName)
