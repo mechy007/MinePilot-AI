@@ -112,6 +112,16 @@ public final class ScreenCaptureService extends Service implements ScreenVisionP
                 : "Visual dataset recording OFF");
     }
 
+    public void flushExperienceFrameArchive(Runnable completion) {
+        if (experienceFrameArchive == null) {
+            if (completion != null) completion.run();
+            return;
+        }
+        experienceFrameArchive.flush(() -> {
+            if (completion != null) new Handler(getMainLooper()).post(completion);
+        });
+    }
+
     public String experienceFrameArchiveStatus() {
         return experienceFrameArchive == null ? "unavailable" : experienceFrameArchive.status();
     }
