@@ -15,6 +15,9 @@ const MAX_DETECTIONS = 32;
 const MAX_TRACKS = 96;
 const MAX_BATCH_AGE_MS = 2000;
 const MAX_FUTURE_SKEW_MS = 250;
+const MAX_SEGMENTATION_AGE_MS = 4500;
+const SEGMENTATION_GRID_WIDTH = 32;
+const SEGMENTATION_GRID_HEIGHT = 18;
 
 function finite(value) { return typeof value === 'number' && Number.isFinite(value); }
 function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
@@ -69,6 +72,59 @@ function normalizeBatch(input, now = Date.now()) {
       detections
     },
     ageMs
+  };
+}
+function normalizeSegmentation(input, now = Date.now()) {
+  if (!input || typeof input !== 'object' || input.schema !== 'minepilot.segmentation.v1')
+    return { status: 'rejected', reason: 'unsupported_segmentation_schema' };
+  const ageMs = now - input.capturedAtMs;
+  if (!Number.isSafeInteger(input.sequence) || input.sequence <= 0 ||
+      !finite(input.capturedAtMs) || ageMs < -MAX_FUTURE_SKEW_MS || ageMs > MAX_SEGMENTATION_AGE_MS ||
+      !Number.isInteger(input.width) || input.width < 64 || input.width > 8192 ||
+      !Number.isInteger(input.height) || input.height < 64 || input.height > 8192 ||
+      input.gridWidth !== SEGMENTATION_GRID_WIDTH || input.gridHeight !== SEGMENTATION_GRID_HEIGHT ||
+      !Array.isArray(input.categories) || input.categories.length < 2 || input.categories.length > 32 ||
+      !Array.isArray(input.grid) || input.grid.length !== SEGMENTATION_GRID_WIDTH * SEGMENTATION_GRID_HEIGHT)
+    return { status: 'rejected', reason: 'invalid_or_stale_segmentation', ageMs };
+  const categories = [];
+  const seen = new Set();
+  for (const raw of input.categories) {
+    if (typeof raw !== 'string' || !/^[a-zA-Z0-9 _:-]{1,40}$/.test(raw)) continue;
+    const label = normalizeLabel(raw);
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    categories.push(label);
+  }
+  if (categories.length < 2) return { status: 'rejected', reason: 'segmentation_labels_unavailable' };
+  const grid = [];
+  const counts = new Array(categories.length).fill(0);
+  for (const raw of input.grid) {
+    if (!Number.isInteger(raw) || raw < 0 || raw >= categories.length)
+      return { status: 'rejected', reason: 'invalid_segmentation_category_index' };
+    grid.push(raw);
+    counts[raw]++;
+  }
+  const regions = { top: {}, middle: {}, bottom: {} };
+  for (let y = 0; y < SEGMENTATION_GRID_HEIGHT; y++) {
+    const region = y < 6 ? regions.top : y < 12 ? regions.middle : regions.bottom;
+    for (let x = 0; x < SEGMENTATION_GRID_WIDTH; x++) {
+      const label = categories[grid[y * SEGMENTATION_GRID_WIDTH + x]];
+      region[label] = (region[label] ?? 0) + 1;
+    }
+  }
+  const summary = categories.map((label, index) => ({
+    label, cells: counts[index],
+    fraction: Number((counts[index] / grid.length).toFixed(4))
+  })).filter(item => item.cells > 0);
+  return {
+    status: 'accepted',
+    snapshot: {
+      status: 'observed', sequence: input.sequence, capturedAtMs: input.capturedAtMs,
+      processedAtMs: now, width: input.width, height: input.height,
+      gridWidth: SEGMENTATION_GRID_WIDTH, gridHeight: SEGMENTATION_GRID_HEIGHT,
+      categories, grid, summary, regions
+    },
+    ageMs: Math.max(0, ageMs)
   };
 }
 function intersectionOverUnion(a, b) {
@@ -162,6 +218,10 @@ class VisualPerception {
     this.nextTrackId = 1;
     this.tracks = new Map();
     this.latest = null;
+    this.latestSegmentation = null;
+    this.lastSegmentationSequence = 0;
+    this.segmentationAccepted = 0;
+    this.segmentationRejected = 0;
     this.rejected = 0;
     this.accepted = 0;
     this.closed = false;
@@ -221,6 +281,44 @@ class VisualPerception {
     };
     return { status: 'accepted', snapshot: this.snapshot(), ageMs: normalized.ageMs };
   }
+  ingestSegmentation(input) {
+    if (this.closed) return { status: 'rejected', reason: 'vision_session_closed' };
+    const normalized = normalizeSegmentation(input, this.clock());
+    if (normalized.status !== 'accepted') {
+      this.segmentationRejected++;
+      return normalized;
+    }
+    if (normalized.snapshot.sequence <= this.lastSegmentationSequence) {
+      this.segmentationRejected++;
+      return { status: 'rejected', reason: 'duplicate_or_reordered_segmentation' };
+    }
+    this.lastSegmentationSequence = normalized.snapshot.sequence;
+    this.latestSegmentation = normalized.snapshot;
+    this.segmentationAccepted++;
+    return { status: 'accepted', snapshot: this.segmentationSnapshot(), ageMs: normalized.ageMs };
+  }
+  segmentationSnapshot() {
+    if (!this.latestSegmentation) return {
+      status: 'awaiting_model_segmentation', frameAgeMs: null,
+      acceptedBatches: this.segmentationAccepted, rejectedBatches: this.segmentationRejected
+    };
+    const age = this.clock() - this.latestSegmentation.capturedAtMs;
+    if (age < -MAX_FUTURE_SKEW_MS || age > MAX_SEGMENTATION_AGE_MS) return {
+      status: 'stale', frameAgeMs: age, acceptedBatches: this.segmentationAccepted,
+      rejectedBatches: this.segmentationRejected
+    };
+    return {
+      ...this.latestSegmentation,
+      frameAgeMs: Math.max(0, age),
+      acceptedBatches: this.segmentationAccepted,
+      rejectedBatches: this.segmentationRejected,
+      grid: [...this.latestSegmentation.grid],
+      categories: [...this.latestSegmentation.categories],
+      summary: this.latestSegmentation.summary.map(item => ({ ...item })),
+      regions: Object.fromEntries(Object.entries(this.latestSegmentation.regions)
+        .map(([key, value]) => [key, { ...value }]))
+    };
+  }
   snapshot() {
     const now = this.clock();
     // Prune tracks on reads too, so an idle scene cannot retain stale objects.
@@ -230,12 +328,13 @@ class VisualPerception {
     if (!this.latest) return {
       status: this.closed ? 'closed' : 'awaiting_model_observations',
       modelReady: false, frameAgeMs: null, detections: [], tracks: 0,
+      segmentation: this.segmentationSnapshot(),
       acceptedBatches: this.accepted, rejectedBatches: this.rejected
     };
     const rawAgeMs = now - this.latest.capturedAtMs;
     if (rawAgeMs < -MAX_FUTURE_SKEW_MS || rawAgeMs > this.maxBatchAgeMs) return {
       status: 'stale', modelReady: true, frameAgeMs: rawAgeMs,
-      detections: [], tracks: this.tracks.size,
+      detections: [], tracks: this.tracks.size, segmentation: this.segmentationSnapshot(),
       acceptedBatches: this.accepted, rejectedBatches: this.rejected
     };
     // A small cross-process wall-clock skew is accepted at ingestion; clamp
@@ -245,6 +344,7 @@ class VisualPerception {
       status: 'observed', modelReady: true, frameAgeMs: ageMs,
       sequence: this.latest.sequence, width: this.latest.width, height: this.latest.height,
       detections: this.latest.detections.map(d => ({ ...d, box: { ...d.box } })),
+      segmentation: this.segmentationSnapshot(),
       tracks: this.tracks.size,
       acceptedBatches: this.accepted, rejectedBatches: this.rejected
     };
@@ -252,11 +352,14 @@ class VisualPerception {
   close() {
     this.closed = true;
     this.latest = null;
+    this.latestSegmentation = null;
+    this.lastSegmentationSequence = 0;
     this.tracks.clear();
     this.lastSequence = 0;
   }
 }
 module.exports = {
-  VisualPerception, normalizeBatch, normalizeLabel, intersectionOverUnion,
-  fuseDetections, HOSTILE, MAX_DETECTIONS, MAX_TRACKS
+  VisualPerception, normalizeBatch, normalizeSegmentation, normalizeLabel, intersectionOverUnion,
+  fuseDetections, HOSTILE, MAX_DETECTIONS, MAX_TRACKS, MAX_SEGMENTATION_AGE_MS,
+  SEGMENTATION_GRID_WIDTH, SEGMENTATION_GRID_HEIGHT
 };
