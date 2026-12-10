@@ -89,9 +89,11 @@ function normalizeSegmentation(input, now = Date.now()) {
   const categories = [];
   const seen = new Set();
   for (const raw of input.categories) {
-    if (typeof raw !== 'string' || !/^[a-zA-Z0-9 _:-]{1,40}$/.test(raw)) continue;
+    if (typeof raw !== 'string' || !/^[a-zA-Z0-9 _:-]{1,40}$/.test(raw))
+      return { status: 'rejected', reason: 'invalid_segmentation_label' };
     const label = normalizeLabel(raw);
-    if (!label || seen.has(label)) continue;
+    if (!label || seen.has(label))
+      return { status: 'rejected', reason: 'duplicate_or_invalid_segmentation_label' };
     seen.add(label);
     categories.push(label);
   }
