@@ -2264,6 +2264,7 @@ class BedrockGameplayBridge {
     if (raw.action === 'mission_start') {
       if (raw.confirmed !== true) return { status: 'rejected', reason: 'confirmation_required' };
       if (typeof raw.missionId !== 'string') return { status: 'rejected', reason: 'mission_id_required' };
+      this.cancelResourceGather('new_mission_started');
       return this.missionCoordinator?.start?.(this, raw.missionId, {
         confirmed: true, playerName: raw.playerName, taskId: raw.taskId, material: raw.material
       }) ?? { status: 'blocked', reason: 'mission_coordinator_unavailable' };
@@ -2367,6 +2368,7 @@ class BedrockGameplayBridge {
       this.tickLearning();
       const learning = gameplaySkillManifest(this).learning;
       if (learning?.activeTask) return { status: 'rejected', reason: 'learning_task_owned_stop_or_finish_first' };
+      if (raw.confirmed === true) this.cancelResourceGather('new_autonomous_goal');
       return this.gameplayAgent?.start(this,{
         confirmed:raw.confirmed,goal:raw.goal,playerName:raw.playerName
       })??{status:'rejected',reason:'gameplay_agent_unavailable'};
@@ -2374,6 +2376,7 @@ class BedrockGameplayBridge {
     if (raw.action === 'learning_start') {
       if (this.automaticMode?.snapshot?.()?.enabled)
         return { status: 'rejected', reason: 'automatic_mode_active_stop_first' };
+      if (raw.confirmed === true) this.cancelResourceGather('learning_mission_started');
       return this.missionCoordinator?.start?.(this, 'voyager_skill', {
         confirmed: raw.confirmed === true, taskId: raw.taskId
       }) ?? { status: 'rejected', reason: 'mission_coordinator_unavailable' };
@@ -2796,6 +2799,7 @@ class BedrockGameplayBridge {
       if (lease.status !== 'acquired')
         return { status: 'rejected', reason: lease.reason ?? 'manual_action_lease_unavailable' };
       this.manualActionLeaseToken = lease.lease.token;
+      this.cancelResourceGather('manual_control_preempted');
       this.survivalPlacement?.cancel?.('manual_control_preempted');
       this.containerOpenExecutor?.cancel?.('manual_control_preempted');
       if (this.autonomy?.snapshot?.()?.active)
