@@ -10,7 +10,14 @@ function fixture(observation: BotObservation = { position, health: 20, hunger: 2
     async connect() { connected = true; },
     async disconnect() { connected = false; },
     async observe() { assert.equal(connected, true); return observation; },
-    async moveToward(target) { moves.push(target); }
+    async moveToward(target) { moves.push(target); },
+    async breakBlock() {},
+    async placeBlock() {},
+    async useItem() {},
+    async collectItem() {},
+    async attack() {},
+    async dropItem() {},
+    async selectHotbarSlot() {},
   });
   return { runtime, moves };
 }

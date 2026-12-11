@@ -16,7 +16,14 @@ test('concurrent connect is rejected and late completion is cancelled', async ()
     async connect() { connects++; await gate.promise; },
     async disconnect() { disconnects++; },
     async observe() { throw new Error('should not observe'); },
-    async moveToward() { throw new Error('should not move'); }
+    async moveToward() { throw new Error('should not move'); },
+    async breakBlock() {},
+    async placeBlock() {},
+    async useItem() {},
+    async collectItem() {},
+    async attack() {},
+    async dropItem() {},
+    async selectHotbarSlot() {},
   });
   const pending = runtime.connect();
   await assert.rejects(runtime.connect(), /Already connecting/);
@@ -35,7 +42,14 @@ test('observation from disconnected session cannot command replacement session',
     async connect() {},
     async disconnect() {},
     async observe() { return gate.promise; },
-    async moveToward(p) { moves.push(p); }
+    async moveToward(p) { moves.push(p); },
+    async breakBlock() {},
+    async placeBlock() {},
+    async useItem() {},
+    async collectItem() {},
+    async attack() {},
+    async dropItem() {},
+    async selectHotbarSlot() {},
   });
   await runtime.connect();
   runtime.setTarget({ x: 3, y: 64, z: 1 });
@@ -55,7 +69,14 @@ test('movement result retains submitted target when target changes during await'
     async connect() {},
     async disconnect() {},
     async observe() { return { position: { x: 0, y: 64, z: 0 }, health: 20, hunger: 20 }; },
-    async moveToward(p) { submitted.push(p); await gate.promise; }
+    async moveToward(p) { submitted.push(p); await gate.promise; },
+    async breakBlock() {},
+    async placeBlock() {},
+    async useItem() {},
+    async collectItem() {},
+    async attack() {},
+    async dropItem() {},
+    async selectHotbarSlot() {},
   });
   await runtime.connect();
   const first = { x: 1, y: 64, z: 1 };

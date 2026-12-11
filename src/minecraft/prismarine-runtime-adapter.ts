@@ -82,6 +82,106 @@ export class PrismarineRuntimeAdapter implements BotRuntimeAdapter {
     else await this.packetWriter.move(this.client, target, signal);
     // The default writer advances its cursor only after a successful queue().
   }
+
+  async breakBlock(position: Position, signal: AbortSignal): Promise<void> {
+    if (!this.connected || !this.client) throw new Error('Not connected');
+    if (signal.aborted) throw new Error('Action cancelled');
+    const sender = this.client as Partial<{ queue(packet: string, payload: Record<string, unknown>): void }>;
+    if (typeof sender.queue !== 'function') {
+      throw new Error('Bedrock client has no packet queue');
+    }
+    sender.queue('block_break', {
+      runtime_id: this.entityId,
+      position,
+      face: 0,
+    });
+  }
+
+  async placeBlock(position: Position, block: string, signal: AbortSignal): Promise<void> {
+    if (!this.connected || !this.client) throw new Error('Not connected');
+    if (signal.aborted) throw new Error('Action cancelled');
+    const sender = this.client as Partial<{ queue(packet: string, payload: Record<string, unknown>): void }>;
+    if (typeof sender.queue !== 'function') {
+      throw new Error('Bedrock client has no packet queue');
+    }
+    sender.queue('block_place', {
+      runtime_id: this.entityId,
+      position,
+      block,
+    });
+  }
+
+  async useItem(slot: number, signal: AbortSignal): Promise<void> {
+    if (!this.connected || !this.client) throw new Error('Not connected');
+    if (signal.aborted) throw new Error('Action cancelled');
+    const sender = this.client as Partial<{ queue(packet: string, payload: Record<string, unknown>): void }>;
+    if (typeof sender.queue !== 'function') {
+      throw new Error('Bedrock client has no packet queue');
+    }
+    sender.queue('use_item', {
+      runtime_id: this.entityId,
+      slot,
+      position: this.observation?.position ?? { x: 0, y: 0, z: 0 },
+    });
+  }
+
+  async collectItem(target: string, signal: AbortSignal): Promise<void> {
+    if (!this.connected || !this.client) throw new Error('Not connected');
+    if (signal.aborted) throw new Error('Action cancelled');
+    const sender = this.client as Partial<{ queue(packet: string, payload: Record<string, unknown>): void }>;
+    if (typeof sender.queue !== 'function') {
+      throw new Error('Bedrock client has no packet queue');
+    }
+    sender.queue('take_item_entity', {
+      runtime_id: this.entityId,
+      target,
+      position: this.observation?.position ?? { x: 0, y: 0, z: 0 },
+    });
+  }
+
+  async attack(target: string, signal: AbortSignal): Promise<void> {
+    if (!this.connected || !this.client) throw new Error('Not connected');
+    if (signal.aborted) throw new Error('Action cancelled');
+    const sender = this.client as Partial<{ queue(packet: string, payload: Record<string, unknown>): void }>;
+    if (typeof sender.queue !== 'function') {
+      throw new Error('Bedrock client has no packet queue');
+    }
+    sender.queue('interact', {
+      runtime_id: this.entityId,
+      target,
+      action: 'attack',
+      position: this.observation?.position ?? { x: 0, y: 0, z: 0 },
+    });
+  }
+
+  async dropItem(slot: number, count: number, signal: AbortSignal): Promise<void> {
+    if (!this.connected || !this.client) throw new Error('Not connected');
+    if (signal.aborted) throw new Error('Action cancelled');
+    const sender = this.client as Partial<{ queue(packet: string, payload: Record<string, unknown>): void }>;
+    if (typeof sender.queue !== 'function') {
+      throw new Error('Bedrock client has no packet queue');
+    }
+    sender.queue('drop_item', {
+      runtime_id: this.entityId,
+      slot,
+      count,
+      position: this.observation?.position ?? { x: 0, y: 0, z: 0 },
+    });
+  }
+
+  async selectHotbarSlot(slot: number, signal: AbortSignal): Promise<void> {
+    if (!this.connected || !this.client) throw new Error('Not connected');
+    if (signal.aborted) throw new Error('Action cancelled');
+    const sender = this.client as Partial<{ queue(packet: string, payload: Record<string, unknown>): void }>;
+    if (typeof sender.queue !== 'function') {
+      throw new Error('Bedrock client has no packet queue');
+    }
+    sender.queue('inventory_slot', {
+      runtime_id: this.entityId,
+      slot,
+    });
+  }
+
   async disconnect(): Promise<void> {
     const client = this.client;
     this.client = null;

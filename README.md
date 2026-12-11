@@ -133,3 +133,43 @@ The movement pipeline has been hardened for Bedrock server-authoritative predict
 ## Modular gameplay engine
 
 The Android Bedrock runtime now loads modular extensions through the existing BedrockGameplayBridge. Their file-by-file structure and source mapping are documented in docs/INTEGRATION_RESTRUCTURE.md. The new plan_obtain command is a server-observed preview; it does not automatically gather, mine, smelt, craft or mutate inventory. The existing Xbox/NetherNet session, inventory ledger, stack-request manager and movement controller remain the single authorities.
+
+## Bounded autonomy (src/autonomy/)
+
+MinePilot includes a bounded autonomy engine that can automatically execute gameplay functions within strict safety boundaries. The autonomy loop is:
+
+**Observe → Assess Safety → Decide (decideGameplay) → Execute → Verify**
+
+All actions require real Bedrock server acknowledgement. The engine halts automatically when:
+
+- Health is critical (≤ 6) or air ≤ 4
+- Position is stale (> 7s) or unusable
+- Chunks are unavailable (< 1)
+- Safety hold is active
+- Session is closed
+
+### Autonomy modules
+
+| Module | Purpose |
+|--------|---------|
+| `SafetyMonitor` | Vitals, position, chunk, and session safety assessment |
+| `MovementExecutor` | Bounded move/look/stop execution via move_player packets |
+| `ActionExecutor` | Eat, collect, mine, build, guard, explore, escape_water actions |
+| `TaskExecutor` | Task lifecycle: follow, go_to, collect, mine, build, guard, explore, survive, eat |
+| `AutonomyEngine` | Main observe→decide→execute→verify loop with pause/resume/stop |
+
+### Capabilities
+
+Autonomy requires these Bedrock capabilities to be confirmed before starting:
+- `movement_packets` — move_player packet support
+- `position_verification` — server position confirmation
+- `chunk_verification` — chunk availability
+
+Optional capabilities enable additional functions:
+- `item_use_packets` — eating/using items
+- `block_break_packets` — mining blocks
+- `block_place_packets` — placing blocks
+
+All eight gameplay layers remain **read-only planning layers**. Autonomy is the execution layer that translates their decisions into real protocol actions, always gated on server-observed state and safety conditions.
+
+**Live autonomous gameplay still requires device validation.** See [Movement reliability validation](docs/MOVEMENT-RELIABILITY-VALIDATION.md) for the acceptance checklist and remaining limits.
