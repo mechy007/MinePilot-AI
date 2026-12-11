@@ -581,12 +581,47 @@ public final class DashboardActivity extends Activity {
     }
 
     private void emergencyStopAll() {
+        // Release local touch state first. This queues manual_stop before the
+        // broader runtime stop command on the single world executor.
         if (manualControlPanel != null) manualControlPanel.releaseAllInputs();
         else stopManualControl();
-        if (!worldSessionId.isEmpty()) {
-            requestGameplay("stop_movement", false);
+
+        final String session = worldSessionId;
+        if (session.isEmpty()) {
+            showStatus("Emergency STOP: no active world session. Local controls were released.");
+            return;
         }
-        showStatus("Emergency STOP sent. Manual inputs released and autonomous movement halted.");
+
+        Bundle extras = new Bundle();
+        extras.putString("action", "stop_movement");
+        extras.putBoolean("confirmed", false);
+        final int generation = worldViewGeneration;
+        showStatus("Emergency STOP requested. Waiting for the world runtime receipt…");
+        try {
+            worldReader.execute(() -> {
+                Bundle receipt = worldRequest("gameplay", session, extras);
+                boolean accepted = receipt != null && receipt.getBoolean("accepted", false);
+                String reason = receipt == null
+                        ? "no_receipt_from_world_session_provider"
+                        : receipt.getString("reason", accepted ? "" : "runtime_rejected_stop");
+                org.json.JSONObject event = new org.json.JSONObject();
+                try {
+                    event.put("action", "stop_movement")
+                            .put("status", accepted ? "accepted" : "rejected")
+                            .put("queueStage", receipt == null ? "" : receipt.getString("queue_stage", ""))
+                            .put("reason", reason);
+                } catch (org.json.JSONException ignored) {}
+                RuntimeLog.record(this, accepted ? "emergency_stop_accepted" : "emergency_stop_rejected", event);
+                runOnUiThread(() -> {
+                    if (generation != worldViewGeneration || !dashboardVisible) return;
+                    showStatus(accepted
+                            ? "Emergency STOP accepted by the world runtime. Server-side movement cessation is still awaiting confirmation."
+                            : "Emergency STOP was not accepted by the world runtime: " + reason.replace('_', ' '));
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException unavailable) {
+            showStatus("Emergency STOP could not be dispatched because the world executor is unavailable. Local controls were released.");
+        }
     }
 
     private LinearLayout card() {
@@ -640,7 +675,7 @@ public final class DashboardActivity extends Activity {
         spatialDeck.setVisibility(View.VISIBLE);
 
         LinearLayout povCard = card();
-        povCard.addView(cardHeader("3D FIRST-PERSON VOXEL VIEW", "3D · PACKET-ONLY", MinePilotTheme.CYAN));
+        povCard.addView(cardHeader("3D RECONSTRUCTED VOXEL VIEW", "PACKET DATA · NOT VIDEO", MinePilotTheme.CYAN));
         firstPersonView = new FirstPersonVoxelView(this);
         LinearLayout.LayoutParams fpParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(196));
