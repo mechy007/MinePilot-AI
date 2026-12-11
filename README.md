@@ -106,6 +106,7 @@ The Android runtime is the live execution path. The TypeScript engine provides t
 ## Project documentation
 
 - [Development roadmap](docs/ROADMAP.md) — phases and acceptance criteria.
+- [Phase 1 execution acceptance contract](docs/PHASE1_EXECUTION_ACCEPTANCE.md) — shared operation lifecycle, authoritative postconditions, retry rules, diagnostics, focused tests and Android acceptance gate.
 - [Architecture rebuild](docs/ARCHITECTURE_REBUILD.md) — subsystem boundaries and design decisions.
 - [Project integration map](docs/PROJECT_INTEGRATION_MAP.md) — the single Android Bedrock session, movement/terrain pipeline, subsystem ownership and validation boundaries.
 - [Bedrock ecosystem integration map](docs/PLATFORM-SOURCE-INTEGRATION.md) — source-by-source code mapping, licensing, connected adapters and compatibility limits.
@@ -128,7 +129,6 @@ Work on feature branches, preserve main, keep tests with behavior changes, and v
 ## Movement reliability status
 
 The movement pipeline has been hardened for Bedrock server-authoritative prediction: sustained manual input no longer depends on a positive acknowledgement packet, rotation-only packets no longer overwrite position, bounded autonomy can continue only from collision-checked predicted progress after a correction grace period, and missing terrain subchunks are retried with throttling. Android diagnostics now distinguish queued commands from runtime execution and show the first missing collision cell. **Live friend-world movement and Android background recovery still require device validation.** See [Movement reliability validation](docs/MOVEMENT-RELIABILITY-VALIDATION.md) for the acceptance checklist and remaining limits.
-
 
 ## Modular gameplay engine
 
