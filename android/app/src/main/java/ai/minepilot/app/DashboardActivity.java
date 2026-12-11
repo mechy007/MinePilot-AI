@@ -607,8 +607,9 @@ public final class DashboardActivity extends Activity {
     }
 
     private void showCommandCenter(boolean signedIn) {
-        hero("BEDROCK · XBOX", "Command Center",
-                signedIn ? "Bot account · " + BotAccount.gamertag(this) : "Connect an Xbox account to join your friends.");
+        hero("BEDROCK · XBOX", "Pilot Deck",
+                signedIn ? "Observe, decide and verify · " + BotAccount.gamertag(this)
+                        : "Connect an Xbox account to give your local AI a world to understand.");
         LinearLayout session = card();
         session.addView(text("WORLD SESSION", 11, GRASS, true));
         worldState = text("Bot on standby", 22, INK, true);

@@ -13,6 +13,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.app.AlertDialog;
 
 /** Shared app shell: branded header, scrollable screen body, status banner and bottom navigation. */
 public final class DashboardShell extends LinearLayout {
@@ -52,7 +53,20 @@ public final class DashboardShell extends LinearLayout {
         tagline.setLetterSpacing(.12f);
         brandStack.addView(tagline);
         heading.addView(brandStack, new LayoutParams(-2, -2));
+        LinearLayout.LayoutParams liveParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        heading.addView(new View(context), liveParams);
+        TextView live = label("●  LOCAL-FIRST AI", 10, MinePilotTheme.ACCENT, true);
+        live.setGravity(Gravity.CENTER);
+        live.setPadding(dp(10), dp(8), dp(10), dp(8));
+        live.setBackground(MinePilotTheme.surface(context, 0x1f65e4ad, 20));
+        live.setContentDescription("MinePilot local-first AI");
+        heading.addView(live, new LayoutParams(-2, -2));
         addView(heading, new LayoutParams(-1, dp(60)));
+
+        TextView contextLabel = label(contextTitle(selectedTab), 11, MinePilotTheme.TEXT_SECONDARY, true);
+        contextLabel.setLetterSpacing(.08f);
+        contextLabel.setPadding(dp(2), 0, 0, dp(8));
+        addView(contextLabel, new LayoutParams(-1, -2));
 
         ScrollView scroll = new ScrollView(context);
         scroll.setFillViewport(true);
@@ -72,15 +86,19 @@ public final class DashboardShell extends LinearLayout {
         LinearLayout nav = new LinearLayout(context);
         nav.setPadding(dp(5), dp(7), dp(5), dp(5));
         nav.setBackground(MinePilotTheme.surface(context, MinePilotTheme.SURFACE, 16));
-        String[] pages = {"World", "Manual", "Xbox", "Skills", "Logs", "Settings"};
+        // Five primary destinations keeps the bottom bar usable on small phones.
+        // Activity, Settings and Diagnostics remain one tap away in More.
+        String[] pages = {"World", "Manual", "Xbox", "Skills", "More"};
         for (String page : pages) {
             boolean selected = page.equals(selectedTab) ||
-                    ("Settings".equals(page) && "Diagnostics".equals(selectedTab));
+                    ("More".equals(page) && ("Logs".equals(selectedTab)
+                            || "Settings".equals(selectedTab) || "Diagnostics".equals(selectedTab)));
             String title = switch (page) {
-                case "World" -> "Home";
-                case "Manual" -> "Manual";
+                case "World" -> "Pilot";
+                case "Manual" -> "Control";
                 case "Xbox" -> "Friends";
-                case "Logs" -> "Activity";
+                case "Skills" -> "Skills";
+                case "More" -> "More";
                 default -> page;
             };
             Button item = new Button(context);
@@ -98,7 +116,18 @@ public final class DashboardShell extends LinearLayout {
             LayoutParams params = new LayoutParams(0, dp(48), 1f);
             params.setMargins(dp(3), 0, dp(3), 0);
             nav.addView(item, params);
-            item.setOnClickListener(view -> navigation.onNavigate(page));
+            item.setOnClickListener(view -> {
+                if (!"More".equals(page)) {
+                    navigation.onNavigate(page);
+                    return;
+                }
+                new AlertDialog.Builder(context)
+                        .setTitle("More MinePilot tools")
+                        .setItems(new String[]{"Activity log", "Settings", "Diagnostics"},
+                                (dialog, which) -> navigation.onNavigate(
+                                        which == 0 ? "Logs" : which == 1 ? "Settings" : "Diagnostics"))
+                        .show();
+            });
         }
         LayoutParams navParams = new LayoutParams(-1, -2);
         navParams.topMargin = dp(8);
@@ -115,6 +144,17 @@ public final class DashboardShell extends LinearLayout {
         text.setTextColor(color);
         if (bold) text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return text;
+    }
+
+    private String contextTitle(String selectedTab) {
+        return switch (selectedTab) {
+            case "Manual" -> "CONTROL DECK  /  DIRECT INPUT";
+            case "Xbox" -> "SOCIAL  /  FRIEND WORLDS";
+            case "Skills" -> "CAPABILITY LIBRARY  /  VERIFIED ACTIONS";
+            case "Logs" -> "ACTIVITY  /  SERVER-EVIDENCED EVENTS";
+            case "Settings", "Diagnostics" -> "SYSTEM  /  ACCOUNT + RUNTIME HEALTH";
+            default -> "PILOT DECK  /  OBSERVE · DECIDE · VERIFY";
+        };
     }
 
     private int dp(int value) { return MinePilotTheme.dp(getContext(), value); }
