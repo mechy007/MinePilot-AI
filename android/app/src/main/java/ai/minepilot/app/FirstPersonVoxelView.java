@@ -73,7 +73,7 @@ public final class FirstPersonVoxelView extends View {
 
     public FirstPersonVoxelView(Context context) {
         super(context);
-        setContentDescription("3D reconstructed first-person voxel viewport");
+        setContentDescription("Reconstructed 3D voxel approximation from decoded Bedrock packet observations; not a Minecraft video or screen capture.");
     }
 
     public void update(Bundle data) {
