@@ -277,4 +277,8 @@ public final class HealthMonitorView extends View {
     private int dp(int value) {
         return Math.round(value * density);
     }
+
+    private float dp(float value) {
+        return value * density;
+    }
 }
