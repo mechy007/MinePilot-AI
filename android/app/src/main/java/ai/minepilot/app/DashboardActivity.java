@@ -162,7 +162,7 @@ public final class DashboardActivity extends Activity {
     private GradientDrawable surface(int color, int radius) {
         return MinePilotTheme.surface(this, color, radius);
     }
-    private TextView text(String value, int size, int color, boolean bold) {
+    private TextView text(String value, float size, int color, boolean bold) {
         TextView t = new TextView(this); t.setText(value); t.setTextSize(size);
         t.setTextColor(color); if (bold) t.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         return t;
