@@ -80,9 +80,11 @@ public final class DashboardActivity extends Activity {
             manualControlHandler.postDelayed(this, 450);
         }
     };
+    private DashboardShell dashboardShell;
     private LifeAnalyticsView lifeAnalytics;
     private HealthMonitorView healthMonitor;
     private FirstPersonVoxelView firstPersonView;
+    private TacticalIsometricView tacticalRadar;
     private TextView brainStatus;
     private Button autoFollow;
     private Button autoStop;
@@ -194,14 +196,18 @@ public final class DashboardActivity extends Activity {
         Button button = new Button(this);
         button.setText(name);
         button.setAllCaps(false);
-        button.setTextSize(15);
+        button.setTextSize(14.5f);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setTextColor(primary ? BG : INK);
         button.setGravity(Gravity.CENTER);
-        button.setMinimumHeight(dp(50));
+        button.setMinimumHeight(dp(48));
         button.setPadding(dp(14), dp(10), dp(14), dp(10));
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2673dab6),
-                surface(primary ? GRASS : PANEL, 12), null));
+                primary
+                        ? MinePilotTheme.bevelSurface(this, 0xff7df2be, GRASS, GRASS, 12)
+                        : MinePilotTheme.bevelSurface(this, MinePilotTheme.SURFACE_ELEVATED,
+                                MinePilotTheme.SURFACE, MinePilotTheme.BORDER_HIGHLIGHT, 12),
+                null));
         button.setOnClickListener(view -> callback.run());
         return button;
     }
@@ -213,48 +219,44 @@ public final class DashboardActivity extends Activity {
     }
 
     private void accountCard(boolean signedIn) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(16), dp(16), dp(16));
-        card.setBackground(surface(PANEL, 6));
-        TextView eyebrow = text("BOT ACCOUNT", 11, GRASS, true);
-        card.addView(eyebrow);
+        LinearLayout card = card();
+        card.addView(MinePilotTheme.badge(this, signedIn ? "XBOX LINKED" : "SIGN-IN REQUIRED",
+                signedIn ? GRASS : AMBER), new LinearLayout.LayoutParams(-2, -2));
         TextView title = text(signedIn ? BotAccount.gamertag(this) : "No account connected", 19, INK, true);
         title.setPadding(0, dp(8), 0, dp(4));
         card.addView(title);
-        TextView detail = text(signedIn ? "Xbox account connected"
+        TextView detail = text(signedIn ? "Encrypted Android Keystore session"
                 : "Sign in with a separate Microsoft account for your bot.", 13, MUTED, false);
         card.addView(detail);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(0, 0, 0, dp(14));
-        body.addView(card, lp);
+        body.addView(card, panelLayout(12));
+        MinePilotTheme.animateEntrance(card, 1);
     }
+
     private void hero(String eyebrow, String headline, String detail) {
         LinearLayout panel = new LinearLayout(this);
         panel.setGravity(Gravity.CENTER_VERTICAL);
-        panel.setPadding(dp(16), dp(16), dp(8), dp(16));
+        panel.setPadding(dp(16), dp(15), dp(10), dp(15));
         GradientDrawable backdrop = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xff193a36, 0xff172236});
-        backdrop.setStroke(dp(1), 0xff37645e);
+                new int[]{0xff17343c, 0xff131c2b});
+        backdrop.setStroke(dp(1), 0xff356b6e);
         backdrop.setCornerRadius(dp(16));
         panel.setBackground(backdrop);
         LinearLayout copy = new LinearLayout(this);
         copy.setOrientation(LinearLayout.VERTICAL);
-        TextView tag = text(eyebrow, 11, GRASS, true);
+        TextView tag = text(eyebrow, 10.5f, MinePilotTheme.CYAN, true);
         tag.setLetterSpacing(.1f);
         copy.addView(tag);
-        TextView title = text(headline, 29, INK, true);
+        TextView title = text(headline, 26, INK, true);
         title.setPadding(0, dp(4), 0, dp(5));
         copy.addView(title);
-        copy.addView(text(detail, 14, MUTED, false));
+        copy.addView(text(detail, 13, MUTED, false));
         panel.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
         ImageView emblem = new ImageView(this);
         emblem.setImageResource(R.drawable.minepilot_icon_foreground);
         emblem.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        panel.addView(emblem, new LinearLayout.LayoutParams(dp(96), dp(96)));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.bottomMargin = dp(14);
-        body.addView(panel, params);
+        panel.addView(emblem, new LinearLayout.LayoutParams(dp(84), dp(84)));
+        body.addView(panel, panelLayout(12));
+        MinePilotTheme.animateEntrance(panel, 0);
     }
 
     private void launchDiagnostic(String activityName) {
@@ -292,6 +294,14 @@ public final class DashboardActivity extends Activity {
         if ("Logs".equals(currentTab)) {
             logRefresh.removeCallbacks(updateLogs);
             updateLogs.run();
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (ManualJoystickTouchRelease.shouldReleaseAllInputsOnFocusChange(hasFocus)) {
+            if (manualControlPanel != null) manualControlPanel.releaseAllInputs();
+            else stopManualControl();
         }
     }
 
@@ -459,9 +469,14 @@ public final class DashboardActivity extends Activity {
         manualMovementReady = false;
         manualQueueNoticeShown = false;
         DashboardShell shell = new DashboardShell(this, tab, this::show);
+        dashboardShell = shell;
         body = shell.content();
         status = shell.status();
         setContentView(shell);
+        lifeAnalytics = null;
+        healthMonitor = null;
+        firstPersonView = null;
+        tacticalRadar = null;
 
         boolean signedIn = BotAccount.saved(this);
         switch (tab) {
@@ -548,43 +563,102 @@ public final class DashboardActivity extends Activity {
             default:
                 showCommandCenter(signedIn);
         }
+        if (worldRuntimeAvailable && !"World".equals(tab) && !"Manual".equals(tab)) {
+            int generation = worldViewGeneration;
+            worldReader.execute(() -> {
+                Bundle current = worldRequest("status", null);
+                runOnUiThread(() -> {
+                    if (generation != worldViewGeneration || !dashboardVisible || dashboardShell == null) return;
+                    Bundle snapshot = current == null ? Bundle.EMPTY : current;
+                    String phase = snapshot.getString("phase", "");
+                    String sid = snapshot.getString("session_id", "");
+                    if (!sid.isEmpty()) worldSessionId = sid;
+                    boolean stopVisible = "spawned".equals(phase) && !sid.isEmpty();
+                    dashboardShell.updateSessionControls(phase, stopVisible, this::emergencyStopAll);
+                });
+            });
+        }
+    }
+
+    private void emergencyStopAll() {
+        if (manualControlPanel != null) manualControlPanel.releaseAllInputs();
+        else stopManualControl();
+        if (!worldSessionId.isEmpty()) {
+            requestGameplay("stop_movement", false);
+        }
+        showStatus("Emergency STOP sent. Manual inputs released and autonomous movement halted.");
     }
 
     private LinearLayout card() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(15), dp(13), dp(15), dp(13));
-        card.setBackground(surface(PANEL, 14));
+        card.setBackground(MinePilotTheme.bevelSurface(
+                this, MinePilotTheme.SURFACE_ELEVATED, MinePilotTheme.SURFACE,
+                MinePilotTheme.BORDER_HIGHLIGHT, 15));
         return card;
     }
 
-    private void showManualControlScreen(boolean signedIn) {
-        hero("DIRECT INPUT", "Manual Control",
-                signedIn ? "Control your connected Minecraft Bedrock player." :
-                        "Sign in with Xbox and join a friend's world to use the controller.");
+    private LinearLayout cardHeader(String title, String badgeText, int badgeColor) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = text(title, 11, GRASS, true);
+        label.setLetterSpacing(0.06f);
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(MinePilotTheme.badge(this, badgeText, badgeColor));
+        return row;
+    }
 
+    private void showManualControlScreen(boolean signedIn) {
         LinearLayout session = card();
-        session.addView(text("WORLD SESSION", 11, GRASS, true));
-        worldState = text("Checking world connection…", 22, INK, true);
+        session.addView(cardHeader("CONTROL DECK · DIRECT INPUT", "MANUAL PRIORITY", GRASS));
+        worldState = text("Checking world connection…", 20, INK, true);
         worldState.setPadding(0, dp(6), 0, dp(2));
         session.addView(worldState);
         worldDetail = text("Waiting for a Bedrock session", 13, MUTED, false);
         session.addView(worldDetail);
         manualControlStatus = text("Checking movement and connection readiness…", 12, MUTED, false);
-        manualControlStatus.setPadding(0, dp(9), 0, 0);
+        manualControlStatus.setPadding(0, dp(8), 0, 0);
         session.addView(manualControlStatus);
         addImmediateRespawnButton(session);
         body.addView(session, panelLayout(10));
+        MinePilotTheme.animateEntrance(session, 0);
 
-        LinearLayout screenPerception = card();
-        screenPerception.addView(text("SCREEN PERCEPTION · LIVE VIEW", 11, GRASS, true));
-        screenPerception.addView(text("Capture the Minecraft PE display with Android screen-sharing consent. Frames stay on this device; no screenshots are uploaded to an AI API.", 12, MUTED, false));
-        Button openScreenView = actionButton("Open screen perception", true, () -> {
-            try { startActivity(new Intent(this, ScreenPerceptionActivity.class)); }
-            catch (SecurityException unavailable) { showStatus("Android screen capture is unavailable on this device."); }
+        if (!signedIn) {
+            primaryButton("Sign in with Microsoft", () -> openBotFlow(null, false));
+        } else if (worldSessionId.isEmpty()) {
+            button("Find or join a friend's world", () -> show("Xbox"));
+        }
+
+        // Keep the 2.5D joystick, camera buttons and STOP directly under the user's thumb.
+        addManualControlPanel();
+        if (manualControlPanel != null) MinePilotTheme.animateEntrance(manualControlPanel, 1);
+
+        LinearLayout spatialDeck = new LinearLayout(this);
+        spatialDeck.setOrientation(LinearLayout.VERTICAL);
+        spatialDeck.setVisibility(View.VISIBLE);
+
+        LinearLayout povCard = card();
+        povCard.addView(cardHeader("3D FIRST-PERSON VOXEL VIEW", "3D · PACKET-ONLY", MinePilotTheme.CYAN));
+        firstPersonView = new FirstPersonVoxelView(this);
+        LinearLayout.LayoutParams fpParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(196));
+        fpParams.topMargin = dp(8);
+        povCard.addView(firstPersonView, fpParams);
+        spatialDeck.addView(povCard, panelLayout(10));
+
+        tacticalRadar = new TacticalIsometricView(this);
+        spatialDeck.addView(tacticalRadar, panelLayout(10));
+
+        Button spatialToggle = actionButton("Hide 3D & 2.5D live viewport", false, () -> {});
+        spatialToggle.setOnClickListener(view -> {
+            boolean visible = spatialDeck.getVisibility() != View.VISIBLE;
+            spatialDeck.setVisibility(visible ? View.VISIBLE : View.GONE);
+            spatialToggle.setText(visible ? "Hide 3D & 2.5D live viewport" : "Show 3D & 2.5D live viewport");
         });
-        screenPerception.addView(openScreenView, panelLayout(0));
-        body.addView(screenPerception, panelLayout(10));
+        body.addView(spatialToggle, panelLayout(8));
+        body.addView(spatialDeck);
 
         LinearLayout vitals = new LinearLayout(this);
         worldHealth = addVital(vitals, "Health", 8);
@@ -592,26 +666,36 @@ public final class DashboardActivity extends Activity {
         body.addView(vitals, panelLayout(10));
 
         LinearLayout healthCard = card();
-        healthCard.addView(text("SYSTEM HEALTH · LIVE", 11, GRASS, true));
+        healthCard.addView(cardHeader("SYSTEM HEALTH · LIVE", "2D TELEMETRY", GRASS));
         healthMonitor = new HealthMonitorView(this);
-        healthCard.addView(healthMonitor, new LinearLayout.LayoutParams(-1, dp(252)));
+        LinearLayout.LayoutParams hmParams = new LinearLayout.LayoutParams(-1, dp(252));
+        hmParams.topMargin = dp(8);
+        healthCard.addView(healthMonitor, hmParams);
         body.addView(healthCard, panelLayout(10));
 
-        if (!signedIn) {
-            primaryButton("Sign in with Microsoft", () -> openBotFlow(null, false));
-        } else {
-            button("Find or join a friend's world", () -> show("Xbox"));
-        }
-        addManualControlPanel();
+        LinearLayout screenPerception = card();
+        screenPerception.addView(cardHeader("SCREEN PERCEPTION · ON-DEVICE", "CONSENTED", MinePilotTheme.CYAN));
+        TextView spDesc = text("Capture the Minecraft PE display with Android screen-sharing consent. Frames stay local; no screenshots are uploaded.", 12, MUTED, false);
+        spDesc.setPadding(0, dp(6), 0, dp(8));
+        screenPerception.addView(spDesc);
+        Button openScreenView = actionButton("Open screen perception", true, () -> {
+            try { startActivity(new Intent(this, ScreenPerceptionActivity.class)); }
+            catch (SecurityException unavailable) { showStatus("Android screen capture is unavailable on this device."); }
+        });
+        screenPerception.addView(openScreenView, panelLayout(0));
+        body.addView(screenPerception, panelLayout(10));
+
         refreshCommandCenter();
     }
 
     private void showCommandCenter(boolean signedIn) {
-        hero("BEDROCK · XBOX", "Pilot Deck",
+        int cardIdx = 0;
+        hero("3D · 2.5D · 2D  BEDROCK", "Pilot Deck",
                 signedIn ? "Observe, decide and verify · " + BotAccount.gamertag(this)
-                        : "Connect an Xbox account to give your local AI a world to understand.");
+                        : "Connect an Xbox account to give your local AI a world to observe.");
+
         LinearLayout session = card();
-        session.addView(text("WORLD SESSION", 11, GRASS, true));
+        session.addView(cardHeader("WORLD SESSION", "LIVE BRIDGE", GRASS));
         worldState = text("Bot on standby", 22, INK, true);
         worldState.setPadding(0, dp(6), 0, dp(2));
         session.addView(worldState);
@@ -619,63 +703,82 @@ public final class DashboardActivity extends Activity {
         session.addView(worldDetail);
         addImmediateRespawnButton(session);
         body.addView(session, panelLayout(10));
+        MinePilotTheme.animateEntrance(session, cardIdx++);
+
+        LinearLayout vitals = new LinearLayout(this);
+        worldHealth = addVital(vitals, "Health", 8);
+        worldHunger = addVital(vitals, "Hunger", 0);
+        body.addView(vitals, panelLayout(10));
+        MinePilotTheme.animateEntrance(vitals, cardIdx++);
+
+        stopWorld = actionButton("Disconnect bot", false, this::requestWorldStop);
+        stopWorld.setTextColor(MinePilotTheme.DANGER);
+        stopWorld.setVisibility(View.GONE);
+        body.addView(stopWorld, panelLayout(9));
+        joinFriend = actionButton(signedIn ? "Browse Xbox friends & join world" : "Sign in with Microsoft", true,
+                () -> { if (signedIn) show("Xbox"); else openBotFlow(null, false); });
+        body.addView(joinFriend, panelLayout(10));
+
+        // 3D First-Person Voxel Viewport + 2.5D Isometric Tactical Radar
+        LinearLayout povCard = card();
+        povCard.addView(cardHeader("3D BOT VIEWPORT · VOXEL RECONSTRUCTION", "3D PACKET-ONLY", MinePilotTheme.CYAN));
+        firstPersonView = new FirstPersonVoxelView(this);
+        LinearLayout.LayoutParams fpParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(216));
+        fpParams.topMargin = dp(8);
+        povCard.addView(firstPersonView, fpParams);
+        TextView povNote = text("Reconstructed strictly from decoded Bedrock block & entity packets; never a game stream.",
+                11, MUTED, false);
+        povNote.setPadding(0, dp(6), 0, 0);
+        povCard.addView(povNote);
+        body.addView(povCard, panelLayout(10));
+        MinePilotTheme.animateEntrance(povCard, cardIdx++);
+
+        tacticalRadar = new TacticalIsometricView(this);
+        body.addView(tacticalRadar, panelLayout(10));
+        MinePilotTheme.animateEntrance(tacticalRadar, cardIdx++);
+
+        LinearLayout analytics = card();
+        analytics.addView(cardHeader("2D RADAR & SURVIVAL ANALYTICS", "PACKET OBSERVED", GRASS));
+        lifeAnalytics = new LifeAnalyticsView(this);
+        LinearLayout.LayoutParams laParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(240));
+        laParams.topMargin = dp(8);
+        analytics.addView(lifeAnalytics, laParams);
+        analytics.setVisibility(View.GONE);
+        Button analyticsToggle = actionButton("Show 2D classic radar breakdown", false, () -> {});
+        analyticsToggle.setOnClickListener(view -> {
+            boolean visible = analytics.getVisibility() != View.VISIBLE;
+            analytics.setVisibility(visible ? View.VISIBLE : View.GONE);
+            analyticsToggle.setText(visible ? "Hide 2D classic radar breakdown" : "Show 2D classic radar breakdown");
+        });
+        body.addView(analyticsToggle, panelLayout(8));
+        body.addView(analytics, panelLayout(10));
+
+        LinearLayout healthCard = card();
+        healthCard.addView(cardHeader("SYSTEM HEALTH · LIVE", "2D TELEMETRY", GRASS));
+        healthMonitor = new HealthMonitorView(this);
+        LinearLayout.LayoutParams hmParams = new LinearLayout.LayoutParams(-1, dp(252));
+        hmParams.topMargin = dp(8);
+        healthCard.addView(healthMonitor, hmParams);
+        body.addView(healthCard, panelLayout(10));
+        MinePilotTheme.animateEntrance(healthCard, cardIdx++);
 
         LinearLayout screenPerception = card();
-        screenPerception.addView(text("SCREEN PERCEPTION · LIVE VIEW", 11, GRASS, true));
-        screenPerception.addView(text("Capture the Minecraft PE display with Android screen-sharing consent. Frames stay on this device; no screenshots are uploaded to an AI API.", 12, MUTED, false));
+        screenPerception.addView(cardHeader("SCREEN PERCEPTION · LOCAL VISION", "ON-DEVICE", MinePilotTheme.CYAN));
+        TextView spCopy = text("Capture the Minecraft PE display with Android screen-sharing consent. Frames stay on this device; no screenshots are uploaded.", 12, MUTED, false);
+        spCopy.setPadding(0, dp(6), 0, dp(8));
+        screenPerception.addView(spCopy);
         Button openScreenView = actionButton("Open screen perception", true, () -> {
             try { startActivity(new Intent(this, ScreenPerceptionActivity.class)); }
             catch (SecurityException unavailable) { showStatus("Android screen capture is unavailable on this device."); }
         });
         screenPerception.addView(openScreenView, panelLayout(0));
         body.addView(screenPerception, panelLayout(10));
-
-        LinearLayout vitals = new LinearLayout(this);
-        worldHealth = addVital(vitals, "Health", 8);
-        worldHunger = addVital(vitals, "Hunger", 0);
-        body.addView(vitals, panelLayout(10));
-
-        LinearLayout healthCard = card();
-        healthCard.addView(text("SYSTEM HEALTH · LIVE", 11, GRASS, true));
-        healthMonitor = new HealthMonitorView(this);
-        healthCard.addView(healthMonitor, new LinearLayout.LayoutParams(-1, dp(252)));
-        body.addView(healthCard, panelLayout(10));
-
-        // Manual movement has its own screen so the world overview remains focused.
-
-        // Keep experimental visualizations available without letting them
-        // dominate the primary movement/control screen.
-        LinearLayout visualizations = new LinearLayout(this);
-        visualizations.setOrientation(LinearLayout.VERTICAL);
-        visualizations.setVisibility(View.GONE);
-
-        LinearLayout analytics = card();
-        analytics.addView(text("VISUAL ANALYTICS · LIVE SURVIVAL", 11, GRASS, true));
-        lifeAnalytics = new LifeAnalyticsView(this);
-        analytics.addView(lifeAnalytics, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(240)));
-        visualizations.addView(analytics, panelLayout(10));
-
-        LinearLayout povCard = card();
-        povCard.addView(text("BOT CAMERA · EXPERIMENTAL RECONSTRUCTION", 11, GRASS, true));
-        firstPersonView = new FirstPersonVoxelView(this);
-        povCard.addView(firstPersonView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(190)));
-        povCard.addView(text("Reconstructed from decoded block observations; this is not a live Minecraft video stream.",
-                11, MUTED, false));
-        visualizations.addView(povCard, panelLayout(10));
-
-        Button visualToggle = actionButton("Show world visualizations · Experimental", false, () -> {});
-        visualToggle.setOnClickListener(view -> {
-            boolean visible = visualizations.getVisibility() != View.VISIBLE;
-            visualizations.setVisibility(visible ? View.VISIBLE : View.GONE);
-            visualToggle.setText(visible ? "Hide world visualizations" : "Show world visualizations · Experimental");
-        });
-        body.addView(visualToggle, panelLayout(8));
-        body.addView(visualizations, panelLayout(10));
+        MinePilotTheme.animateEntrance(screenPerception, cardIdx++);
 
         LinearLayout intelligencePanel = card();
-        intelligencePanel.addView(text("AI BRAIN  ·  LIVE DECISIONS", 11, GRASS, true));
+        intelligencePanel.addView(cardHeader("AI BRAIN · STRATEGIC + LOCAL", "OPT-IN · GATED", MinePilotTheme.WARNING));
         brainStatus = text("Waiting for the bot's first world observations", 13, MUTED, false);
         brainStatus.setPadding(0, dp(9), 0, dp(4));
         intelligencePanel.addView(brainStatus);
@@ -696,9 +799,10 @@ public final class DashboardActivity extends Activity {
         nemotronReviewButton.setVisibility(View.GONE);
         intelligencePanel.addView(nemotronReviewButton, panelLayout(2));
         body.addView(intelligencePanel, panelLayout(10));
+        MinePilotTheme.animateEntrance(intelligencePanel, cardIdx++);
 
         LinearLayout missionPanel = card();
-        missionPanel.addView(text("BEDROCK MISSION COMMANDER", 11, GRASS, true));
+        missionPanel.addView(cardHeader("BEDROCK MISSION COMMANDER", "CONFIRM REQUIRED", MinePilotTheme.WARNING));
         missionStatusText = text("Join a Bedrock world to inspect supported Guardian, Survival, Explorer and Builder missions.", 13, MUTED, false);
         missionStatusText.setPadding(0, dp(8), 0, dp(5));
         missionPanel.addView(missionStatusText);
@@ -728,26 +832,28 @@ public final class DashboardActivity extends Activity {
         missionPanel.addView(missionStopButton, panelLayout(5));
         missionPanel.addView(text("Guardian follows one exact visible player and retreats from recognized threats; it does not attack. Builder places 14 full blocks as a two-high perimeter with a two-block-high doorway and no roof. Every block needs fresh terrain plus server-confirmed block and inventory updates. Manual control always takes priority.", 11, MUTED, false));
         body.addView(missionPanel, panelLayout(10));
+        MinePilotTheme.animateEntrance(missionPanel, cardIdx++);
 
         LinearLayout learningPanel = card();
-        learningPanel.addView(text("VOYAGER + ODYSSEY LEARNING", 11, GRASS, true));
+        learningPanel.addView(cardHeader("VOYAGER + ODYSSEY LEARNING", "BOUNDED CURRICULUM", MinePilotTheme.CYAN));
         learningState = text("Join a Bedrock world to inspect the learning curriculum.", 13, MUTED, false);
         learningState.setPadding(0, dp(8), 0, dp(4));
         learningPanel.addView(learningState);
-        body.addView(learningPanel, panelLayout(8));
         learningStart = actionButton("Start recommended learning task", true, this::confirmLearningStart);
         learningStart.setVisibility(View.GONE);
-        body.addView(learningStart, panelLayout(8));
+        learningPanel.addView(learningStart, panelLayout(6));
         learningStop = actionButton("Stop learning task", false,
                 () -> requestGameplay("learning_stop", false));
         learningStop.setVisibility(View.GONE);
-        body.addView(learningStop, panelLayout(8));
+        learningPanel.addView(learningStop, panelLayout(6));
         automaticModeButton = actionButton("Enable Automatic Mode", true, this::toggleAutomaticMode);
         automaticModeButton.setVisibility(View.GONE);
-        body.addView(automaticModeButton, panelLayout(8));
+        learningPanel.addView(automaticModeButton, panelLayout(2));
+        body.addView(learningPanel, panelLayout(10));
+        MinePilotTheme.animateEntrance(learningPanel, cardIdx++);
 
         LinearLayout gameplay = card();
-        gameplay.addView(text("GAMEPLAY TELEMETRY", 11, GRASS, true));
+        gameplay.addView(cardHeader("GAMEPLAY TELEMETRY", "PACKET LOG", MinePilotTheme.CYAN));
         gameplayStatus = text("Waiting for a server-reported position", 13, MUTED, false);
         gameplayStatus.setPadding(0, dp(5), 0, dp(6));
         gameplayStatus.setMaxLines(14);
@@ -761,88 +867,99 @@ public final class DashboardActivity extends Activity {
         });
         gameplay.addView(telemetryExpand, panelLayout(2));
         body.addView(gameplay, panelLayout(10));
+
+        // Group planning previews and experimental tools in an expandable drawer so the main Pilot Deck stays clean.
+        LinearLayout previewDrawer = new LinearLayout(this);
+        previewDrawer.setOrientation(LinearLayout.VERTICAL);
+        previewDrawer.setVisibility(View.GONE);
+
         inspectWorld = actionButton("Inspect bot status", false, () -> requestGameplay("inspect", false));
         inspectWorld.setVisibility(View.GONE);
-        body.addView(inspectWorld, panelLayout(8));
+        previewDrawer.addView(inspectWorld, panelLayout(8));
         waitHere = actionButton("Stay here", false, () -> requestGameplay("stay", false));
         waitHere.setVisibility(View.GONE);
-        body.addView(waitHere, panelLayout(8));
-        section("Companion and planning previews");
+        previewDrawer.addView(waitHere, panelLayout(8));
         planFollow = actionButton("Follow player (experimental)", false, this::requestFollowPlan);
         planFollow.setVisibility(View.GONE);
-        body.addView(planFollow, panelLayout(8));
+        previewDrawer.addView(planFollow, panelLayout(8));
         markHome = actionButton("Mark current position as home", false, () -> requestGameplay("set_home", false));
         markHome.setVisibility(View.GONE);
-        body.addView(markHome, panelLayout(8));
+        previewDrawer.addView(markHome, panelLayout(8));
         planReturn = actionButton("Plan return home", false, () -> requestGameplay("plan_return", false));
         planReturn.setVisibility(View.GONE);
-        body.addView(planReturn, panelLayout(8));
+        previewDrawer.addView(planReturn, panelLayout(8));
         planCollect = actionButton("Plan collection of observed item", false, this::requestCollectionPlan);
         planCollect.setVisibility(View.GONE);
-        body.addView(planCollect, panelLayout(8));
+        previewDrawer.addView(planCollect, panelLayout(8));
         inspectUpdatedBlocks = actionButton("Inspect recent block updates", false,
                 () -> requestGameplay("inspect_block", false));
         inspectUpdatedBlocks.setVisibility(View.GONE);
-        body.addView(inspectUpdatedBlocks, panelLayout(8));
+        previewDrawer.addView(inspectUpdatedBlocks, panelLayout(8));
         planFood = actionButton("Plan food from observed inventory", false,
                 () -> requestGameplay("plan_food", false));
         planFood.setVisibility(View.GONE);
-        body.addView(planFood, panelLayout(8));
+        previewDrawer.addView(planFood, panelLayout(8));
         planShelter = actionButton("Plan 3×3 shelter (no placement)", false, this::requestShelterPlan);
         planShelter.setVisibility(View.GONE);
-        body.addView(planShelter, panelLayout(8));
+        previewDrawer.addView(planShelter, panelLayout(8));
         planPlanks = actionButton("Plan plank crafting (no crafting)", false, this::requestPlankCraftPlan);
         planPlanks.setVisibility(View.GONE);
-        body.addView(planPlanks, panelLayout(8));
+        previewDrawer.addView(planPlanks, panelLayout(8));
         planFarm = actionButton("Preview farming workflow", false,
                 () -> requestGameplay("plan_workflow", false, null, "farm_preview", 0));
         planFarm.setVisibility(View.GONE);
-        body.addView(planFarm, panelLayout(8));
+        previewDrawer.addView(planFarm, panelLayout(8));
         planStorage = actionButton("Preview storage workflow", false,
                 () -> requestGameplay("plan_workflow", false, null, "storage_preview", 0));
         planStorage.setVisibility(View.GONE);
-        body.addView(planStorage, panelLayout(8));
+        previewDrawer.addView(planStorage, panelLayout(8));
         advisorMode = actionButton("Enable suggestions-only companion advisor", false,
                 () -> requestGameplay("advisor_mode", false, null, "suggestions", 0));
         advisorMode.setVisibility(View.GONE);
-        body.addView(advisorMode, panelLayout(8));
+        previewDrawer.addView(advisorMode, panelLayout(8));
         advisorReview = actionButton("Review companion's suggested next step", false,
                 () -> requestGameplay("advisor_review", false));
         advisorReview.setVisibility(View.GONE);
-        body.addView(advisorReview, panelLayout(8));
-
-        section("Movement and autonomy controls");
+        previewDrawer.addView(advisorReview, panelLayout(8));
         stopMovement = actionButton("Stop movement", false, () -> requestGameplay("stop_movement", false));
         stopMovement.setVisibility(View.GONE);
-        body.addView(stopMovement, panelLayout(8));
+        previewDrawer.addView(stopMovement, panelLayout(8));
         autoFollow = actionButton("Start autonomous Follow/Return", false,
                 this::showAutonomyConfirmation);
         autoFollow.setVisibility(View.GONE);
-        body.addView(autoFollow, panelLayout(8));
+        previewDrawer.addView(autoFollow, panelLayout(8));
         autoStop = actionButton("Stop autonomous Follow", false,
                 () -> requestGameplay("autonomy_stop", false));
         autoStop.setVisibility(View.GONE);
-        body.addView(autoStop, panelLayout(8));
+        previewDrawer.addView(autoStop, panelLayout(8));
         gameplayAgentStart = actionButton("Start Intelligent Gameplay (experimental)", true,
                 this::chooseIntelligentGameplayGoal);
         gameplayAgentStart.setVisibility(View.GONE);
-        body.addView(gameplayAgentStart, panelLayout(8));
+        previewDrawer.addView(gameplayAgentStart, panelLayout(8));
         gameplayAgentStop = actionButton("Stop Intelligent Gameplay", false,
                 () -> requestGameplay("agent_stop", false));
         gameplayAgentStop.setVisibility(View.GONE);
-        body.addView(gameplayAgentStop, panelLayout(8));
+        previewDrawer.addView(gameplayAgentStop, panelLayout(8));
         experimentalBreak = actionButton("Experimental break one observed block", false,
                 this::showBlockBreakDialog);
         experimentalBreak.setVisibility(View.GONE);
-        body.addView(experimentalBreak, panelLayout(8));
+        previewDrawer.addView(experimentalBreak, panelLayout(8));
 
-        stopWorld = actionButton("Disconnect bot", false, this::requestWorldStop);
-        stopWorld.setTextColor(AMBER);
-        stopWorld.setVisibility(View.GONE);
-        body.addView(stopWorld, panelLayout(9));
-        joinFriend = actionButton(signedIn ? "Browse friends" : "Sign in with Microsoft", true,
-                () -> { if (signedIn) show("Xbox"); else openBotFlow(null, false); });
-        body.addView(joinFriend, panelLayout(9));
+        Button previewToggle = actionButton("Show planning previews & experimental tools", false, () -> {});
+        previewToggle.setOnClickListener(view -> {
+            boolean opening = previewDrawer.getVisibility() != View.VISIBLE;
+            previewDrawer.setVisibility(opening ? View.VISIBLE : View.GONE);
+            previewToggle.setText(opening
+                    ? "Hide planning previews & experimental tools"
+                    : "Show planning previews & experimental tools");
+            if (opening && MinePilotTheme.animationsEnabled(this)) {
+                previewDrawer.setAlpha(0f);
+                previewDrawer.animate().alpha(1f).setDuration(200).start();
+            }
+        });
+        body.addView(previewToggle, panelLayout(8));
+        body.addView(previewDrawer);
+
         section("Latest activity");
         LinearLayout activity = card();
         lastEvent = text("", 14, INK, false);
@@ -1339,6 +1456,11 @@ public final class DashboardActivity extends Activity {
         if (worldHealth != null) worldHealth.setText(current.getString("health", "—"));
         if (worldHunger != null) worldHunger.setText(current.getString("hunger", "—"));
         if (healthMonitor != null) healthMonitor.update(current, worldRuntimeAvailable);
+        if (firstPersonView != null) firstPersonView.update(current);
+        if (tacticalRadar != null) tacticalRadar.update(current);
+        if (dashboardShell != null) {
+            dashboardShell.updateSessionControls(phase, playing && !worldSessionId.isEmpty(), this::emergencyStopAll);
+        }
 
         if (manualControlStatus != null) {
             String capability = current.getString("movement_capability", "unavailable");
@@ -1751,6 +1873,9 @@ public final class DashboardActivity extends Activity {
         if (manualControlPanel != null) manualControlPanel.setControlEnabled(connectedAndAlive);
         if (!connectedAndAlive) stopManualControl();
         boolean canStop = (playing || "connecting".equals(phase)) && !worldSessionId.isEmpty();
+        if (dashboardShell != null) {
+            dashboardShell.updateSessionControls(phase, playing && !worldSessionId.isEmpty(), this::emergencyStopAll);
+        }
         String assessment = switch (current.getString("assessment", "")) {
             case "dead" -> "Bot is down";
             case "recover_health" -> "Health is low";
@@ -1778,6 +1903,7 @@ public final class DashboardActivity extends Activity {
         if (healthMonitor != null) healthMonitor.update(current, worldRuntimeAvailable);
         if (lifeAnalytics != null) lifeAnalytics.update(current);
         if (firstPersonView != null) firstPersonView.update(current);
+        if (tacticalRadar != null) tacticalRadar.update(current);
         if (nemotronStatusText != null) {
             nemotronEnabled = current.getBoolean("nemotron_enabled", false);
             boolean configured = current.getBoolean("nemotron_configured", false);
@@ -2725,8 +2851,14 @@ public final class DashboardActivity extends Activity {
     }
 
     private void showStatus(String message) {
+        boolean newlyVisible = status.getVisibility() != View.VISIBLE;
         status.setText(message);
         status.setVisibility(View.VISIBLE);
+        if (newlyVisible && MinePilotTheme.animationsEnabled(this)) {
+            status.setAlpha(0f);
+            status.setTranslationY(dp(8));
+            status.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        }
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
