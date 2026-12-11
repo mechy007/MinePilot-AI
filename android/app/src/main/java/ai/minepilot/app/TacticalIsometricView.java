@@ -41,7 +41,7 @@ public final class TacticalIsometricView extends View {
 
     public TacticalIsometricView(Context context) {
         super(context);
-        setContentDescription("2.5D isometric tactical radar and observed terrain summary");
+        setContentDescription("2.5D tactical radar. Terrain counts are aggregate only; the grid does not claim per-cell positions.");
     }
 
     /** Pure 2.5D isometric projection helper for a (dx, dz) offset within +/-range blocks. */
@@ -307,7 +307,7 @@ public final class TacticalIsometricView extends View {
 
         // Bottom 2.5D safety summary bar
         float barY = h - 48f * d;
-        drawText(canvas, "5×5 OBSERVED TERRAIN  ·  Safe " + walkable
+        drawText(canvas, "AGGREGATE TERRAIN COUNTS  ·  Safe " + walkable
                         + "  ·  Hazard " + hazards
                         + "  ·  Blocked " + blocked
                         + "  ·  Unknown " + unknown,
@@ -333,34 +333,20 @@ public final class TacticalIsometricView extends View {
                 ? ("Hostiles: " + hostiles
                     + (routeStatus.isEmpty() ? "" : "  ·  Route: " + routeStatus.replace('_', ' ')
                     + " (" + routeLength + ")")
-                    + "  ·  Observed packets only")
+                    + "  ·  Aggregate counts; cell positions unavailable")
                 : "Awaiting live world telemetry  ·  No synthetic map data";
         drawText(canvas, footer, pad, h - 12f * d, MinePilotTheme.TEXT_SECONDARY, 9.5f * d, false);
     }
 
+    /**
+     * Draw a neutral positional grid only. Runtime telemetry currently exposes
+     * aggregate terrain counts, not a position-indexed 5x5 cell array. Mapping
+     * those totals onto individual cells would invent locations and mislead navigation.
+     */
     private void drawTerrainMosaic(Canvas canvas, float cx, float cy, float halfSpan, float d) {
-        int total = Math.max(1, walkable + hazards + blocked + unknown);
-        int safeCells = Math.round(25f * walkable / total);
-        int hazardCells = Math.round(25f * hazards / total);
-        int blockedCells = Math.round(25f * blocked / total);
         float cellWorld = 2.6f;
-        int cellIdx = 0;
-        paint.setStyle(Paint.Style.FILL);
         for (int gx = -2; gx <= 2; gx++) {
             for (int gz = -2; gz <= 2; gz++) {
-                int color;
-                if (!connected) {
-                    color = 0x332c3a50;
-                } else if (cellIdx < hazardCells) {
-                    color = 0x88ff6f7d;
-                } else if (cellIdx < hazardCells + blockedCells) {
-                    color = 0x77ffc07a;
-                } else if (cellIdx < hazardCells + blockedCells + safeCells) {
-                    color = 0x6665e4ad;
-                } else {
-                    color = 0x442c3a50;
-                }
-                cellIdx++;
                 float x0 = (gx - 0.44f) * cellWorld;
                 float x1 = (gx + 0.44f) * cellWorld;
                 float z0 = (gz - 0.44f) * cellWorld;
@@ -370,16 +356,22 @@ public final class TacticalIsometricView extends View {
                 float[] p2 = projectIsometric(x1, z1, cx, cy, halfSpan, RANGE);
                 float[] p3 = projectIsometric(x0, z1, cx, cy, halfSpan, RANGE);
                 if (p0 == null || p1 == null || p2 == null || p3 == null) continue;
-                paint.setColor(color);
                 path.reset();
                 path.moveTo(p0[0], p0[1]);
                 path.lineTo(p1[0], p1[1]);
                 path.lineTo(p2[0], p2[1]);
                 path.lineTo(p3[0], p3[1]);
                 path.close();
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(connected ? 0x334b607a : 0x222c3a50);
+                canvas.drawPath(path, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(0.65f * d);
+                paint.setColor(connected ? 0x554b607a : 0x332c3a50);
                 canvas.drawPath(path, paint);
             }
         }
+        paint.setStyle(Paint.Style.FILL);
     }
 
     private void drawEntityPillar(
