@@ -177,13 +177,18 @@ public final class TacticalIsometricView extends View {
         float deckHeight = Math.max(80f * d, deckBottom - deckTop);
         float cx = w * 0.5f;
         float cy = deckTop + deckHeight * 0.5f;
-        float halfSpan = Math.min(w - pad * 2f, deckHeight / ISO_Y_SQUASH) * 0.88f;
+        // projectIsometric maps the full coordinate square to +/-halfSpan horizontally
+        // and +/-halfSpan*ISO_Y_SQUASH vertically. Fit both extents inside the deck.
+        float halfSpan = Math.min((w - pad * 2f) * 0.5f,
+                deckHeight / (2f * ISO_Y_SQUASH)) * 0.94f;
         float slabDepth = 10f * d;
 
-        float[] north = projectIsometric(0f, -RANGE, cx, cy, halfSpan, RANGE);
-        float[] east = projectIsometric(RANGE, 0f, cx, cy, halfSpan, RANGE);
-        float[] south = projectIsometric(0f, RANGE, cx, cy, halfSpan, RANGE);
-        float[] west = projectIsometric(-RANGE, 0f, cx, cy, halfSpan, RANGE);
+        // Use the four corners of the source coordinate square. Axis intercepts
+        // describe a smaller diamond and do not enclose all accepted entity coordinates.
+        float[] north = projectIsometric(-RANGE, -RANGE, cx, cy, halfSpan, RANGE);
+        float[] east = projectIsometric(RANGE, -RANGE, cx, cy, halfSpan, RANGE);
+        float[] south = projectIsometric(RANGE, RANGE, cx, cy, halfSpan, RANGE);
+        float[] west = projectIsometric(-RANGE, RANGE, cx, cy, halfSpan, RANGE);
         if (north == null || east == null || south == null || west == null) return;
 
         // Extruded 2.5D slab side walls (south-west and south-east bevel)
