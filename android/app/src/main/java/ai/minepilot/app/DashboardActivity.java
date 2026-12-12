@@ -1644,6 +1644,7 @@ public final class DashboardActivity extends Activity {
                 setManualLookAction(mode, pressed);
             }
             @Override public void onStop() { stopManualControl(); }
+            @Override public void onEmergencyStop() { emergencyStopAll(); }
             @Override public void onUnavailable() {
                 showStatus("Movement is unavailable until the world and collision data are ready.");
             }
