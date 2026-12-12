@@ -19,6 +19,7 @@ public final class ManualControlPanel extends LinearLayout {
         void onActionChanged(String mode, boolean pressed);
         void onLookChanged(String mode, boolean pressed);
         void onStop();
+        default void onEmergencyStop() { onStop(); }
         void onUnavailable();
     }
 
@@ -96,7 +97,10 @@ public final class ManualControlPanel extends LinearLayout {
 
         Button stop = dangerStopButton("EMERGENCY STOP ALL MOVEMENT");
         stop.setContentDescription("Stop all manual movement");
-        stop.setOnClickListener(view -> releaseAllInputs());
+        stop.setOnClickListener(view -> {
+            releaseAllInputs();
+            if (listener != null) listener.onEmergencyStop();
+        });
         LayoutParams stopParams = new LayoutParams(-1, dp(52));
         stopParams.topMargin = dp(8);
         look.addView(stop, stopParams);
