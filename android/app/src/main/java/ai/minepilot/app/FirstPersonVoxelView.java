@@ -81,6 +81,10 @@ public final class FirstPersonVoxelView extends View {
         available = "spawned".equals(safe.getString("phase", ""))
                 && safe.getBoolean("fp_available", false);
         if (!available) {
+            if (cameraAnimator != null) {
+                cameraAnimator.cancel();
+                cameraAnimator = null;
+            }
             blocks = new float[0];
             actors = new float[0];
             hasCameraSample = false;
@@ -105,6 +109,10 @@ public final class FirstPersonVoxelView extends View {
     private void animateCameraTo(float nextYaw, float nextPitch) {
         if (!hasCameraSample || !MinePilotTheme.animationsEnabled(getContext())
                 || !isAttachedToWindow()) {
+            if (cameraAnimator != null) {
+                cameraAnimator.cancel();
+                cameraAnimator = null;
+            }
             yaw = nextYaw;
             pitch = nextPitch;
             targetYaw = nextYaw;
@@ -114,6 +122,10 @@ public final class FirstPersonVoxelView extends View {
         }
         if (Math.abs(shortestAngleDelta(yaw, nextYaw)) < 0.25f
                 && Math.abs(nextPitch - pitch) < 0.25f) {
+            if (cameraAnimator != null) {
+                cameraAnimator.cancel();
+                cameraAnimator = null;
+            }
             yaw = nextYaw;
             pitch = nextPitch;
             targetYaw = nextYaw;
