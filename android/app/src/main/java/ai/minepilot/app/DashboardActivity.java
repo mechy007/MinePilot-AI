@@ -134,6 +134,7 @@ public final class DashboardActivity extends Activity {
     private int worldViewGeneration;
     private final java.util.concurrent.ExecutorService worldReader = Executors.newSingleThreadExecutor();
     private final Runnable pollWorld = this::refreshCommandCenter;
+    private final Runnable refreshSecondarySessionControls = this::refreshSecondarySessionControls;
     private final android.os.Handler logRefresh = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable updateLogs = new Runnable() {
         @Override public void run() {
@@ -295,6 +296,7 @@ public final class DashboardActivity extends Activity {
             logRefresh.removeCallbacks(updateLogs);
             updateLogs.run();
         }
+        scheduleSecondarySessionRefresh();
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -313,6 +315,7 @@ public final class DashboardActivity extends Activity {
         worldViewGeneration++;
         logRefresh.removeCallbacks(pollWorld);
         logRefresh.removeCallbacks(updateLogs);
+        logRefresh.removeCallbacks(refreshSecondarySessionControls);
         super.onPause();
     }
 
@@ -563,20 +566,41 @@ public final class DashboardActivity extends Activity {
             default:
                 showCommandCenter(signedIn);
         }
-        if (worldRuntimeAvailable && !"World".equals(tab) && !"Manual".equals(tab)) {
-            int generation = worldViewGeneration;
+        scheduleSecondarySessionRefresh();
+    }
+
+    private boolean usesSecondarySessionControls() {
+        return !"World".equals(currentTab) && !"Manual".equals(currentTab);
+    }
+
+    private void scheduleSecondarySessionRefresh() {
+        logRefresh.removeCallbacks(refreshSecondarySessionControls);
+        if (!dashboardVisible || !worldRuntimeAvailable || !usesSecondarySessionControls()) return;
+        logRefresh.post(refreshSecondarySessionControls);
+    }
+
+    private void refreshSecondarySessionControls() {
+        if (!dashboardVisible || !worldRuntimeAvailable || !usesSecondarySessionControls()
+                || dashboardShell == null) return;
+        final int generation = worldViewGeneration;
+        try {
             worldReader.execute(() -> {
                 Bundle current = worldRequest("status", null);
                 runOnUiThread(() -> {
-                    if (generation != worldViewGeneration || !dashboardVisible || dashboardShell == null) return;
+                    if (generation != worldViewGeneration || !dashboardVisible
+                            || !usesSecondarySessionControls() || dashboardShell == null) return;
                     Bundle snapshot = current == null ? Bundle.EMPTY : current;
                     String phase = snapshot.getString("phase", "");
                     String sid = snapshot.getString("session_id", "");
-                    if (!sid.isEmpty()) worldSessionId = sid;
+                    // Clear stale identity too: a stopped/replaced session must hide STOP.
+                    worldSessionId = sid;
                     boolean stopVisible = "spawned".equals(phase) && !sid.isEmpty();
                     dashboardShell.updateSessionControls(phase, stopVisible, this::emergencyStopAll);
+                    logRefresh.postDelayed(refreshSecondarySessionControls, 1000);
                 });
             });
+        } catch (java.util.concurrent.RejectedExecutionException unavailable) {
+            // Activity teardown owns the executor; do not spin while it is unavailable.
         }
     }
 
