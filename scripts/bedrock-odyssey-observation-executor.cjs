@@ -74,12 +74,15 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
   let terrainSnapshot;
   try {
     terrainSnapshot = terrain?.snapshot?.();
+    if (!terrain || (terrainSnapshot?.decodedSections ?? 0) < 1 ||
+        (terrainSnapshot?.registryEntries ?? 0) < 1)
+      return { status: 'rejected', reason: 'decoded_terrain_registry_unavailable', executable: false };
   } catch (_) {
+    // Snapshot adapters may return proxy-backed metadata; property access is
+    // part of the adapter boundary and must fail closed too.
     return { status: 'rejected', reason: 'terrain_observation_unavailable', executable: false };
   }
-  if (!terrain || (terrainSnapshot?.decodedSections ?? 0) < 1 ||
-      (terrainSnapshot?.registryEntries ?? 0) < 1)
-    return { status: 'rejected', reason: 'decoded_terrain_registry_unavailable', executable: false };
+  try {
   const observeFreshBlock = (x, y, z) => {
     if (typeof terrain.blockObservation !== 'function') return { error: 'terrain_observation_freshness_unavailable' };
     let observation;
@@ -177,6 +180,11 @@ function executeBedrockObservation(bridge, primitive, args = {}) {
   }
 
   return { status: 'rejected', reason: 'primitive_not_supported_by_observation_executor', executable: false };
+  } catch (_) {
+    // Any terrain adapter failure (block lookup, classification, or collision
+    // query) invalidates this observation; never turn it into an empty/safe result.
+    return { status: 'rejected', reason: 'terrain_observation_unavailable', executable: false };
+  }
 }
 
 module.exports = { executeBedrockObservation, isValidInventoryCounts: validInventoryCounts };

@@ -179,3 +179,37 @@ test('terrain adapter exceptions fail closed without crashing the Bedrock observ
   assert.deepEqual(result,
     { status: 'rejected', reason: 'terrain_observation_unavailable', executable: false });
 });
+
+
+test('terrain lookup and classification adapter exceptions fail closed', () => {
+  const base = bridge().terrain;
+  const cases = [
+    { ...base, blockId() { throw new Error('block lookup failed'); } },
+    { ...base, kind() { throw new Error('block classification failed'); } },
+    { ...base, tile() { throw new Error('collision query failed'); } }
+  ];
+  const requests = [
+    { primitive: 'checkBlocksAround', args: {} },
+    { primitive: 'checkBlockAbove', args: { position: { x: 0, y: 63, z: 0 } } },
+    { primitive: 'findSuitablePosition', args: {} }
+  ];
+  for (let i = 0; i < cases.length; i++) {
+    const result = executeBedrockObservation(bridge({ terrain: cases[i] }),
+      requests[i].primitive, requests[i].args);
+    assert.deepEqual(result, {
+      status: 'rejected', reason: 'terrain_observation_unavailable', executable: false
+    });
+  }
+});
+
+
+test('terrain snapshot metadata getters fail closed without crashing', () => {
+  const cases = [
+    { snapshot() { return { get decodedSections() { throw new Error('decoded sections unavailable'); } }; } },
+    { snapshot() { return { decodedSections: 1, get registryEntries() { throw new Error('registry unavailable'); } }; } }
+  ];
+  for (const terrain of cases) {
+    assert.deepEqual(executeBedrockObservation(bridge({ terrain }), 'checkBlocksAround'),
+      { status: 'rejected', reason: 'terrain_observation_unavailable', executable: false });
+  }
+});
