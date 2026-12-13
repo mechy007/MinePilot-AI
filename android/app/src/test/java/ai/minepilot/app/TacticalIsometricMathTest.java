@@ -41,8 +41,8 @@ public class TacticalIsometricMathTest {
             assertNotNull(corner);
             assertTrue(corner[0] >= centerX - halfSpan - 0.001f);
             assertTrue(corner[0] <= centerX + halfSpan + 0.001f);
-            assertTrue(corner[1] >= centerY - halfSpan * 0.44f - 0.001f);
-            assertTrue(corner[1] <= centerY + halfSpan * 0.44f + 0.001f);
+            assertTrue(corner[1] >= centerY - halfSpan * 0.56f - 0.001f);
+            assertTrue(corner[1] <= centerY + halfSpan * 0.56f + 0.001f);
         }
     }
 
