@@ -12,18 +12,20 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
 
-/** Phone-first movement surface. It renders controls and forwards intent to the session owner. */
+/** Phone-first 2.5D movement deck. Renders tactile controls and forwards intent to the session owner. */
 public final class ManualControlPanel extends LinearLayout {
     public interface Listener {
         void onVectorChanged(float strafe, float forward);
         void onActionChanged(String mode, boolean pressed);
         void onLookChanged(String mode, boolean pressed);
         void onStop();
+        default void onEmergencyStop() { onStop(); }
         void onUnavailable();
     }
 
     private final Listener listener;
     private final ManualJoystickView joystick;
+    private final TextView vectorBadge;
     private final ArrayList<View> gatedControls = new ArrayList<>();
     private final ArrayList<Runnable> activeControlReleases = new ArrayList<>();
     private boolean controlEnabled;
@@ -34,18 +36,28 @@ public final class ManualControlPanel extends LinearLayout {
         this.listener = listener;
         setOrientation(VERTICAL);
         setPadding(dp(15), dp(14), dp(15), dp(14));
-        setBackground(MinePilotTheme.surface(context, MinePilotTheme.SURFACE, 16));
+        setBackground(MinePilotTheme.bevelSurface(
+                context, MinePilotTheme.SURFACE_ELEVATED, MinePilotTheme.SURFACE_DEEP,
+                MinePilotTheme.BORDER_HIGHLIGHT, 16));
 
-        addView(label("MANUAL MOVEMENT", 11, MinePilotTheme.ACCENT, true));
+        LinearLayout header = new LinearLayout(context);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = label("MANUAL CONTROL DECK", 11, MinePilotTheme.ACCENT, true);
+        header.addView(title, new LayoutParams(0, -2, 1f));
+        vectorBadge = MinePilotTheme.badge(context, "NEUTRAL", MinePilotTheme.CYAN);
+        header.addView(vectorBadge);
+        addView(header);
+
         TextView hint = label(
-                "Drag to move in any direction. Release to brake. Hold camera and action controls while the bot is in the world.",
+                "Drag the 2.5D stick to move in 360°. Release to brake. Hold camera or action keys while spawned.",
                 12, MinePilotTheme.TEXT_SECONDARY, false);
-        hint.setPadding(0, dp(6), 0, dp(12));
+        hint.setPadding(0, dp(6), 0, dp(10));
         addView(hint);
 
         joystick = new ManualJoystickView(context);
         joystick.setListener(new ManualJoystickView.Listener() {
             @Override public void onVectorChanged(float strafe, float forward) {
+                updateVectorBadge(strafe, forward);
                 if (ManualControlPanel.this.listener != null)
                     ManualControlPanel.this.listener.onVectorChanged(strafe, forward);
             }
@@ -54,15 +66,17 @@ public final class ManualControlPanel extends LinearLayout {
                     ManualControlPanel.this.listener.onUnavailable();
             }
         });
-        LayoutParams stickParams = new LayoutParams(dp(168), dp(168));
+        LayoutParams stickParams = new LayoutParams(dp(176), dp(176));
         stickParams.gravity = Gravity.CENTER_HORIZONTAL;
-        stickParams.bottomMargin = dp(12);
+        stickParams.bottomMargin = dp(10);
         addView(joystick, stickParams);
 
         LinearLayout look = new LinearLayout(context);
         look.setOrientation(VERTICAL);
         look.setGravity(Gravity.CENTER_HORIZONTAL);
-        look.addView(label("CAMERA", 10, MinePilotTheme.ACCENT, true));
+        TextView camLabel = label("CAMERA LOOK", 10, MinePilotTheme.CYAN, true);
+        camLabel.setPadding(0, dp(2), 0, dp(4));
+        look.addView(camLabel);
         LinearLayout horizontalLook = controlRow();
         addControl(horizontalLook, "LOOK LEFT", "turn_left", false);
         addControl(horizontalLook, "LOOK RIGHT", "turn_right", false);
@@ -71,25 +85,47 @@ public final class ManualControlPanel extends LinearLayout {
         addControl(verticalLook, "LOOK UP", "look_up", false);
         addControl(verticalLook, "LOOK DOWN", "look_down", false);
         look.addView(verticalLook);
+
+        TextView actLabel = label("MOVEMENT ACTIONS", 10, MinePilotTheme.ACCENT, true);
+        actLabel.setPadding(0, dp(8), 0, dp(4));
+        look.addView(actLabel);
         LinearLayout actions = controlRow();
         addControl(actions, "JUMP", "jump", true);
         addControl(actions, "SPRINT", "sprint", true);
         addControl(actions, "SNEAK", "sneak", true);
         look.addView(actions);
-        Button stop = button("STOP", true);
+
+        Button stop = dangerStopButton("EMERGENCY STOP ALL MOVEMENT");
         stop.setContentDescription("Stop all manual movement");
-        stop.setOnClickListener(view -> releaseAllInputs());
-        LayoutParams stopParams = new LayoutParams(-1, dp(50));
-        stopParams.topMargin = dp(4);
+        stop.setOnClickListener(view -> {
+            releaseAllInputs();
+            if (listener != null) listener.onEmergencyStop();
+        });
+        LayoutParams stopParams = new LayoutParams(-1, dp(52));
+        stopParams.topMargin = dp(8);
         look.addView(stop, stopParams);
         addView(look, new LayoutParams(-1, -2));
 
         TextView footer = label(
-                "Commands run only when server authority, physics and observed terrain are ready. Held controls release safely on touch interruption.",
+                "Commands execute only when server authority, physics and observed terrain are ready. Inputs auto-release on focus loss.",
                 11, MinePilotTheme.TEXT_SECONDARY, false);
         footer.setPadding(0, dp(9), 0, 0);
         addView(footer);
         setControlEnabled(false);
+    }
+
+    private void updateVectorBadge(float strafe, float forward) {
+        float mag = (float) Math.hypot(strafe, forward);
+        if (mag < 0.12f) {
+            vectorBadge.setText("NEUTRAL");
+            vectorBadge.setTextColor(MinePilotTheme.CYAN);
+            vectorBadge.setBackground(MinePilotTheme.badgeBackground(getContext(), MinePilotTheme.CYAN));
+        } else {
+            int pct = Math.min(100, Math.round(mag * 100f));
+            vectorBadge.setText("ACTIVE " + pct + "%");
+            vectorBadge.setTextColor(MinePilotTheme.ACCENT);
+            vectorBadge.setBackground(MinePilotTheme.badgeBackground(getContext(), MinePilotTheme.ACCENT));
+        }
     }
 
     public void setControlEnabled(boolean enabled) {
@@ -112,11 +148,26 @@ public final class ManualControlPanel extends LinearLayout {
         releasingInputs = true;
         try {
             joystick.cancelCurrentTouch();
+            updateVectorBadge(0f, 0f);
             for (Runnable release : activeControlReleases) release.run();
         } finally {
             releasingInputs = false;
         }
         if (listener != null) listener.onStop();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (ManualJoystickTouchRelease.shouldReleaseAllInputsOnFocusChange(hasWindowFocus)) {
+            releaseAllInputs();
+        }
+    }
+
+    @Override protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (ManualJoystickTouchRelease.shouldReleaseAllInputsOnVisibilityChange(visibility)) {
+            releaseAllInputs();
+        }
     }
 
     @Override protected void onDetachedFromWindow() {
@@ -126,13 +177,14 @@ public final class ManualControlPanel extends LinearLayout {
 
     private void addControl(LinearLayout row, String title, String mode, boolean action) {
         Button control = button(title, false);
-        control.setTextSize(title.length() > 3 ? 10 : 18);
+        control.setTextSize(title.length() > 6 ? 10 : 12);
         control.setContentDescription(title + ". Press and hold.");
         final int[] activePointerId = { MotionEvent.INVALID_POINTER_ID };
         final Runnable releaseControl = () -> {
             if (activePointerId[0] == MotionEvent.INVALID_POINTER_ID) return;
             activePointerId[0] = MotionEvent.INVALID_POINTER_ID;
             control.setPressed(false);
+            styleControlButton(control, false, action);
             if (control.getParent() != null)
                 control.getParent().requestDisallowInterceptTouchEvent(false);
             if (listener != null && !releasingInputs) {
@@ -154,6 +206,7 @@ public final class ManualControlPanel extends LinearLayout {
                 if (view.getParent() != null)
                     view.getParent().requestDisallowInterceptTouchEvent(true);
                 view.setPressed(true);
+                styleControlButton(control, true, action);
                 if (listener != null) {
                     if (action) listener.onActionChanged(mode, true);
                     else listener.onLookChanged(mode, true);
@@ -183,6 +236,19 @@ public final class ManualControlPanel extends LinearLayout {
         row.addView(control, params);
     }
 
+    private void styleControlButton(Button control, boolean active, boolean actionButton) {
+        int stroke = active
+                ? (actionButton ? MinePilotTheme.ACCENT : MinePilotTheme.CYAN)
+                : MinePilotTheme.BORDER;
+        int top = active ? 0xff223847 : 0xff222f43;
+        int bottom = active ? 0xff162733 : 0xff161f2f;
+        control.setTextColor(active ? (actionButton ? MinePilotTheme.ACCENT : MinePilotTheme.CYAN)
+                : MinePilotTheme.TEXT_PRIMARY);
+        control.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(0x3373dab6),
+                MinePilotTheme.bevelSurface(getContext(), top, bottom, stroke, 12), null));
+    }
+
     private LinearLayout controlRow() {
         LinearLayout row = new LinearLayout(getContext());
         row.setOrientation(HORIZONTAL);
@@ -190,11 +256,28 @@ public final class ManualControlPanel extends LinearLayout {
         return row;
     }
 
+    private Button dangerStopButton(String title) {
+        Button result = new Button(getContext());
+        result.setText(title);
+        result.setAllCaps(false);
+        result.setTextSize(13);
+        result.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        result.setTextColor(MinePilotTheme.TEXT_PRIMARY);
+        result.setGravity(Gravity.CENTER);
+        result.setMinimumHeight(dp(52));
+        result.setPadding(dp(12), dp(8), dp(12), dp(8));
+        result.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(0x44ff6f7d),
+                MinePilotTheme.bevelSurface(getContext(), 0xff5a1f2c, 0xff3b131c,
+                        MinePilotTheme.DANGER, 14), null));
+        return result;
+    }
+
     private Button button(String title, boolean primary) {
         Button result = new Button(getContext());
         result.setText(title);
         result.setAllCaps(false);
-        result.setTextSize(14);
+        result.setTextSize(13);
         result.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         result.setTextColor(primary ? MinePilotTheme.BACKGROUND : MinePilotTheme.TEXT_PRIMARY);
         result.setGravity(Gravity.CENTER);
@@ -202,8 +285,10 @@ public final class ManualControlPanel extends LinearLayout {
         result.setPadding(dp(8), dp(7), dp(8), dp(7));
         result.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(0x3373dab6),
-                MinePilotTheme.surface(getContext(),
-                        primary ? MinePilotTheme.ACCENT : 0xff202b3d, 12), null));
+                MinePilotTheme.bevelSurface(getContext(),
+                        primary ? MinePilotTheme.ACCENT : 0xff222f43,
+                        primary ? 0xff49bd8d : 0xff161f2f,
+                        primary ? MinePilotTheme.ACCENT : MinePilotTheme.BORDER, 12), null));
         return result;
     }
 
