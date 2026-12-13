@@ -201,3 +201,15 @@ test('terrain lookup and classification adapter exceptions fail closed', () => {
     });
   }
 });
+
+
+test('terrain snapshot metadata getters fail closed without crashing', () => {
+  const cases = [
+    { snapshot() { return { get decodedSections() { throw new Error('decoded sections unavailable'); } }; } },
+    { snapshot() { return { decodedSections: 1, get registryEntries() { throw new Error('registry unavailable'); } }; } }
+  ];
+  for (const terrain of cases) {
+    assert.deepEqual(executeBedrockObservation(bridge({ terrain }), 'checkBlocksAround'),
+      { status: 'rejected', reason: 'terrain_observation_unavailable', executable: false });
+  }
+});
